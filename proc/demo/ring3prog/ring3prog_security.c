@@ -409,6 +409,26 @@ bool run_trigger_security(u64 trigger_value) {
         void (*fn)(void) = (void (*)(void)) d;
         fn();
         do_syscall(1, (u64) "mmapnx: call returned (BUG!)", 0, 0);
+    } else if (trigger_value == 43) {
+        // trigger 43 (ring3forknx): KERNEL-HALTING, run standalone. After
+        // fork() every stack page is COW-shared; the child's first write
+        // to its stack gets a private copy. That copy must stay NX like
+        // the original stack page, so executing from it has to fault
+        // with error_code 0x15 (user + instruction fetch + present).
+        u64 fork_result = do_syscall(95, 0, 0, 0);
+        if (fork_result == 0) {
+            volatile u8 code[16];
+            code[0] = 0xC3;  // ret - this write is what triggers the COW copy
+            do_syscall(1, (u64) "forknx child: calling into its own stack at 0x", (u64) &code[0], 0);
+            void (*fn)(void) = (void (*)(void)) &code[0];
+            fn();
+            do_syscall(1, (u64) "forknx child: stack code ran (BUG!)", 0, 0);
+            do_syscall(12, 0, 0, 0);
+            for (;;) {
+            }
+        }
+        int child = gt_process_open((int) fork_result, RIGHT_QUERY);
+        gt_process_wait(child);
     } else {
         return false;
     }

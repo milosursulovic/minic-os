@@ -242,10 +242,11 @@ bool mem_protect(int process_index, u64 base, u64 length, u64 prot) {
     return true;
 }
 
-u64 mem_cow_flags(int process_index, u64 vaddr, bool* write_allowed) {
+u64 mem_cow_flags(int process_index, u64 vaddr, u64 old_pte_flags, bool* write_allowed) {
     *write_allowed = true;
+    u64 outside_region_flags = 0x06 | (old_pte_flags & PAGE_NX);
     if (!valid_process(process_index)) {
-        return 0x06;
+        return outside_region_flags;
     }
     int i = 0;
     while (i < MEM_MAX_REGIONS) {
@@ -256,5 +257,5 @@ u64 mem_cow_flags(int process_index, u64 vaddr, bool* write_allowed) {
         }
         i = i + 1;
     }
-    return 0x06;
+    return outside_region_flags;
 }

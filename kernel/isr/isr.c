@@ -473,7 +473,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip) {
             // writable region's private copy keeps that region's own
             // protection (NX included) - see mem_cow_flags().
             bool write_allowed;
-            u64 copy_flags = mem_cow_flags(g_tasks[g_current_task].process_index, page_vaddr, &write_allowed);
+            u64 copy_flags = mem_cow_flags(g_tasks[g_current_task].process_index, page_vaddr, pte_flags_in(cr3, page_vaddr), &write_allowed);
             if (old_paddr != 0 && write_allowed && cow_is_shared(old_frame)) {
                 void* new_frame = alloc_frame();
                 if (new_frame != NULL) {

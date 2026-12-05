@@ -122,6 +122,17 @@ u64 translate_in(u64 pml4_phys, u64 vaddr) {
     return (pt[i1] & ~(((u64) 0xFFF) | PAGE_NX)) | (vaddr & 0xFFF);
 }
 
+u64 pte_flags_in(u64 pml4_phys, u64 vaddr) {
+    if (translate_in(pml4_phys, vaddr) == 0) {
+        return 0;
+    }
+    u64* pml4 = (u64*) pml4_phys;
+    u64* pdpt = (u64*) (pml4[(vaddr >> 39) & 0x1FF] & ~((u64) 0xFFF));
+    u64* pd = (u64*) (pdpt[(vaddr >> 30) & 0x1FF] & ~((u64) 0xFFF));
+    u64* pt = (u64*) (pd[(vaddr >> 21) & 0x1FF] & ~((u64) 0xFFF));
+    return pt[(vaddr >> 12) & 0x1FF] & (((u64) 0xFFF) | PAGE_NX);
+}
+
 // Clears one leaf mapping and returns the frame it pointed at (0 if the
 // page wasn't mapped). Intermediate tables are left in place - they're
 // reclaimed with the whole address space by free_address_space(). Freeing

@@ -151,7 +151,7 @@ bool split_two_args(char* args, char* first_out, char** second_out) {
 // kernel/gfx/cursor_image.h documents for g_cursor_image.pixels). Fixed
 // the same way: assign every pointer at runtime instead (real `lea`/`mov`
 // instructions, which -fPIC handles fine), lazily on first use.
-#define SHELL_COMMAND_COUNT 113
+#define SHELL_COMMAND_COUNT 114
 static const char* g_shell_commands[SHELL_COMMAND_COUNT];
 static bool g_shell_commands_initialized;
 
@@ -219,6 +219,7 @@ static void shell_commands_init(void) {
     g_shell_commands[110] = "ring3mmapro";
     g_shell_commands[111] = "ring3mmapnx";
     g_shell_commands[112] = "ring3aio";
+    g_shell_commands[113] = "ring3forknx";
     g_shell_commands_initialized = true;
 }
 
@@ -626,6 +627,8 @@ void run_command(void) {
         cmd_ring3_mmap(41, "ring3mmapnx");
     } else if (streq(g_line_buffer, "ring3aio")) {
         cmd_ring3_mmap(42, "ring3aio");  // same generic "send trigger N" shape
+    } else if (streq(g_line_buffer, "ring3forknx")) {
+        cmd_ring3_mmap(43, "ring3forknx");  // KERNEL-HALTING by design
     } else if (streq(g_line_buffer, "tcp")) {
         cmd_tcp();
     } else if (starts_with(g_line_buffer, "echo ")) {

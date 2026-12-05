@@ -40,10 +40,12 @@ bool mem_unmap(int process_index, u64 base, u64 length);
 bool mem_protect(int process_index, u64 base, u64 length, u64 prot);
 
 // For the copy-on-write write-fault path: the PTE flags a private copy of
-// the page at vaddr must get. Outside any region this is the historical
-// 0x06 (user + writable) and *write_allowed is true; inside a region it
-// follows the region's own protection, and *write_allowed is false for a
-// region without MEM_PROT_WRITE (that write must fault, not be "repaired").
-u64 mem_cow_flags(int process_index, u64 vaddr, bool* write_allowed);
+// the page at vaddr must get. Outside any region: user + writable, keeping
+// the shared page's own NX bit (old_pte_flags) - a stack page stays
+// non-executable in both parent and child - and *write_allowed is true.
+// Inside a region it follows the region's own protection, and
+// *write_allowed is false for a region without MEM_PROT_WRITE (that write
+// must fault, not be "repaired").
+u64 mem_cow_flags(int process_index, u64 vaddr, u64 old_pte_flags, bool* write_allowed);
 
 #pragma GCC visibility pop
