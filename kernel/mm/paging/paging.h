@@ -13,6 +13,7 @@ void read_pml4(void);
 bool map_page_in(u64 pml4_phys, u64 vaddr, u64 paddr, u64 flags);
 bool map_page(u64 vaddr, u64 paddr, u64 flags);
 u64 translate_in(u64 pml4_phys, u64 vaddr);
+u64 unmap_page_in(u64 pml4_phys, u64 vaddr);
 u64 clone_address_space(void);
 // Real copy-on-write fork() (Faza I point 4, item 8) - walks parent's
 // own private region (PDPT[2]+, same shape free_address_space()'s own

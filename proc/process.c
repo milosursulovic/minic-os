@@ -139,6 +139,7 @@ int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vadd
     // Still the spawning task here: a process calling spawn (syscalls
     // 11/15) passes its environment on; a kernel-side spawn gets none.
     env_inherit(proc_index, g_tasks[g_current_task].process_index);
+    mem_regions_reset(proc_index);  // fresh address space: no regions
     g_tasks[task_index].process_index = proc_index;
 
     // handle 0 = myself, free for every process. (A reused slot's handle

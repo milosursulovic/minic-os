@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../types.h"
+#include "../kernel/mm/mmap/mmap.h"
 
 #pragma GCC visibility push(hidden)
 
@@ -39,6 +40,7 @@ typedef struct {
     u64 main_stack_vaddr;
     u64 next_thread_stack_vaddr;
     env_var env[ENV_MAX_VARS];
+    mem_region regions[MEM_MAX_REGIONS];  // Memory.map regions - see kernel/mm/mmap/mmap.h
 } process;
 
 extern process g_processes[MAX_PROCESSES];

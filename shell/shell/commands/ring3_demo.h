@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../types.h"
+
 #pragma GCC visibility push(hidden)
 
 void cmd_ring3_go(void);
@@ -39,5 +41,6 @@ void cmd_ring3_signfail(void);
 void cmd_ring3_input_events(void);
 void cmd_ring3_prio(void);
 void cmd_ring3_env(void);
+void cmd_ring3_mmap(u64 trigger, const char* name);
 
 #pragma GCC visibility pop

@@ -122,6 +122,24 @@ u64 translate_in(u64 pml4_phys, u64 vaddr) {
     return (pt[i1] & ~(((u64) 0xFFF) | PAGE_NX)) | (vaddr & 0xFFF);
 }
 
+// Clears one leaf mapping and returns the frame it pointed at (0 if the
+// page wasn't mapped). Intermediate tables are left in place - they're
+// reclaimed with the whole address space by free_address_space(). Freeing
+// the returned frame (or not, if it's still shared) is the caller's call.
+u64 unmap_page_in(u64 pml4_phys, u64 vaddr) {
+    u64 paddr = translate_in(pml4_phys, vaddr);
+    if (paddr == 0) {
+        return 0;
+    }
+    u64* pml4 = (u64*) pml4_phys;
+    u64* pdpt = (u64*) (pml4[(vaddr >> 39) & 0x1FF] & ~((u64) 0xFFF));
+    u64* pd = (u64*) (pdpt[(vaddr >> 30) & 0x1FF] & ~((u64) 0xFFF));
+    u64* pt = (u64*) (pd[(vaddr >> 21) & 0x1FF] & ~((u64) 0xFFF));
+    pt[(vaddr >> 12) & 0x1FF] = 0;
+    invalidate_page(vaddr);  // unconditional - see map_page_in()'s own comment
+    return paddr & ~((u64) 0xFFF);
+}
+
 // New PML4 sharing the kernel's PDPT[0] (identity map) and PDPT[1] (heap) as
 // the same physical sub-tables. PDPT[2]+ (vaddr >= 0x80000000) is left not
 // present - private per-process region, populated lazily by map_page_in().

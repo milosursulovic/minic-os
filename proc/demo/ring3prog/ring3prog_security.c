@@ -285,6 +285,130 @@ bool run_trigger_security(u64 trigger_value) {
         do_syscall(1, (u64) buf, 0, 0);
         gt_env_unset("HOME");
         do_syscall(1, (u64) "env: HOME after unset len=0x", (u64) (i64) gt_env_get("HOME", buf, 96), 0);
+    } else if (trigger_value == 39) {
+        // trigger 39 (ring3mmap): real Memory.map (Faza I point 4,
+        // syscalls 111-113). Hand-computed expectations: the first region
+        // lands at MEM_MAP_BASE 0xA0000000, a second one right after the
+        // first's 3 pages (0xA0003000), and after unmapping the first a
+        // new 2-page region reuses 0xA0000000 (first fit). Mapping 3+1
+        // pages costs 4 data frames + 1 new page table; unmapping
+        // everything gives back every data frame, keeping only that one
+        // page table (intermediate tables live until the address space
+        // dies), so free-frame delta at the end must be exactly 1.
+        u32 total_frames;
+        u32 free_start;
+        u32 free_now;
+        u32 file_count;
+        gt_sys_info(&total_frames, &free_start, &file_count);
+
+        u64 p = gt_mem_map(10000, GT_MEM_READ | GT_MEM_WRITE);
+        do_syscall(1, (u64) "mmap: p=0x", p, 0);
+        volatile u8* pb = (volatile u8*) p;
+        u64 sum = 0;
+        u32 i = 0;
+        while (i < 3 * 4096) {
+            sum = sum + pb[i];
+            i = i + 1;
+        }
+        do_syscall(1, (u64) "mmap: zero-filled=0x", (u64) (sum == 0), 0);
+        i = 0;
+        while (i < 3 * 4096) {
+            pb[i] = (u8) (i * 7);
+            i = i + 1;
+        }
+        bool pattern_ok = true;
+        i = 0;
+        while (i < 3 * 4096) {
+            if (pb[i] != (u8) (i * 7)) {
+                pattern_ok = false;
+            }
+            i = i + 1;
+        }
+        do_syscall(1, (u64) "mmap: pattern readback ok=0x", (u64) pattern_ok, 0);
+
+        u64 q = gt_mem_map(4096, GT_MEM_READ | GT_MEM_WRITE);
+        do_syscall(1, (u64) "mmap: q=0x", q, 0);
+        gt_sys_info(&total_frames, &free_now, &file_count);
+        do_syscall(1, (u64) "mmap: frames used by p+q=0x", (u64) (free_start - free_now), 0);
+
+        bool rejected = gt_mem_map(0, GT_MEM_READ) == 0
+            && gt_mem_map(4 * 1024 * 1024 + 1, GT_MEM_READ) == 0
+            && gt_mem_map(4096, 0) == 0
+            && gt_mem_map(4096, GT_MEM_WRITE) == 0
+            && gt_mem_map(4096, GT_MEM_READ | 8) == 0
+            && !gt_mem_unmap(p, 4096)
+            && !gt_mem_unmap(p + 4096, 8192)
+            && !gt_mem_protect(p, 10000, GT_MEM_WRITE);
+        do_syscall(1, (u64) "mmap: invalid requests rejected=0x", (u64) rejected, 0);
+
+        do_syscall(1, (u64) "mmap: unmap p ok=0x", (u64) gt_mem_unmap(p, 10000), 0);
+        u64 r = gt_mem_map(8192, GT_MEM_READ | GT_MEM_WRITE);
+        do_syscall(1, (u64) "mmap: r (reuses p's range)=0x", r, 0);
+        volatile u8* rb = (volatile u8*) r;
+        bool ro_ok = gt_mem_protect(r, 8192, GT_MEM_READ);
+        u8 ro_read = rb[100];  // reads stay legal on a read-only region
+        bool rw_ok = gt_mem_protect(r, 8192, GT_MEM_READ | GT_MEM_WRITE);
+        rb[100] = 0x5A;
+        do_syscall(1, (u64) "mmap: protect RO/RW ok + reads=0x", (u64) (ro_ok && rw_ok && ro_read == 0 && rb[100] == 0x5A), 0);
+
+        // mov eax, 0x1234 ; ret
+        u64 x = gt_mem_map(4096, GT_MEM_READ | GT_MEM_WRITE | GT_MEM_EXEC);
+        volatile u8* xb = (volatile u8*) x;
+        xb[0] = 0xB8; xb[1] = 0x34; xb[2] = 0x12; xb[3] = 0x00; xb[4] = 0x00; xb[5] = 0xC3;
+        u32 (*fn)(void) = (u32 (*)(void)) x;
+        do_syscall(1, (u64) "mmap: code run from exec region returned 0x", (u64) fn(), 0);
+
+        bool unmapped = gt_mem_unmap(q, 4096) && gt_mem_unmap(r, 8192) && gt_mem_unmap(x, 4096);
+        gt_sys_info(&total_frames, &free_now, &file_count);
+        do_syscall(1, (u64) "mmap: all unmapped=0x", (u64) unmapped, 0);
+        do_syscall(1, (u64) "mmap: frame delta after unmap-all=0x", (u64) (free_start - free_now), 0);
+
+        // Copy-on-write across fork(): the child's write gets a private copy,
+        // the parent's region keeps its own value.
+        u64 c = gt_mem_map(4096, GT_MEM_READ | GT_MEM_WRITE);
+        volatile u64* cb = (volatile u64*) c;
+        cb[0] = 0x11;
+        u64 fork_result = do_syscall(95, 0, 0, 0);
+        if (fork_result == 0) {
+            cb[0] = 0x22;
+            do_syscall(1, (u64) "mmap child: c[0]=0x", cb[0], 0);
+            do_syscall(12, 0, 0, 0);  // process_exit - never returns
+            for (;;) {
+            }
+        }
+        int child = gt_process_open((int) fork_result, RIGHT_QUERY);
+        gt_process_wait(child);
+        do_syscall(1, (u64) "mmap parent: c[0] after child wrote=0x", cb[0], 0);
+    } else if (trigger_value == 40) {
+        // trigger 40 (ring3mmapro): KERNEL-HALTING, run standalone. A write
+        // to a region reprotected to read-only must fault even though its
+        // page is still COW-shared with a live fork()ed child - the COW
+        // write-fault path must NOT hand out a private writable copy. Expect
+        // a page fault at 0xA0000000 with error_code 0x7 (user+write+present).
+        u64 c = gt_mem_map(4096, GT_MEM_READ | GT_MEM_WRITE);
+        volatile u64* cb = (volatile u64*) c;
+        cb[0] = 1;
+        u64 fork_result = do_syscall(95, 0, 0, 0);
+        if (fork_result == 0) {
+            for (;;) {  // stay alive so the page stays COW-shared
+                gt_timer_wait(gt_timer_create(100));
+            }
+        }
+        do_syscall(1, (u64) "mmapro: protect RO ok=0x", (u64) gt_mem_protect(c, 4096, GT_MEM_READ), 0);
+        do_syscall(1, (u64) "mmapro: writing to read-only region at 0x", c, 0);
+        cb[0] = 2;
+        do_syscall(1, (u64) "mmapro: write succeeded (BUG!)", 0, 0);
+    } else if (trigger_value == 41) {
+        // trigger 41 (ring3mmapnx): KERNEL-HALTING, run standalone.
+        // Executing from a region mapped without GT_MEM_EXEC must fault
+        // with error_code 0x15 (user+instruction-fetch+present: NX).
+        u64 d = gt_mem_map(4096, GT_MEM_READ | GT_MEM_WRITE);
+        volatile u8* db = (volatile u8*) d;
+        db[0] = 0xC3;  // ret
+        do_syscall(1, (u64) "mmapnx: calling into non-exec region at 0x", d, 0);
+        void (*fn)(void) = (void (*)(void)) d;
+        fn();
+        do_syscall(1, (u64) "mmapnx: call returned (BUG!)", 0, 0);
     } else {
         return false;
     }

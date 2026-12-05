@@ -11,6 +11,7 @@
 #include "../mm/paging/paging.h"
 #include "../mm/frames/frames.h"
 #include "../mm/cow/cow.h"
+#include "../mm/mmap/mmap.h"
 #include "../drivers/usb/usb_hid.h"
 #include "../../shell/editor/editor.h"
 #include "../../shell/shell/shell.h"
@@ -467,7 +468,13 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip) {
             u64 cr3 = g_tasks[g_current_task].cr3;
             u64 old_paddr = translate_in(cr3, page_vaddr);
             void* old_frame = (void*) (old_paddr & ~((u64) 0xFFF));
-            if (old_paddr != 0 && cow_is_shared(old_frame)) {
+            // A Memory.map region without MEM_PROT_WRITE must keep
+            // faulting on writes even when its page is COW-shared, and a
+            // writable region's private copy keeps that region's own
+            // protection (NX included) - see mem_cow_flags().
+            bool write_allowed;
+            u64 copy_flags = mem_cow_flags(g_tasks[g_current_task].process_index, page_vaddr, &write_allowed);
+            if (old_paddr != 0 && write_allowed && cow_is_shared(old_frame)) {
                 void* new_frame = alloc_frame();
                 if (new_frame != NULL) {
                     u8* src = (u8*) old_frame;
@@ -477,7 +484,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip) {
                         dst[i] = src[i];
                         i = i + 1;
                     }
-                    if (map_page_in(cr3, page_vaddr, (u64) new_frame, 0x06)) {
+                    if (map_page_in(cr3, page_vaddr, (u64) new_frame, copy_flags)) {
                         if (cow_should_free(old_frame)) {
                             free_frame(old_frame);
                         }

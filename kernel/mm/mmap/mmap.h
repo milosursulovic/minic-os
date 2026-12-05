@@ -1,0 +1,49 @@
+#pragma once
+
+#include "../../../types.h"
+
+#pragma GCC visibility push(hidden)
+
+// Memory.map (Faza I point 4): anonymous, page-granular memory regions a
+// process asks the kernel for at runtime, with real per-region protection.
+// The kernel picks the address (first fit inside [MEM_MAP_BASE,
+// MEM_MAP_END) - the rest of the private region below it belongs to the
+// loaded image, its stacks and ASLR'd builtins). Pages are allocated and
+// zeroed up front, never lazily. A region is always mapped/unmapped/
+// reprotected as a whole - no partial operations.
+
+#define MEM_PROT_READ 1
+#define MEM_PROT_WRITE 2
+#define MEM_PROT_EXEC 4
+
+#define MEM_MAX_REGIONS 16
+#define MEM_MAP_MAX_PAGES 1024  // 4MB per region
+#define MEM_MAP_BASE 0xA0000000ULL
+#define MEM_MAP_END 0xC0000000ULL
+
+typedef struct {
+    bool used;
+    u64 base;
+    u32 pages;
+    u8 prot;  // MEM_PROT_* bits
+} mem_region;
+
+// Region table lifecycle, called from spawn_process() / fork().
+void mem_regions_reset(int process_index);
+void mem_regions_copy(int child_process, int parent_process);
+
+// Returns the region's base address, or 0 on failure (bad length/prot,
+// no free slot or address range, out of frames - nothing is left mapped).
+u64 mem_map(int process_index, u64 length, u64 prot);
+// base/length must name exactly one whole existing region.
+bool mem_unmap(int process_index, u64 base, u64 length);
+bool mem_protect(int process_index, u64 base, u64 length, u64 prot);
+
+// For the copy-on-write write-fault path: the PTE flags a private copy of
+// the page at vaddr must get. Outside any region this is the historical
+// 0x06 (user + writable) and *write_allowed is true; inside a region it
+// follows the region's own protection, and *write_allowed is false for a
+// region without MEM_PROT_WRITE (that write must fault, not be "repaired").
+u64 mem_cow_flags(int process_index, u64 vaddr, bool* write_allowed);
+
+#pragma GCC visibility pop

@@ -183,6 +183,7 @@ bool syscall_fork(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         g_processes[proc_index].main_stack_vaddr = g_processes[parent_process].main_stack_vaddr;
         g_processes[proc_index].next_thread_stack_vaddr = g_processes[parent_process].next_thread_stack_vaddr;
         env_inherit(proc_index, parent_process);
+        mem_regions_copy(proc_index, parent_process);
         g_tasks[task_index].process_index = proc_index;
 
         // Stated, honest scope limit: a fresh, empty handle table (handle

@@ -151,7 +151,7 @@ bool split_two_args(char* args, char* first_out, char** second_out) {
 // kernel/gfx/cursor_image.h documents for g_cursor_image.pixels). Fixed
 // the same way: assign every pointer at runtime instead (real `lea`/`mov`
 // instructions, which -fPIC handles fine), lazily on first use.
-#define SHELL_COMMAND_COUNT 109
+#define SHELL_COMMAND_COUNT 112
 static const char* g_shell_commands[SHELL_COMMAND_COUNT];
 static bool g_shell_commands_initialized;
 
@@ -215,6 +215,9 @@ static void shell_commands_init(void) {
     g_shell_commands[106] = "wifi";
     g_shell_commands[107] = "ring3prio";
     g_shell_commands[108] = "ring3env";
+    g_shell_commands[109] = "ring3mmap";
+    g_shell_commands[110] = "ring3mmapro";
+    g_shell_commands[111] = "ring3mmapnx";
     g_shell_commands_initialized = true;
 }
 
@@ -614,6 +617,12 @@ void run_command(void) {
         cmd_ring3_prio();
     } else if (streq(g_line_buffer, "ring3env")) {
         cmd_ring3_env();
+    } else if (streq(g_line_buffer, "ring3mmap")) {
+        cmd_ring3_mmap(39, "ring3mmap");
+    } else if (streq(g_line_buffer, "ring3mmapro")) {
+        cmd_ring3_mmap(40, "ring3mmapro");
+    } else if (streq(g_line_buffer, "ring3mmapnx")) {
+        cmd_ring3_mmap(41, "ring3mmapnx");
     } else if (streq(g_line_buffer, "tcp")) {
         cmd_tcp();
     } else if (starts_with(g_line_buffer, "echo ")) {

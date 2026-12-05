@@ -526,3 +526,21 @@ void cmd_ring3_env(void) {
     vga_print("sent ring3 env trigger");
     serial_print("sent ring3 env trigger");
 }
+
+// Memory.map (Faza I point 4, see ring3prog_security.c triggers 39-41):
+// ring3mmap (39), ring3mmapro (40) and ring3mmapnx (41) - the last two
+// deliberately halt the kernel, run each on a fresh boot.
+void cmd_ring3_mmap(u64 trigger, const char* name) {
+    bool ok = channel_send(g_ring3_channel_demo, trigger);
+    if (!ok) {
+        vga_print(name);
+        serial_print(name);
+        vga_print(" failed - channel full");
+        serial_print(" failed - channel full");
+        return;
+    }
+    vga_print("sent ");
+    serial_print("sent ");
+    vga_print(name);
+    serial_print(name);
+}
