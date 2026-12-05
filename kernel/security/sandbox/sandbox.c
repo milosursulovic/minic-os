@@ -72,7 +72,8 @@ int sandbox_policy_from_manifest(const app_manifest* manifest) {
     deny(p, 49);  // setuid - never grantable through a manifest
     if ((manifest->permissions & MANIFEST_PERM_NETWORK) == 0) {
         deny_range(p, 20, 25);  // ping/DNS/TCP requests
-        deny_range(p, 59, 63);  // sockets
+        deny_range(p, 59, 63);    // sockets
+        deny_range(p, 119, 124);  // socket create/bind/listen/connect/sendto/recvfrom
     }
     if ((manifest->permissions & MANIFEST_PERM_SPAWN) == 0) {
         deny(p, 6);   // spawn from path

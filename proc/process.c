@@ -9,6 +9,7 @@
 #include "../kernel/fs/vfs/vfs.h"
 #include "../kernel/security/exec_sign/exec_sign.h"
 #include "../kernel/security/sandbox/sandbox.h"
+#include "ipc/socket/socket.h"
 #include "../kernel/lib/strings.h"
 
 #pragma GCC visibility push(hidden)
@@ -239,6 +240,10 @@ void process_release_handles(int process_index) {
         if (hd->used) {
             if (g_objects[hd->object_index].type == OBJ_SANDBOX) {
                 sandbox_policy_free(g_objects[hd->object_index].data_index);
+            }
+            if (g_objects[hd->object_index].type == OBJ_SOCKET) {
+                // No FIN exchange: process exit runs with interrupts off.
+                socket_abort(g_objects[hd->object_index].data_index);
             }
             free_object(hd->object_index);
             free_handle(process_index, h);

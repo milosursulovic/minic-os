@@ -16,6 +16,7 @@
 
 #include "../../types.h"
 #include "../gui_toolkit.h"
+#include "../gui_toolkit/socket.h"
 
 #define O_RDONLY 0
 #define O_WRONLY 1
@@ -33,6 +34,13 @@
 #define ENOENT 2
 #define EACCES 13
 #define EINVAL 22
+#define EAGAIN 11
+#define EDESTADDRREQ 89
+#define EMSGSIZE 90
+#define EOPNOTSUPP 95
+#define EAFNOSUPPORT 97
+#define EADDRINUSE 98
+#define ECONNREFUSED 111
 
 // static (not a real per-thread errno_location()) - keeps this a safe
 // tentative definition even if some future program includes this header
@@ -100,13 +108,15 @@ static __attribute__((unused)) int lseek(int fd, i64 offset, int whence) {
     return (int) result;
 }
 
+// One fd space for files and sockets (both are kernel handles), so
+// close() tries each kind - each syscall checks the handle's real object
+// type and refuses anything else without side effects.
 static __attribute__((unused)) int close(int fd) {
-    bool ok = gt_file_close(fd);
-    if (!ok) {
-        errno = EIO;
-        return -1;
+    if (gt_file_close(fd) || gt_socket_close(fd)) {
+        return 0;
     }
-    return 0;
+    errno = EBADF;
+    return -1;
 }
 
 // Real unlink() (Faza I point 13, item 11) - wraps the new VFS-aware
@@ -168,4 +178,263 @@ static __attribute__((unused)) int fcntl(int fd, int cmd) {
     }
     errno = EINVAL;
     return -1;
+}
+
+// --- Sockets (Faza I points 10/13) ---
+//
+// A real BSD-socket surface over the kernel's Socket object (syscalls
+// 59-63/119-124, gt_socket_* in proc/gui_toolkit/socket.h): real
+// struct sockaddr_in layout with network byte order, real AF_INET/
+// SOCK_STREAM/SOCK_DGRAM values, fds that are kernel handles like
+// open()'s. Stated limits: IPv4 only; flags must be 0; blocking calls
+// wait at most the kernel's fixed bound and then fail with EAGAIN (no
+// SO_RCVTIMEO/O_NONBLOCK); a failed connect() is always ECONNREFUSED
+// (the kernel doesn't tell a RST from a timeout); listen()'s backlog is
+// ignored (one pending connection at a time); no name resolution here -
+// gt_dns_resolve()/gt_socket_tcp_connect() are the native path for that.
+
+#define AF_INET 2
+#define SOCK_STREAM 1
+#define SOCK_DGRAM 2
+#define INADDR_ANY 0u
+#define INADDR_NONE 0xFFFFFFFFu
+
+typedef u32 socklen_t;
+typedef u16 sa_family_t;
+typedef u16 in_port_t;
+
+struct in_addr {
+    u32 s_addr;  // network byte order
+};
+
+struct sockaddr {
+    sa_family_t sa_family;
+    char sa_data[14];
+};
+
+struct sockaddr_in {
+    sa_family_t sin_family;
+    in_port_t sin_port;  // network byte order
+    struct in_addr sin_addr;
+    u8 sin_zero[8];
+};
+
+static __attribute__((unused)) u16 htons(u16 v) {
+    return (u16) ((v << 8) | (v >> 8));
+}
+
+static __attribute__((unused)) u16 ntohs(u16 v) {
+    return htons(v);
+}
+
+static __attribute__((unused)) u32 htonl(u32 v) {
+    return (v << 24) | ((v << 8) & 0x00FF0000u) | ((v >> 8) & 0x0000FF00u) | (v >> 24);
+}
+
+static __attribute__((unused)) u32 ntohl(u32 v) {
+    return htonl(v);
+}
+
+// Dotted quad -> network-order address, INADDR_NONE if malformed.
+static __attribute__((unused)) u32 inet_addr(const char* text) {
+    u32 parts[4];
+    int count = 0;
+    int i = 0;
+    while (count < 4) {
+        if (text[i] < '0' || text[i] > '9') {
+            return INADDR_NONE;
+        }
+        u32 value = 0;
+        int digits = 0;
+        while (text[i] >= '0' && text[i] <= '9') {
+            value = value * 10 + (u32) (text[i] - '0');
+            digits = digits + 1;
+            i = i + 1;
+        }
+        if (digits > 3 || value > 255) {
+            return INADDR_NONE;
+        }
+        parts[count] = value;
+        count = count + 1;
+        if (count < 4) {
+            if (text[i] != '.') {
+                return INADDR_NONE;
+            }
+            i = i + 1;
+        }
+    }
+    if (text[i] != '\0') {
+        return INADDR_NONE;
+    }
+    return htonl((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]);
+}
+
+// sockaddr_in <-> the kernel's packed ip + host-order port.
+static __attribute__((unused)) bool posix_sockaddr_unpack(const struct sockaddr* addr, socklen_t len, u32* ip, u16* port) {
+    if (addr == NULL || len < sizeof(struct sockaddr_in) || addr->sa_family != AF_INET) {
+        errno = addr != NULL && addr->sa_family != AF_INET ? EAFNOSUPPORT : EINVAL;
+        return false;
+    }
+    const struct sockaddr_in* in = (const struct sockaddr_in*) addr;
+    *ip = ntohl(in->sin_addr.s_addr);
+    *port = ntohs(in->sin_port);
+    return true;
+}
+
+static __attribute__((unused)) void posix_sockaddr_pack(u32 ip, u16 port, struct sockaddr* addr, socklen_t* len) {
+    if (addr == NULL || len == NULL || *len < sizeof(struct sockaddr_in)) {
+        return;
+    }
+    struct sockaddr_in* in = (struct sockaddr_in*) addr;
+    in->sin_family = AF_INET;
+    in->sin_port = htons(port);
+    in->sin_addr.s_addr = htonl(ip);
+    int i = 0;
+    while (i < 8) {
+        in->sin_zero[i] = 0;
+        i = i + 1;
+    }
+    *len = sizeof(struct sockaddr_in);
+}
+
+static __attribute__((unused)) int socket(int domain, int type, int protocol) {
+    if (domain != AF_INET) {
+        errno = EAFNOSUPPORT;
+        return -1;
+    }
+    if ((type != SOCK_STREAM && type != SOCK_DGRAM) || protocol != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    int fd = gt_socket_create(type == SOCK_STREAM ? GT_SOCKET_STREAM : GT_SOCKET_DGRAM);
+    if (fd < 0) {
+        errno = EAGAIN;  // out of socket slots or handles
+        return -1;
+    }
+    return fd;
+}
+
+static __attribute__((unused)) int bind(int fd, const struct sockaddr* addr, socklen_t len) {
+    u32 ip;
+    u16 port;
+    if (!posix_sockaddr_unpack(addr, len, &ip, &port)) {
+        return -1;
+    }
+    if (ip != INADDR_ANY) {
+        errno = EINVAL;  // single-address host: only INADDR_ANY is meaningful
+        return -1;
+    }
+    if (!gt_socket_bind(fd, port)) {
+        errno = EADDRINUSE;
+        return -1;
+    }
+    return 0;
+}
+
+static __attribute__((unused)) int listen(int fd, int backlog) {
+    (void) backlog;
+    if (!gt_socket_listen_on(fd)) {
+        errno = EINVAL;
+        return -1;
+    }
+    return 0;
+}
+
+// The kernel's accept() doesn't report the peer, so addr (if given)
+// comes back zeroed with *len set - an honest "unknown", not a guess.
+static __attribute__((unused)) int accept(int fd, struct sockaddr* addr, socklen_t* len) {
+    int conn = gt_socket_accept(fd);
+    if (conn < 0) {
+        errno = EAGAIN;
+        return -1;
+    }
+    posix_sockaddr_pack(0, 0, addr, len);
+    return conn;
+}
+
+static __attribute__((unused)) int connect(int fd, const struct sockaddr* addr, socklen_t len) {
+    u32 ip;
+    u16 port;
+    if (!posix_sockaddr_unpack(addr, len, &ip, &port)) {
+        return -1;
+    }
+    if (!gt_socket_connect(fd, ip, port)) {
+        errno = ECONNREFUSED;
+        return -1;
+    }
+    return 0;
+}
+
+static __attribute__((unused)) int posix_socket_result(int n) {
+    if (n == GT_SOCKET_TIMEOUT) {
+        errno = EAGAIN;
+        return -1;
+    }
+    if (n < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    return n;
+}
+
+static __attribute__((unused)) int send(int fd, const void* buf, u32 len, int flags) {
+    if (flags != 0) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    int n = (int) (i64) gt_syscall(61, (u64) fd, (u64) buf, (u64) len);
+    if (n < 0) {
+        errno = EDESTADDRREQ;  // unconnected datagram socket, or a dead connection
+        return -1;
+    }
+    return n;
+}
+
+static __attribute__((unused)) int recv(int fd, void* buf, u32 len, int flags) {
+    if (flags != 0) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    return posix_socket_result(gt_socket_receive(fd, (u8*) buf, len));
+}
+
+static __attribute__((unused)) int sendto(int fd, const void* buf, u32 len, int flags,
+                                          const struct sockaddr* addr, socklen_t addr_len) {
+    if (flags != 0) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    if (addr == NULL) {
+        return send(fd, buf, len, 0);
+    }
+    u32 ip;
+    u16 port;
+    if (!posix_sockaddr_unpack(addr, addr_len, &ip, &port)) {
+        return -1;
+    }
+    if (len > 1472) {
+        errno = EMSGSIZE;
+        return -1;
+    }
+    int n = gt_socket_sendto(fd, (const u8*) buf, len, ip, port);
+    if (n < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    return n;
+}
+
+static __attribute__((unused)) int recvfrom(int fd, void* buf, u32 len, int flags,
+                                            struct sockaddr* addr, socklen_t* addr_len) {
+    if (flags != 0) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    u32 ip = 0;
+    u16 port = 0;
+    int n = posix_socket_result(gt_socket_recvfrom(fd, (u8*) buf, len, &ip, &port));
+    if (n >= 0) {
+        posix_sockaddr_pack(ip, port, addr, addr_len);
+    }
+    return n;
 }

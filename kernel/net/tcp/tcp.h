@@ -96,5 +96,9 @@ u32 tcp_server_receive(int conn_slot, u8* buf, u32 max_len, u64 timeout_ticks);
 // Real FIN/ACK exchange (mirrors tcp_fetch_conn's own close sequence),
 // then frees the slot.
 void tcp_server_close(int conn_slot);
+// Frees a listener slot (stops accepting on its port).
+void tcp_unlisten(int listener_slot);
+// Frees a connection slot without sending anything - see tcp.c.
+void tcp_abort(int conn_slot);
 
 #pragma GCC visibility pop

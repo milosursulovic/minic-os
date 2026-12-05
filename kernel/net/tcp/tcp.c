@@ -435,105 +435,114 @@ bool tcp_stream_open(u8* ip, u16 port, tcp_conn_t* conn) {
     return true;
 }
 
-bool tcp_stream_send(tcp_conn_t* conn, const u8* data, u16 len) {
-    u8 recv_buf[1500];
-    tcp_segment_info seg;
-    if (!tcp_send_reliable(&conn->gateway_mac[0], &conn->target_ip[0], conn->target_port, conn->local_port,
-                            conn->my_seq, conn->peer_seq, TCP_FLAG_PSH | TCP_FLAG_ACK,
-                            (u8*) data, len, &recv_buf[0], &seg)) {
-        return false;
-    }
-    conn->my_seq = conn->my_seq + len;
-
-    bool acked_something_new = false;
-    if (seg.payload_len > 0) {
-        u16 space = (u16) (TCP_STREAM_PENDING_BUF_LEN - conn->pending_len);
-        u16 copy_len = seg.payload_len;
-        if (copy_len > space) {
-            copy_len = space;  // shouldn't happen with this codebase's small handshake/app messages
-        }
+// Takes in one segment from the peer. Only the next in-order payload is
+// kept (appended to pending_buf, if it fits); a duplicate, out-of-order
+// or no-room segment is dropped and left for the peer to retransmit -
+// it never gets spliced into the stream. Real bug fixed 2026-12-05 with
+// the POSIX socket layer: the stream code used to take whatever segment
+// arrived next as the next bytes (no sequence check at all) and a pure
+// ACK as an empty read, so a 3000-byte echo came back as 2048 wrong
+// bytes - invisible while the only user was TLS's strictly
+// request/response exchange.
+static void tcp_stream_absorb(tcp_conn_t* conn, u8* recv_buf, tcp_segment_info* seg) {
+    bool fin = (seg->flags & TCP_FLAG_FIN) != 0;
+    if (seg->payload_len > 0 && seg->seq == conn->peer_seq
+        && seg->payload_len <= TCP_STREAM_PENDING_BUF_LEN - conn->pending_len) {
         int i = 0;
-        while (i < (int) copy_len) {
-            conn->pending_buf[conn->pending_len + i] = recv_buf[seg.payload_offset + i];
+        while (i < (int) seg->payload_len) {
+            conn->pending_buf[conn->pending_len + i] = recv_buf[seg->payload_offset + i];
             i = i + 1;
         }
-        conn->pending_len = (u16) (conn->pending_len + copy_len);
-        conn->peer_seq = conn->peer_seq + seg.payload_len;
-        acked_something_new = true;
+        conn->pending_len = (u16) (conn->pending_len + seg->payload_len);
+        conn->peer_seq = conn->peer_seq + seg->payload_len;
     }
-    if ((seg.flags & TCP_FLAG_FIN) != 0) {
+    if (fin && !conn->peer_finished && seg->seq + seg->payload_len == conn->peer_seq) {
         conn->peer_seq = conn->peer_seq + 1;
         conn->peer_finished = true;
-        acked_something_new = true;
     }
-    if (acked_something_new) {
+    if (seg->payload_len > 0 || fin) {
+        // ACK what we actually hold - a dropped segment re-ACKs the old
+        // edge, which is exactly what tells the peer to resend it.
         tcp_send_segment(&conn->gateway_mac[0], &conn->target_ip[0], conn->target_port, conn->local_port,
                           conn->my_seq, conn->peer_seq, TCP_FLAG_ACK, NULL, 0);
     }
-    return true;
+}
+
+bool tcp_stream_send(tcp_conn_t* conn, const u8* data, u16 len) {
+    u8 recv_buf[1500];
+    tcp_segment_info seg;
+    u32 end_seq = conn->my_seq + len;
+    int attempt = 0;
+    while (attempt < TCP_MAX_ATTEMPTS) {
+        if (!tcp_send_segment(&conn->gateway_mac[0], &conn->target_ip[0], conn->target_port, conn->local_port,
+                               conn->my_seq, conn->peer_seq, TCP_FLAG_PSH | TCP_FLAG_ACK, (u8*) data, len)) {
+            return false;
+        }
+        // Wait for the ACK that actually covers this data - anything else
+        // that arrives meanwhile (the peer's own data, an older ACK) is
+        // absorbed, not mistaken for it.
+        u64 start = g_tick_count;
+        while (g_tick_count - start < TCP_RTO_TICKS) {
+            u64 left = TCP_RTO_TICKS - (g_tick_count - start);
+            if (!tcp_wait_segment(&conn->target_ip[0], conn->target_port, conn->local_port, left,
+                                   &recv_buf[0], 1500, &seg)) {
+                break;
+            }
+            if ((seg.flags & TCP_FLAG_RST) != 0) {
+                return false;
+            }
+            tcp_stream_absorb(conn, &recv_buf[0], &seg);
+            if ((seg.flags & TCP_FLAG_ACK) != 0 && (i32) (seg.ack - end_seq) >= 0) {
+                conn->my_seq = end_seq;
+                return true;
+            }
+        }
+        attempt = attempt + 1;
+    }
+    return false;
 }
 
 bool tcp_stream_receive(tcp_conn_t* conn, u8* buf, u16 max_len, u64 timeout_ticks, u16* len_out) {
-    if (conn->pending_len > 0) {
-        u16 copy_len = conn->pending_len;
-        if (copy_len > max_len) {
-            copy_len = max_len;
-        }
-        int i = 0;
-        while (i < (int) copy_len) {
-            buf[i] = conn->pending_buf[i];
-            i = i + 1;
-        }
-        u16 remaining = (u16) (conn->pending_len - copy_len);
-        i = 0;
-        while (i < (int) remaining) {
-            conn->pending_buf[i] = conn->pending_buf[copy_len + i];
-            i = i + 1;
-        }
-        conn->pending_len = remaining;
-        *len_out = copy_len;
-        return true;
-    }
-    if (conn->peer_finished) {
-        *len_out = 0;
-        return false;
-    }
-
-    tcp_segment_info seg;
     u8 recv_buf[1500];
-    if (!tcp_wait_segment(&conn->target_ip[0], conn->target_port, conn->local_port, timeout_ticks,
-                           &recv_buf[0], 1500, &seg)) {
+    tcp_segment_info seg;
+    u64 start = g_tick_count;
+    // Pure ACKs and dropped segments don't end the wait - only real
+    // in-order bytes, the peer's FIN, or the timeout do.
+    while (conn->pending_len == 0 && !conn->peer_finished) {
+        u64 elapsed = g_tick_count - start;
+        if (elapsed >= timeout_ticks) {
+            break;
+        }
+        if (!tcp_wait_segment(&conn->target_ip[0], conn->target_port, conn->local_port, timeout_ticks - elapsed,
+                               &recv_buf[0], 1500, &seg)) {
+            break;
+        }
+        if ((seg.flags & TCP_FLAG_RST) != 0) {
+            conn->peer_finished = true;
+            break;
+        }
+        tcp_stream_absorb(conn, &recv_buf[0], &seg);
+    }
+    if (conn->pending_len == 0) {
         *len_out = 0;
         return false;
     }
-    u16 copy_len = seg.payload_len;
+    u16 copy_len = conn->pending_len;
     if (copy_len > max_len) {
         copy_len = max_len;
     }
     int i = 0;
     while (i < (int) copy_len) {
-        buf[i] = recv_buf[seg.payload_offset + i];
+        buf[i] = conn->pending_buf[i];
         i = i + 1;
     }
-    // Any bytes the caller didn't have room for aren't lost - stash them in
-    // the pending buffer (known empty here, since the branch above already
-    // drains it first) so the next tcp_stream_receive() call picks them up.
-    u16 leftover = (u16) (seg.payload_len - copy_len);
-    if (leftover > 0 && leftover <= TCP_STREAM_PENDING_BUF_LEN) {
-        i = 0;
-        while (i < (int) leftover) {
-            conn->pending_buf[i] = recv_buf[seg.payload_offset + copy_len + i];
-            i = i + 1;
-        }
-        conn->pending_len = leftover;
+    u16 remaining = (u16) (conn->pending_len - copy_len);
+    i = 0;
+    while (i < (int) remaining) {
+        conn->pending_buf[i] = conn->pending_buf[copy_len + i];
+        i = i + 1;
     }
-    conn->peer_seq = conn->peer_seq + seg.payload_len;
-    if ((seg.flags & TCP_FLAG_FIN) != 0) {
-        conn->peer_seq = conn->peer_seq + 1;
-        conn->peer_finished = true;
-    }
-    tcp_send_segment(&conn->gateway_mac[0], &conn->target_ip[0], conn->target_port, conn->local_port,
-                      conn->my_seq, conn->peer_seq, TCP_FLAG_ACK, NULL, 0);
+    conn->pending_len = remaining;
     *len_out = copy_len;
     return true;
 }
@@ -667,51 +676,60 @@ static int tcp_conn_alloc_server(u16 local_port, u8* remote_ip, u16 remote_port,
 
 int tcp_accept(int listener_slot, u64 timeout_ticks, u8* remote_ip_out, u16* remote_port_out) {
     u16 local_port = g_tcp_listeners[listener_slot].port;
-
-    u8 remote_mac[6];
-    u8 remote_ip[4];
-    u16 remote_port;
     u8 recv_buf[1500];
-    tcp_segment_info syn_info;
-    if (!tcp_wait_syn(local_port, timeout_ticks, &recv_buf[0], 1500, &remote_mac[0], &remote_ip[0],
-                       &remote_port, &syn_info)) {
-        return -1;
-    }
+    u64 start = g_tick_count;
+    // Real bug fixed 2026-12-05: one failed handshake used to fail the
+    // whole accept - and the first SYN read is often a stale one (a
+    // client that tried before this port was listening has already
+    // given up, so its SYN-ACK goes nowhere). Keep taking SYNs until one
+    // completes or the overall timeout runs out.
+    while (g_tick_count - start < timeout_ticks) {
+        u64 left = timeout_ticks - (g_tick_count - start);
+        u8 remote_mac[6];
+        u8 remote_ip[4];
+        u16 remote_port;
+        tcp_segment_info syn_info;
+        if (!tcp_wait_syn(local_port, left, &recv_buf[0], 1500, &remote_mac[0], &remote_ip[0],
+                           &remote_port, &syn_info)) {
+            return -1;
+        }
 
-    int slot = tcp_conn_alloc_server(local_port, &remote_ip[0], remote_port, &remote_mac[0]);
-    if (slot < 0) {
-        return -1;
-    }
+        int slot = tcp_conn_alloc_server(local_port, &remote_ip[0], remote_port, &remote_mac[0]);
+        if (slot < 0) {
+            return -1;
+        }
 
-    u32 my_seq = 0x20000 + (u32) g_tick_count;
-    u32 peer_seq = syn_info.seq + 1;
-    if (!tcp_send_segment(&remote_mac[0], &remote_ip[0], remote_port, local_port, my_seq, peer_seq,
-                           TCP_FLAG_SYN | TCP_FLAG_ACK, NULL, 0)) {
-        tcp_conn_close(slot);
-        return -1;
-    }
+        u32 my_seq = 0x20000 + (u32) g_tick_count;
+        u32 peer_seq = syn_info.seq + 1;
+        if (!tcp_send_segment(&remote_mac[0], &remote_ip[0], remote_port, local_port, my_seq, peer_seq,
+                               TCP_FLAG_SYN | TCP_FLAG_ACK, NULL, 0)) {
+            tcp_conn_close(slot);
+            return -1;
+        }
 
-    tcp_segment_info ack_info;
-    if (!tcp_wait_segment(&remote_ip[0], remote_port, local_port, timeout_ticks, &recv_buf[0], 1500, &ack_info)) {
-        tcp_conn_close(slot);
-        return -1;
-    }
-    if ((ack_info.flags & TCP_FLAG_ACK) == 0 || ack_info.ack != my_seq + 1) {
-        tcp_conn_close(slot);
-        return -1;
-    }
-    my_seq = my_seq + 1;
+        tcp_segment_info ack_info;
+        bool established = tcp_wait_segment(&remote_ip[0], remote_port, local_port, TCP_RTO_TICKS * 2,
+                                            &recv_buf[0], 1500, &ack_info)
+            && (ack_info.flags & TCP_FLAG_ACK) != 0 && (ack_info.flags & TCP_FLAG_RST) == 0
+            && ack_info.ack == my_seq + 1;
+        if (!established) {
+            tcp_conn_close(slot);
+            continue;
+        }
+        my_seq = my_seq + 1;
 
-    g_tcp_connections[slot].my_seq = my_seq;
-    g_tcp_connections[slot].peer_seq = peer_seq;
+        g_tcp_connections[slot].my_seq = my_seq;
+        g_tcp_connections[slot].peer_seq = peer_seq;
 
-    int i = 0;
-    while (i < 4) {
-        remote_ip_out[i] = remote_ip[i];
-        i = i + 1;
+        int i = 0;
+        while (i < 4) {
+            remote_ip_out[i] = remote_ip[i];
+            i = i + 1;
+        }
+        *remote_port_out = remote_port;
+        return slot;
     }
-    *remote_port_out = remote_port;
-    return slot;
+    return -1;
 }
 
 u32 tcp_server_send(int conn_slot, const u8* data, u16 len) {
@@ -786,5 +804,18 @@ void tcp_server_close(int conn_slot) {
                               c->my_seq + 1, c->peer_seq, TCP_FLAG_ACK, NULL, 0);
         }
     }
+    tcp_conn_close(conn_slot);
+}
+
+void tcp_unlisten(int listener_slot) {
+    g_tcp_listeners[listener_slot].used = false;
+}
+
+// Frees a connection slot (client stream pool or accepted server
+// connection - both live in g_tcp_connections[]) without any wire
+// traffic. For teardown paths that can't run the FIN exchange - process
+// exit holds interrupts off, so the tick count a FIN/ACK wait polls
+// would never advance. The peer sees the connection simply go silent.
+void tcp_abort(int conn_slot) {
     tcp_conn_close(conn_slot);
 }

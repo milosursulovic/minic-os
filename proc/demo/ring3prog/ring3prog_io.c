@@ -238,6 +238,181 @@ bool run_trigger_io(u64 trigger_value) {
         int stat_after_unlink = stat(path, &st2);
         do_syscall(1, (u64) "stat(after unlink) result=0x", (u64) stat_after_unlink, 0);
         do_syscall(1, (u64) "errno=0x", (u64) errno, 0);
+    } else if (trigger_value == 44) {
+        // trigger 44 (ring3posixnet) - Faza I points 10/13: POSIX
+        // socket()/bind()/listen()/accept()/connect()/send()/recv()/
+        // sendto()/recvfrom() over the kernel Socket object. Needs the
+        // host-side echo servers the kernel-qemu-test recipe starts:
+        // TCP 7777 + UDP 7778 on the host (10.0.2.2 from the guest) and a
+        // client connecting to the guest's port 9001 via hostfwd.
+        struct sockaddr_in host_tcp;
+        host_tcp.sin_family = AF_INET;
+        host_tcp.sin_port = htons(7777);
+        host_tcp.sin_addr.s_addr = inet_addr("10.0.2.2");
+        struct sockaddr_in host_udp = host_tcp;
+        host_udp.sin_port = htons(7778);
+        struct sockaddr_in closed_port = host_tcp;
+        closed_port.sin_port = htons(7779);
+
+        int bad = socket(99, SOCK_STREAM, 0);
+        do_syscall(1, (u64) "posixnet: socket(99) errno (97)=0x", (u64) (bad == -1 ? errno : 0), 0);
+        bad = socket(AF_INET, 7, 0);
+        do_syscall(1, (u64) "posixnet: socket(type 7) errno (22)=0x", (u64) (bad == -1 ? errno : 0), 0);
+        do_syscall(1, (u64) "posixnet: inet_addr bad=0x", (u64) inet_addr("10.0.2"), 0);
+
+        // Server side first: the host client is already retrying.
+        int srv = socket(AF_INET, SOCK_STREAM, 0);
+        struct sockaddr_in any;
+        any.sin_family = AF_INET;
+        any.sin_port = htons(9001);
+        any.sin_addr.s_addr = INADDR_ANY;
+        int b = bind(srv, (struct sockaddr*) &any, sizeof(any));
+        int l = listen(srv, 1);
+        do_syscall(1, (u64) "posixnet: server bind+listen=0x", (u64) (b == 0 && l == 0), 0);
+        int b2 = bind(socket(AF_INET, SOCK_STREAM, 0), (struct sockaddr*) &any, sizeof(any));
+        do_syscall(1, (u64) "posixnet: second bind same port errno (98)=0x", (u64) (b2 == -1 ? errno : 0), 0);
+        close(srv + 1);  // the socket the failed bind used (next handle)
+        struct sockaddr_in peer;
+        socklen_t peer_len = sizeof(peer);
+        int conn = accept(srv, (struct sockaddr*) &peer, &peer_len);
+        do_syscall(1, (u64) "posixnet: accept ok=0x", (u64) (conn >= 0), 0);
+        if (conn >= 0) {
+            char req[64];
+            int n = recv(conn, req, 63, 0);
+            do_syscall(1, (u64) "posixnet: server recv n=0x", (u64) n, 0);
+            if (n > 0) {
+                req[n] = 0;
+                do_syscall(1, (u64) &req[0], 0, 0);
+                int sn = send(conn, req, (u32) n, 0);
+                do_syscall(1, (u64) "posixnet: server echoed=0x", (u64) sn, 0);
+            }
+            close(conn);
+        }
+        close(srv);
+
+        // TCP client + echo.
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        int c = connect(fd, (struct sockaddr*) &host_tcp, sizeof(host_tcp));
+        do_syscall(1, (u64) "posixnet: tcp connect=0x", (u64) c, 0);
+        int sn = send(fd, "hello posix tcp", 15, 0);
+        do_syscall(1, (u64) "posixnet: tcp send=0x", (u64) sn, 0);
+        char reply[64];
+        int rn = recv(fd, reply, 63, 0);
+        do_syscall(1, (u64) "posixnet: tcp recv=0x", (u64) rn, 0);
+        if (rn > 0) {
+            reply[rn] = 0;
+            do_syscall(1, (u64) &reply[0], 0, 0);
+        }
+        // 3000 bytes: more than one kernel send chunk (1024) and more than
+        // one segment back. Sum of (i * 7) & 0xFF over i < 3000 = 0x5d5dc
+        // by hand - must come back byte-exact.
+        static u8 big[3000];
+        static u8 big_back[3000];
+        int i = 0;
+        while (i < 3000) {
+            big[i] = (u8) (i * 7);
+            i = i + 1;
+        }
+        int big_sent = send(fd, big, 3000, 0);
+        int total = 0;
+        int rounds = 0;
+        while (total < 3000 && rounds < 40) {
+            int got = recv(fd, &big_back[total], (u32) (3000 - total), 0);
+            if (got <= 0) {
+                break;
+            }
+            total = total + got;
+            rounds = rounds + 1;
+        }
+        u64 sum = 0;
+        bool same = total == 3000;
+        i = 0;
+        while (i < total) {
+            sum = sum + big_back[i];
+            if (big_back[i] != big[i]) {
+                same = false;
+            }
+            i = i + 1;
+        }
+        do_syscall(1, (u64) "posixnet: big sent=0x", (u64) big_sent, 0);
+        do_syscall(1, (u64) "posixnet: big received=0x", (u64) total, 0);
+        do_syscall(1, (u64) "posixnet: big sum (0x5d5dc)=0x", sum, 0);
+        do_syscall(1, (u64) "posixnet: big byte-exact=0x", (u64) same, 0);
+        do_syscall(1, (u64) "posixnet: tcp close=0x", (u64) close(fd), 0);
+        do_syscall(1, (u64) "posixnet: close again errno (9)=0x", (u64) (close(fd) == -1 ? errno : 0), 0);
+
+        int refused = socket(AF_INET, SOCK_STREAM, 0);
+        int rc = connect(refused, (struct sockaddr*) &closed_port, sizeof(closed_port));
+        do_syscall(1, (u64) "posixnet: connect closed port errno (111)=0x", (u64) (rc == -1 ? errno : 0), 0);
+        close(refused);
+
+        // UDP: sendto/recvfrom, then an unconnected send, then connect.
+        int u = socket(AF_INET, SOCK_DGRAM, 0);
+        int us = sendto(u, "hello posix udp", 15, 0, (struct sockaddr*) &host_udp, sizeof(host_udp));
+        do_syscall(1, (u64) "posixnet: udp sendto=0x", (u64) us, 0);
+        struct sockaddr_in from;
+        socklen_t from_len = sizeof(from);
+        char ubuf[64];
+        int ur = recvfrom(u, ubuf, 63, 0, (struct sockaddr*) &from, &from_len);
+        do_syscall(1, (u64) "posixnet: udp recvfrom=0x", (u64) ur, 0);
+        if (ur > 0) {
+            ubuf[ur] = 0;
+            do_syscall(1, (u64) &ubuf[0], 0, 0);
+        }
+        do_syscall(1, (u64) "posixnet: udp from ip=0x", (u64) ntohl(from.sin_addr.s_addr), 0);
+        do_syscall(1, (u64) "posixnet: udp from port=0x", (u64) ntohs(from.sin_port), 0);
+        int unconnected = send(u, "x", 1, 0);
+        do_syscall(1, (u64) "posixnet: unconnected udp send errno (89)=0x", (u64) (unconnected == -1 ? errno : 0), 0);
+        int uc = connect(u, (struct sockaddr*) &host_udp, sizeof(host_udp));
+        int ucs = send(u, "connected udp", 13, 0);
+        int ucr = recv(u, ubuf, 63, 0);
+        do_syscall(1, (u64) "posixnet: udp connect/send/recv=0x", (u64) (uc == 0 && ucs == 13 && ucr == 13), 0);
+        do_syscall(1, (u64) "posixnet: oversized sendto errno (90)=0x",
+                   (u64) (sendto(u, big, 1473, 0, (struct sockaddr*) &host_udp, sizeof(host_udp)) == -1 ? errno : 0), 0);
+        close(u);
+
+        int quiet = socket(AF_INET, SOCK_DGRAM, 0);
+        struct sockaddr_in quiet_addr = any;
+        quiet_addr.sin_port = htons(9555);
+        bind(quiet, (struct sockaddr*) &quiet_addr, sizeof(quiet_addr));
+        int qr = recv(quiet, ubuf, 63, 0);
+        do_syscall(1, (u64) "posixnet: quiet recv errno (11)=0x", (u64) (qr == -1 ? errno : 0), 0);
+        close(quiet);
+
+        // No leaks: 3x the slot count, closed through both close paths.
+        int churn = 0;
+        while (churn < 24) {
+            int s = socket(AF_INET, churn % 2 == 0 ? SOCK_STREAM : SOCK_DGRAM, 0);
+            if (s < 0) {
+                break;
+            }
+            if (churn % 3 == 0) {
+                gt_handle_close(s);  // generic close (syscall 13)
+            } else {
+                close(s);
+            }
+            churn = churn + 1;
+        }
+        do_syscall(1, (u64) "posixnet: create/close cycles (0x18)=0x", (u64) churn, 0);
+
+        // Native API: resolve + connect in one call.
+        int h = gt_socket_tcp_connect("example.com", 80);
+        do_syscall(1, (u64) "posixnet: native connect example.com ok=0x", (u64) (h >= 0), 0);
+        if (h >= 0) {
+            const char* head = "HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n";
+            u32 head_len = 0;
+            while (head[head_len] != 0) {
+                head_len = head_len + 1;
+            }
+            gt_socket_send(h, (const u8*) head, (u16) head_len);
+            char status[13];
+            int hn = gt_socket_receive(h, (u8*) status, 12);
+            if (hn > 0) {
+                status[hn] = 0;
+                do_syscall(1, (u64) &status[0], 0, 0);
+            }
+            gt_socket_close(h);
+        }
     } else {
         return false;
     }
