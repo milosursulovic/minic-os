@@ -3,6 +3,7 @@
 #include "../../sched/task.h"
 #include "../../../proc/process.h"
 #include "../../../proc/ipc/object/object.h"
+#include "../../../proc/ipc/aio/aio.h"
 #include "../../fs/vfs/vfs.h"
 #include "../../mm/paging/paging.h"
 #include "../../lib/rand.h"
@@ -163,6 +164,7 @@ bool syscall_process(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         if (caller_process >= 0) {
             u64 saved_flags = disable_interrupts();
             g_processes[caller_process].used = false;
+            aio_process_exit(caller_process);  // before its pages go: nothing may copy into them after
             free_address_space(g_processes[caller_process].cr3);
             int h = 0;
             while (h < HANDLES_PER_PROCESS) {

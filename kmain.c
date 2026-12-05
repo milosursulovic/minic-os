@@ -16,6 +16,7 @@
 #include "proc/ipc/pipe/pipe.h"
 #include "proc/process.h"
 #include "proc/ipc/io_request/io_request.h"
+#include "proc/ipc/aio/aio.h"
 #include "proc/ipc/net_request/net_request.h"
 #include "proc/ipc/wifi_request/wifi_request.h"
 #include "proc/ipc/net_tcp_request/net_tcp_request.h"
@@ -106,6 +107,7 @@ void _start(void) {
     create_isolated_task(&proc_a_entry);
     create_isolated_task(&proc_b_entry);
     create_task(&io_worker_entry);
+    create_task(&aio_worker_entry);  // Faza I point 7: async I/O + completion queues
     create_task(&net_worker_entry);
     create_task(&wifi_worker_entry);
     create_task(&tcp_worker_entry);

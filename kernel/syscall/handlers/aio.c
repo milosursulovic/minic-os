@@ -1,0 +1,93 @@
+#include "aio.h"
+#include "../../sched/task.h"
+#include "../../../proc/ipc/object/object.h"
+#include "../../../proc/ipc/aio/aio.h"
+#include "../../../proc/ipc/pipe/pipe.h"
+
+// Layout shared with proc/gui_toolkit/aio.h's gt_aio_submit_args.
+typedef struct __attribute__((packed)) {
+    u32 op;             // AIO_OP_*
+    i32 target_handle;  // a File handle (file ops) or Pipe handle (pipe read)
+    u64 buf;
+    u32 len;
+    u64 tag;
+} aio_submit_args;
+
+bool syscall_aio(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
+    (void) a3;
+    int caller_process = g_tasks[g_current_task].process_index;
+    if (num < 114 || num > 118) {
+        return false;
+    }
+    *result = (u64) -1;
+    if (caller_process < 0) {
+        return true;
+    }
+    if (num == 114) {
+        // cq_create() -> handle. SEND = may submit into it, RECEIVE = may reap.
+        int cq = cq_create(caller_process);
+        if (cq < 0) {
+            return true;
+        }
+        int obj = alloc_object(OBJ_COMPLETION_QUEUE, cq);
+        if (obj < 0) {
+            cq_destroy(cq);
+            return true;
+        }
+        int h = alloc_handle(caller_process, obj, RIGHT_SEND | RIGHT_RECEIVE);
+        if (h < 0) {
+            free_object(obj);
+            cq_destroy(cq);
+            return true;
+        }
+        *result = (u64) h;
+        return true;
+    }
+    if (num == 115) {
+        // aio_submit(cq_handle, aio_submit_args*) -> 0 / -1
+        int cq = object_from_handle(caller_process, (int) a1, OBJ_COMPLETION_QUEUE, RIGHT_SEND);
+        aio_submit_args* args = (aio_submit_args*) a2;
+        if (cq < 0 || args == NULL) {
+            return true;
+        }
+        int target = -1;
+        if (args->op == AIO_OP_FILE_READ) {
+            target = object_from_handle(caller_process, args->target_handle, OBJ_FILE, RIGHT_READ);
+        } else if (args->op == AIO_OP_FILE_WRITE) {
+            target = object_from_handle(caller_process, args->target_handle, OBJ_FILE, RIGHT_WRITE);
+        } else if (args->op == AIO_OP_PIPE_READ) {
+            target = object_from_handle(caller_process, args->target_handle, OBJ_PIPE, RIGHT_RECEIVE);
+        }
+        if (target < 0) {
+            return true;
+        }
+        int ok = aio_submit(caller_process, cq, (int) args->op, target, args->buf, args->len, args->tag);
+        *result = (u64) (i64) ok;
+        return true;
+    }
+    if (num == 116 || num == 117) {
+        // cq_poll / cq_wait(cq_handle, aio_completion* out) -> 1 got one,
+        // 0 empty (poll only), -1 error (wait: nothing in flight)
+        int cq = object_from_handle(caller_process, (int) a1, OBJ_COMPLETION_QUEUE, RIGHT_RECEIVE);
+        aio_completion* out = (aio_completion*) a2;
+        if (cq < 0 || out == NULL) {
+            return true;
+        }
+        int r = num == 116 ? cq_poll(caller_process, cq, out) : cq_wait(caller_process, cq, out);
+        *result = (u64) (i64) r;
+        return true;
+    }
+    // 118: pipe_read_wait(pipe_handle, buf, len) - the synchronous form of
+    // syscall 54: blocks until the pipe holds at least one byte, then reads.
+    int pipe_index = object_from_handle(caller_process, (int) a1, OBJ_PIPE, RIGHT_RECEIVE);
+    if (pipe_index < 0 || a3 == 0) {
+        return true;
+    }
+    u32 n = 0;
+    while (n == 0) {
+        wait_until_true(&g_pipes[pipe_index].nonempty);
+        n = pipe_read(pipe_index, (u8*) a2, (u32) a3);  // another reader may have won the race: loop
+    }
+    *result = n;
+    return true;
+}

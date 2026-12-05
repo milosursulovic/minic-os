@@ -18,6 +18,7 @@ typedef struct {
     u32 read_pos;
     u32 write_pos;
     u32 count;  // bytes currently buffered
+    bool nonempty;  // == (count > 0); a blocking reader's waiting_on target
 } pipe_buffer;
 
 extern pipe_buffer g_pipes[PIPE_SLOTS];

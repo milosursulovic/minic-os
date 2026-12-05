@@ -74,3 +74,18 @@ void free_handle(int process_index, int handle_index) {
     g_handle_tables[process_index][handle_index].used = false;
     restore_interrupts(saved_flags);
 }
+
+int object_from_handle(int process_index, int handle_index, int type, int required_rights) {
+    if (process_index < 0 || handle_index < 0 || handle_index >= HANDLES_PER_PROCESS) {
+        return -1;
+    }
+    handle* h = &g_handle_tables[process_index][handle_index];
+    if (!h->used || (h->rights & required_rights) != required_rights) {
+        return -1;
+    }
+    kernel_object* obj = &g_objects[h->object_index];
+    if (!obj->used || obj->type != type) {
+        return -1;
+    }
+    return obj->data_index;
+}

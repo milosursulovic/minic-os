@@ -288,6 +288,19 @@ void timer_wait(int index) {
     yield();
 }
 
+// The generic form of the blocking waits below: blocks the calling task
+// until *flag becomes true, via yield()'s waiting_on wake check.
+void wait_until_true(volatile bool* flag) {
+    while (!*flag) {
+        u64 saved_flags = disable_interrupts();
+        task* self = &g_tasks[g_current_task];
+        self->blocked = true;
+        self->waiting_on = (bool*) flag;
+        restore_interrupts(saved_flags);
+        yield();
+    }
+}
+
 void sleep_ticks(u64 ticks) {
     u64 saved_flags = disable_interrupts();
     task* self = &g_tasks[g_current_task];

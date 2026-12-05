@@ -10,6 +10,20 @@ static void prio_spin_entry(void) {
     gt_thread_exit();
 }
 
+// trigger 42's synchronous pipe reader thread.
+static int g_aio_sync_pipe;
+static volatile int g_aio_sync_n;
+static volatile u64 g_aio_sync_done_tick;
+static u8 g_aio_sync_buf[16];
+
+static void aio_sync_reader_entry(void) {
+    int n = gt_pipe_read_wait(g_aio_sync_pipe, g_aio_sync_buf, 15);
+    g_aio_sync_buf[n > 0 ? n : 0] = 0;
+    g_aio_sync_done_tick = gt_get_ticks();
+    g_aio_sync_n = n;
+    gt_thread_exit();
+}
+
 // Extracted from the former single ring3prog.c (1380 lines) - see that
 // file's own header comment and ring3prog_common.h for the split rationale.
 // Returns true if trigger_value matched one of this group's own triggers
@@ -248,6 +262,101 @@ bool run_trigger_ipc(u64 trigger_value) {
         bool ratio_ok = low_ticks > 0 && diff >= -PRIO_HIGH && diff <= PRIO_HIGH;
         do_syscall(1, (u64) "priority ratio ok=0x", (u64) ratio_ok, 0);
         do_syscall(1, (u64) "joined thread state=0x", gt_thread_query(low, GT_THREAD_STATE), 0);
+    } else if (trigger_value == 42) {
+        // trigger 42 (ring3aio): async I/O + completion queues, and the
+        // three ways to read a pipe (Faza I point 7, syscalls 114-118).
+        gt_aio_completion c;
+        int cq = gt_cq_create();
+        int pr = gt_pipe_open(0, 0);  // well-known boot pipe 0, receive end
+        int pw = gt_pipe_open(0, 1);  // ... and its send end
+        do_syscall(1, (u64) "aio: handles ok=0x", (u64) (cq >= 0 && pr >= 0 && pw >= 0), 0);
+
+        // 1. A real async pipe read: submitted on an EMPTY pipe, so it
+        // cannot have completed before the write below - poll must say 0.
+        char abuf[32];
+        bool submitted = gt_pipe_read_async(pr, abuf, 31, cq, 0xA1);
+        int early = gt_cq_poll(cq, &c);
+        do_syscall(1, (u64) "aio: pipe read submitted=0x", (u64) submitted, 0);
+        do_syscall(1, (u64) "aio: poll before data=0x", (u64) early, 0);
+        gt_pipe_write(pw, (const u8*) "hello aio", 9);
+        int got = gt_cq_wait(cq, &c);
+        abuf[c.result > 0 ? c.result : 0] = 0;
+        do_syscall(1, (u64) "aio: wait got=0x", (u64) got, 0);
+        do_syscall(1, (u64) "aio: tag=0x", c.tag, 0);
+        do_syscall(1, (u64) "aio: result=0x", (u64) c.result, 0);
+        do_syscall(1, (u64) abuf, 0, 0);
+        do_syscall(1, (u64) "aio: wait with nothing in flight=0x", (u64) (i64) gt_cq_wait(cq, &c), 0);
+
+        // 2. Non-blocking vs synchronous pipe reads. The thread blocks in
+        // pipe_read_wait() until the main thread writes 40 ticks later.
+        u8 nbuf[8];
+        do_syscall(1, (u64) "aio: non-blocking read on empty pipe=0x", (u64) gt_pipe_read(pr, nbuf, 8), 0);
+        g_aio_sync_pipe = pr;
+        u64 start = gt_get_ticks();
+        int t = gt_thread_create((u64) &aio_sync_reader_entry);
+        int timer = gt_timer_create(40);
+        gt_timer_wait(timer);
+        gt_pipe_write(pw, (const u8*) "sync", 4);
+        gt_thread_join(t);
+        gt_handle_close(t);
+        gt_handle_close(timer);
+        do_syscall(1, (u64) "aio: sync read n=0x", (u64) g_aio_sync_n, 0);
+        do_syscall(1, (u64) (const char*) g_aio_sync_buf, 0, 0);
+        do_syscall(1, (u64) "aio: sync read blocked >= 40 ticks=0x", (u64) (g_aio_sync_done_tick - start >= 40), 0);
+
+        // 3. Async file read and write.
+        int fw = gt_file_open("/system/aio.txt", 1);
+        gt_file_write(fw, (const u8*) "async file data!", 16);
+        gt_file_close(fw);
+        int fr = gt_file_open("/system/aio.txt", 0);
+        char fbuf[64];
+        gt_file_read_async(fr, fbuf, 63, cq, 0xB1);
+        gt_cq_wait(cq, &c);
+        fbuf[c.result > 0 ? c.result : 0] = 0;
+        do_syscall(1, (u64) "aio: file read tag=0x", c.tag, 0);
+        do_syscall(1, (u64) "aio: file read result=0x", (u64) c.result, 0);
+        do_syscall(1, (u64) fbuf, 0, 0);
+
+        int fw2 = gt_file_open("/system/aiow.txt", 1);
+        char wbuf[16] = "written async";
+        gt_file_write_async(fw2, wbuf, 13, cq, 0xC1);
+        wbuf[0] = 'X';  // the data was copied at submit time - must not matter
+        gt_cq_wait(cq, &c);
+        do_syscall(1, (u64) "aio: file write tag=0x", c.tag, 0);
+        do_syscall(1, (u64) "aio: file write result=0x", (u64) c.result, 0);
+        gt_file_close(fw2);
+        int fr2 = gt_file_open("/system/aiow.txt", 0);
+        int n2 = gt_file_read(fr2, (u8*) fbuf, 63);
+        gt_file_close(fr2);
+        fbuf[n2 > 0 ? n2 : 0] = 0;
+        do_syscall(1, (u64) "aio: written file reads back: ", 0, 0);
+        do_syscall(1, (u64) fbuf, 0, 0);
+
+        // 4. Rights and queue depth: 8 in flight max, a 9th is refused.
+        bool wrong_rights = !gt_file_write_async(fr, wbuf, 4, cq, 0xD1)
+            && !gt_pipe_read_async(pw, abuf, 4, cq, 0xD2);
+        do_syscall(1, (u64) "aio: wrong-rights submits rejected=0x", (u64) wrong_rights, 0);
+        int accepted = 0;
+        u64 tag = 1;
+        while (tag <= 9) {
+            if (gt_file_read_async(fr, fbuf, 8, cq, tag)) {
+                accepted = accepted + 1;
+            }
+            tag = tag + 1;
+        }
+        u64 tag_sum = 0;
+        int reaped = 0;
+        while (gt_cq_wait(cq, &c) == 1) {
+            tag_sum = tag_sum + c.tag;
+            reaped = reaped + 1;
+        }
+        do_syscall(1, (u64) "aio: accepted of 9=0x", (u64) accepted, 0);
+        do_syscall(1, (u64) "aio: reaped=0x", (u64) reaped, 0);
+        do_syscall(1, (u64) "aio: tag sum (1..8 = 0x24)=0x", tag_sum, 0);
+        gt_file_close(fr);
+
+        do_syscall(1, (u64) "aio: close queue ok=0x", (u64) gt_handle_close(cq), 0);
+        do_syscall(1, (u64) "aio: poll after close=0x", (u64) (i64) gt_cq_poll(cq, &c), 0);
     } else {
         return false;
     }

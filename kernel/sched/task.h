@@ -75,6 +75,7 @@ void mutex_lock(int index);
 void mutex_unlock(int index);
 void timer_wait(int index);
 void sleep_ticks(u64 ticks);
+void wait_until_true(volatile bool* flag);
 u64 channel_receive(int channel_index);
 u32 channel_receive_msg(int channel_index, void* buf, u32 max_len);
 void io_request_wait(int slot_index);

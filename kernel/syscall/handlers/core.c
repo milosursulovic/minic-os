@@ -3,6 +3,7 @@
 #include "../../lib/strings.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
+#include "../../../proc/ipc/aio/aio.h"
 
 // 1 print (message + one hex value, tagged with task/process index),
 // 13 handle_close (generic across every object type via
@@ -45,6 +46,10 @@ bool syscall_core(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         if (!g_handle_tables[caller_process][handle_idx].used) {
             *result = (u64) -1;
             return true;
+        }
+        kernel_object* obj = &g_objects[g_handle_tables[caller_process][handle_idx].object_index];
+        if (obj->type == OBJ_COMPLETION_QUEUE) {
+            cq_destroy(obj->data_index);  // the queue itself, not just its object entry
         }
         free_object(g_handle_tables[caller_process][handle_idx].object_index);
         free_handle(caller_process, handle_idx);

@@ -61,3 +61,9 @@ static __attribute__((unused)) int gt_format_hex(u64 value, char* out) {
 static __attribute__((unused)) void gt_debug_print(const char* msg, u64 value) {
     gt_syscall(1, (u64) msg, value, 0);
 }
+
+// Closes any handle (syscall 13) - frees the caller's handle slot and the
+// object behind it. True on success.
+static __attribute__((unused)) bool gt_handle_close(int handle) {
+    return gt_syscall(13, (u64) handle, 0, 0) == 0;
+}

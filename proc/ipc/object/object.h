@@ -55,6 +55,9 @@
 // same async issue/wait shape as OBJ_NET_PING_REQUEST/OBJ_NET_TCP_REQUEST,
 // data_index into proc/ipc/wifi_request/wifi_request.h's g_wifi_requests[].
 #define OBJ_WIFI_REQUEST 18
+// Faza I point 7: a completion queue async I/O requests post into -
+// data_index into proc/ipc/aio/aio.h's g_completion_queues[].
+#define OBJ_COMPLETION_QUEUE 19
 
 typedef struct {
     bool used;
@@ -97,5 +100,9 @@ void free_object(int object_index);
 // "handle 0 = myself". rights is fixed forever at grant time.
 int alloc_handle(int process_index, int object_index, int rights);
 void free_handle(int process_index, int handle_index);
+// Resolves handle_index in process_index's own table: the object's
+// data_index if the handle is live, of `type`, and carries every bit of
+// `required_rights` - else -1.
+int object_from_handle(int process_index, int handle_index, int type, int required_rights);
 
 #pragma GCC visibility pop
