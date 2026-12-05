@@ -55,7 +55,8 @@ void process_entry_trampoline(void) {
 // user stack, schedules a task entering ring3 at load_vaddr. Returns
 // the process index, or -1 on failure. Reuses an exited process slot
 // if one exists, else appends (bounded by 4).
-int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vaddr, bool sandboxed) {
+int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vaddr, bool sandboxed,
+                  const app_manifest* manifest) {
     int proc_index = -1;
     int p = 0;
     while (p < g_process_count) {
@@ -66,6 +67,13 @@ int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vadd
         p = p + 1;
     }
     if (proc_index < 0 && g_process_count >= MAX_PROCESSES) {
+        return -1;
+    }
+
+    // The image must end below its own stack page - mapping the stack
+    // over the image's last pages would silently share them.
+    u64 image_bytes = (u64) image_end - (u64) image_start;
+    if (load_vaddr < stack_vaddr + 4096 && stack_vaddr < load_vaddr + ((image_bytes + 4095) & ~((u64) 4095))) {
         return -1;
     }
 
@@ -151,15 +159,29 @@ int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vadd
     // section as the self-handle above, not after this function returns -
     // otherwise the brand-new task (already schedulable the instant
     // create_task_with_cr3() ran) could get preempted into and make a
-    // syscall before the restriction actually existed.
+    // syscall before the restriction actually existed. Fail closed: a
+    // program whose sandbox can't be fully granted (out of policy/object/
+    // handle slots) never runs - it used to run unrestricted.
+    bool sandbox_ok = true;
     if (sandboxed) {
-        int policy_slot = sandbox_policy_create(sandbox_default_denied_low(), sandbox_default_denied_high());
-        if (policy_slot >= 0) {
-            int sandbox_object = alloc_object(OBJ_SANDBOX, policy_slot);
-            if (sandbox_object >= 0) {
-                alloc_handle(proc_index, sandbox_object, 0);
-            }
+        int policy_slot = manifest != NULL
+            ? sandbox_policy_from_manifest(manifest)
+            : sandbox_policy_create(sandbox_default_denied_low(), sandbox_default_denied_high());
+        sandbox_ok = policy_slot >= 0 && sandbox_grant(proc_index, policy_slot);
+        if (policy_slot >= 0 && !sandbox_ok) {
+            sandbox_policy_free(policy_slot);
         }
+    }
+    if (sandbox_ok) {
+        sandbox_ok = sandbox_inherit(proc_index, g_tasks[g_current_task].process_index);
+    }
+    if (!sandbox_ok) {
+        process_release_handles(proc_index);
+        g_processes[proc_index].used = false;
+        g_tasks[task_index].used = false;
+        restore_interrupts(saved_flags);
+        free_address_space(cr3);  // never ran: nothing else references it
+        return -1;
     }
 
     restore_interrupts(saved_flags);
@@ -176,7 +198,7 @@ int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vadd
 // simply always failed for testprog.bin from that point on, with no
 // crash - just spawn_process()-family syscalls silently returning -1.
 // 65536 is real headroom, not another exact-fit.
-#define LOADED_IMAGE_BUF_SIZE 65536
+#define LOADED_IMAGE_BUF_SIZE (256 * 1024)  // grown again: testprog.bin passed 64KB (~135KB now)
 static u8 g_loaded_image_buf[LOADED_IMAGE_BUF_SIZE];
 
 // Faza I point 14, item 17: this is a real trust boundary - path can
@@ -193,10 +215,36 @@ int spawn_process_from_path(const char* path, u64 load_vaddr, u64 stack_vaddr) {
     }
     const u8* payload;
     u32 payload_len;
-    if (!exec_sign_verify(&g_loaded_image_buf[0], (u32) n, &payload, &payload_len)) {
+    const u8* manifest_text;
+    u32 manifest_len;
+    if (!exec_sign_verify(&g_loaded_image_buf[0], (u32) n, &payload, &payload_len, &manifest_text, &manifest_len)) {
         return -1;
     }
-    return spawn_process((u8*) payload, (u8*) payload + payload_len, load_vaddr, stack_vaddr, true);
+    // Faza I point 14: a signed manifest replaces the default policy with
+    // exactly what it declares. An invalid one refuses the program.
+    if (manifest_text != NULL) {
+        app_manifest manifest;
+        if (!manifest_parse(manifest_text, manifest_len, &manifest)) {
+            return -1;
+        }
+        return spawn_process((u8*) payload, (u8*) payload + payload_len, load_vaddr, stack_vaddr, true, &manifest);
+    }
+    return spawn_process((u8*) payload, (u8*) payload + payload_len, load_vaddr, stack_vaddr, true, NULL);
+}
+
+void process_release_handles(int process_index) {
+    int h = 0;
+    while (h < HANDLES_PER_PROCESS) {
+        handle* hd = &g_handle_tables[process_index][h];
+        if (hd->used) {
+            if (g_objects[hd->object_index].type == OBJ_SANDBOX) {
+                sandbox_policy_free(g_objects[hd->object_index].data_index);
+            }
+            free_object(hd->object_index);
+            free_handle(process_index, h);
+        }
+        h = h + 1;
+    }
 }
 
 // --- Per-process environment (Faza I point 3) ---

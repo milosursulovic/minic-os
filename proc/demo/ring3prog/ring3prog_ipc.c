@@ -61,7 +61,7 @@ bool run_trigger_ipc(u64 trigger_value) {
 
         process child_image;
         child_image.path = "/system/testprog.bin";
-        u64 child_task_index = process_spawn(&child_image, 0x80000000, 0x80020000);
+        u64 child_task_index = process_spawn(&child_image, RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
         bool mapped_into_child = gt_shm_map_into(shm_handle, child_task_index, vaddr1);
         do_syscall(1, (u64) "shm_map_into(child) ok=0x", (u64) mapped_into_child, 0);
     } else if (trigger_value == 20) {
@@ -156,7 +156,7 @@ bool run_trigger_ipc(u64 trigger_value) {
 
         process child_image;
         child_image.path = "/system/testprog.bin";
-        u64 child_task_index = process_spawn(&child_image, 0x80000000, 0x80020000);
+        u64 child_task_index = process_spawn(&child_image, RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
         do_syscall(1, (u64) "shmsync child_task_index=0x", child_task_index, 0);
 
         // Granted atomically - see syscall 84's own comment for why three

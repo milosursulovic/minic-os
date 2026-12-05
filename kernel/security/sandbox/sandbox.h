@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../types.h"
+#include "../manifest/manifest.h"
 
 // Generalized capability-based sandbox (Faza I point 14, item 17) -
 // directly generalizes item 14's own earlier RTC-driver isolation
@@ -32,11 +33,34 @@ typedef struct {
     bool used;
     u64 denied_low;   // syscalls 0-63, bit N = syscall N denied
     u64 denied_high;  // syscalls 64-127, bit N = syscall (64+N) denied
+    // Manifest policies (Faza I point 14): when restrict_paths is set,
+    // every path-taking syscall is refused unless its path lies under one
+    // of prefixes[] (none declared = no file access at all).
+    bool restrict_paths;
+    int prefix_count;
+    char prefixes[MANIFEST_MAX_PREFIXES][MANIFEST_PREFIX_MAX];
 } sandbox_policy;
 
 extern sandbox_policy g_sandbox_policies[SANDBOX_POLICY_SLOTS];
 
 int sandbox_policy_create(u64 denied_low, u64 denied_high);
+// The least-privilege policy for a program carrying this manifest. -1 if
+// no policy slot is free (callers must then refuse to run the program).
+int sandbox_policy_from_manifest(const app_manifest* manifest);
+// Releases a policy slot - when its OBJ_SANDBOX holder exits.
+void sandbox_policy_free(int slot);
+// Gives process_index an OBJ_SANDBOX handle on policy_slot. False if no
+// object/handle slot is free (the policy is then still the caller's).
+bool sandbox_grant(int process_index, int policy_slot);
+// Copies every sandbox policy parent_process holds onto child_process, so
+// a child is always at least as restricted as whoever created it (spawn
+// and fork alike) - restrictions stack, they can't be shed by spawning.
+// False if any copy couldn't be made: the caller must not run the child.
+bool sandbox_inherit(int child_process, int parent_process);
+// True if process_index's sandbox restricts paths and this syscall's path
+// argument (a1, per syscall) lies outside every allowed prefix. Checked
+// once, in syscall_dispatch(), right after sandbox_denies().
+bool sandbox_path_denied(int process_index, u64 syscall_num, u64 a1);
 
 // True if `process_index` holds an OBJ_SANDBOX handle whose policy denies
 // `syscall_num`. False (unrestricted) for a process holding no such

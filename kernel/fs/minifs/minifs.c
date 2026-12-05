@@ -184,6 +184,15 @@ static bool alloc_lba(u32 sector_count, u32* lba_out) {
         return false;
     }
     superblock* sb = (superblock*) &sb_buf[0];
+    // Real bug found 2026-12-05: an unformatted disk (all zeros, which is
+    // exactly what `make disk` used to produce) has next_free_lba == 0, so
+    // the bump allocator handed out LBA 0 upward - straight across the
+    // superblock (500) and root directory (501) once a file grew past ~250
+    // sectors, silently corrupting both the file and the directory. Refuse
+    // to allocate from anything that isn't a real MiniFS superblock.
+    if (sb->magic != MINIFS_MAGIC || sb->next_free_lba < DATA_START_LBA) {
+        return false;
+    }
     *lba_out = sb->next_free_lba;
     sb->next_free_lba = sb->next_free_lba + sector_count;
     return blockdev_write_sector(BLOCKDEV_SYSTEM, SUPERBLOCK_LBA, sb_buf);

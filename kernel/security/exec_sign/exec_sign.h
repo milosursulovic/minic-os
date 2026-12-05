@@ -35,13 +35,35 @@ typedef struct {
     u32 payload_len;
 } exec_sign_header;
 
-// Verifies `signed_image[0..signed_len)` as [header][payload]. On success,
+// Version 2 (Faza I point 14, app manifests): [header_v2][manifest][payload].
+// The manifest is a small text block declaring what the program may do
+// (kernel/security/manifest/manifest.h). The HMAC covers the header's own
+// payload_len/manifest_len fields plus manifest plus payload - one
+// contiguous byte range in the image - so neither the manifest, the code,
+// nor the boundary between them can be changed without breaking it.
+#define EXEC_SIGN_MAGIC_V2 0x324e4753u  // "SGN2"
+#define EXEC_SIGN_MANIFEST_MAX 1024
+typedef struct {
+    u32 magic;
+    u8 hmac[EXEC_SIGN_HMAC_LEN];
+    u32 payload_len;
+    u32 manifest_len;
+} exec_sign_header_v2;
+
+// Verifies `signed_image[0..signed_len)` as either format. On success,
 // returns true and sets *payload_out/*payload_len_out to the verified
-// payload range (still inside signed_image, no copy). On any failure
-// (too short, bad magic, HMAC mismatch, payload_len not matching what's
-// actually present), returns false and leaves the output pointers alone.
+// payload range (still inside signed_image, no copy), and
+// *manifest_out/*manifest_len_out to the verified manifest (NULL/0 for a
+// version-1 image, which has none). On any failure (too short, bad magic,
+// HMAC mismatch, lengths not matching what's actually present), returns
+// false and leaves the output pointers alone.
 bool exec_sign_verify(const u8* signed_image, u32 signed_len,
-                       const u8** payload_out, u32* payload_len_out);
+                       const u8** payload_out, u32* payload_len_out,
+                       const u8** manifest_out, u32* manifest_len_out);
+
+// Signs an image already laid out as [header_v2 space][manifest][payload]
+// in `image`: fills in the header (magic, lengths, HMAC) in place.
+void exec_sign_finalize_v2(u8* image, u32 manifest_len, u32 payload_len);
 
 // The same primitive run forward: fills in a fresh, correct header for a
 // given payload. Used both by tools/sign_exec.c's host-side signing tool

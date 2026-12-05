@@ -2,6 +2,7 @@
 
 #include "../types.h"
 #include "../kernel/mm/mmap/mmap.h"
+#include "../kernel/security/manifest/manifest.h"
 
 #pragma GCC visibility push(hidden)
 
@@ -54,7 +55,15 @@ void process_entry_trampoline(void);
 // of "schedulable before fully wired up" race this file's own comment
 // already documents for process_index). Every existing trusted builtin
 // call site passes false, unchanged from before this item existed.
-int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vaddr, bool sandboxed);
+// manifest (Faza I point 14): with sandboxed, the policy is built from
+// this manifest instead of the default one; NULL = default. Whatever the
+// spawning process's own sandbox policies are, the child inherits copies
+// of them too - and if any policy can't be granted, nothing runs (-1).
+int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vaddr, bool sandboxed,
+                  const app_manifest* manifest);
+// Frees every handle the process holds and the objects behind them
+// (including sandbox policies) - process exit, and aborted spawns/forks.
+void process_release_handles(int process_index);
 int spawn_process_from_path(const char* path, u64 load_vaddr, u64 stack_vaddr);
 
 // Replaces child's whole environment with a copy of parent's (parent < 0

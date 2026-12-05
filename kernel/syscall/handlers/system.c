@@ -85,7 +85,7 @@ int spawn_gui_app_index(int app_id) {
         return -1;
     }
     u64 load_vaddr = randomize_load_vaddr(BUILTIN_LOAD_BASE);
-    return spawn_process(start, end, load_vaddr, load_vaddr + 0x20000, false);
+    return spawn_process(start, end, load_vaddr, load_vaddr + 0x20000, false, NULL);
 }
 
 bool syscall_system(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {

@@ -338,6 +338,13 @@ disk.img:
 	dd if=/dev/zero of=disk.img bs=512 count=2048 status=none
 	printf 'ATA PIO driver test signature sector' | \
 		dd of=disk.img bs=512 seek=1 conv=notrunc status=none
+	# Pre-formatted MiniFS superblock at LBA 500 (kernel/fs/minifs/minifs.c's
+	# layout: magic "MFS1", file_count 0, next_free_lba 502 = 0x1F6, all
+	# little-endian); LBA 501 (root directory) is already zero = empty. Same
+	# bytes the shell's `mkfs` writes - without them the kernel's allocator
+	# refuses every write to an unformatted disk.
+	printf 'MFS1\000\000\000\000\366\001\000\000' | \
+		dd of=disk.img bs=512 seek=500 conv=notrunc status=none
 
 # Faza I point 6, item 15: a real, separate FAT32 volume (kernel/fs/fat32,
 # drive 1 = slave on the primary IDE channel) - created and seeded with
@@ -388,11 +395,13 @@ sign_exec: build/tools/sign_exec
 build/tools/sign_exec: tools/sign_exec.c \
                         kernel/security/exec_sign/exec_sign.c kernel/security/exec_sign/exec_sign.h \
                         kernel/security/exec_sign/signing_key.h \
-                        kernel/security/hash/sha256.c kernel/security/hash/hmac_sha256.c
+                        kernel/security/hash/sha256.c kernel/security/hash/hmac_sha256.c \
+                        kernel/security/manifest/manifest.c kernel/security/manifest/manifest.h
 	@mkdir -p build/tools
 	gcc -O2 -Wall -Wextra -I. -o build/tools/sign_exec \
 		tools/sign_exec.c kernel/security/exec_sign/exec_sign.c \
-		kernel/security/hash/sha256.c kernel/security/hash/hmac_sha256.c
+		kernel/security/hash/sha256.c kernel/security/hash/hmac_sha256.c \
+		kernel/security/manifest/manifest.c
 	@echo "built build/tools/sign_exec"
 
 clean:

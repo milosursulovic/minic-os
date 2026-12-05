@@ -151,7 +151,7 @@ bool syscall_process(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         // time (syscall 14, below) - sandbox them, same as any other
         // signature-verified spawn.
         bool sandboxed = (int) a1 != 0;
-        int proc_index = spawn_process(start, end, load_vaddr, load_vaddr + 0x20000, sandboxed);
+        int proc_index = spawn_process(start, end, load_vaddr, load_vaddr + 0x20000, sandboxed, NULL);
         if (proc_index < 0) {
             *result = (u64) -1;
             return true;
@@ -166,14 +166,7 @@ bool syscall_process(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
             g_processes[caller_process].used = false;
             aio_process_exit(caller_process);  // before its pages go: nothing may copy into them after
             free_address_space(g_processes[caller_process].cr3);
-            int h = 0;
-            while (h < HANDLES_PER_PROCESS) {
-                if (g_handle_tables[caller_process][h].used) {
-                    free_object(g_handle_tables[caller_process][h].object_index);
-                    free_handle(caller_process, h);
-                }
-                h = h + 1;
-            }
+            process_release_handles(caller_process);  // also frees its sandbox policies
             restore_interrupts(saved_flags);
         }
         // Same protection as the block above - used=false is shared
@@ -218,7 +211,17 @@ bool syscall_process(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         // bytes.
         const u8* payload;
         u32 payload_len;
-        if (!exec_sign_verify(&g_registered_service_buf[slot][0], (u32) n, &payload, &payload_len)) {
+        const u8* manifest_text;
+        u32 manifest_len;
+        if (!exec_sign_verify(&g_registered_service_buf[slot][0], (u32) n, &payload, &payload_len,
+                              &manifest_text, &manifest_len)) {
+            *result = (u64) -1;
+            return true;
+        }
+        // Registered services keep only their payload and are later run
+        // under the default policy - a manifest would be silently dropped,
+        // which could GRANT more than it declares. Refused instead.
+        if (manifest_text != NULL) {
             *result = (u64) -1;
             return true;
         }

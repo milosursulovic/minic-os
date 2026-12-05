@@ -7,59 +7,86 @@
 // exact kernel sources directly, so signer and verifier are always the
 // same code, never a hand-duplicated copy that could drift.
 //
-// Usage: sign_exec <input.bin> <output.bin>
+// Usage: sign_exec <input.bin> <output.bin> [manifest.txt]
+//   Without a manifest: version-1 (SGN1) image, default sandbox policy.
+//   With one: version-2 (SGN2) image carrying the signed app manifest
+//   (kernel/security/manifest/manifest.h) - checked with the kernel's own
+//   parser here first, so an invalid manifest is never signed.
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "../kernel/security/exec_sign/exec_sign.h"
+#include "../kernel/security/manifest/manifest.h"
 
-int main(int argc, char** argv) {
-    if (argc != 3) {
-        fprintf(stderr, "usage: %s <input.bin> <output.bin>\n", argv[0]);
-        return 1;
-    }
-
-    FILE* in = fopen(argv[1], "rb");
+static u8* read_file(const char* path, long* size_out) {
+    FILE* in = fopen(path, "rb");
     if (in == NULL) {
-        fprintf(stderr, "sign_exec: cannot open %s\n", argv[1]);
-        return 1;
+        fprintf(stderr, "sign_exec: cannot open %s\n", path);
+        return NULL;
     }
     fseek(in, 0, SEEK_END);
     long size = ftell(in);
     fseek(in, 0, SEEK_SET);
-    if (size < 0) {
-        fprintf(stderr, "sign_exec: cannot determine size of %s\n", argv[1]);
+    u8* data = size >= 0 ? (u8*) malloc((size_t) size + 1) : NULL;
+    if (data == NULL || fread(data, 1, (size_t) size, in) != (size_t) size) {
+        fprintf(stderr, "sign_exec: cannot read %s\n", path);
         fclose(in);
-        return 1;
-    }
-    u8* payload = (u8*) malloc((size_t) size);
-    if (payload == NULL) {
-        fprintf(stderr, "sign_exec: out of memory\n");
-        fclose(in);
-        return 1;
-    }
-    if (fread(payload, 1, (size_t) size, in) != (size_t) size) {
-        fprintf(stderr, "sign_exec: short read on %s\n", argv[1]);
-        fclose(in);
-        free(payload);
-        return 1;
+        free(data);
+        return NULL;
     }
     fclose(in);
+    *size_out = size;
+    return data;
+}
 
-    exec_sign_header header;
-    exec_sign_produce(payload, (u32) size, &header);
-
+int main(int argc, char** argv) {
+    if (argc != 3 && argc != 4) {
+        fprintf(stderr, "usage: %s <input.bin> <output.bin> [manifest.txt]\n", argv[0]);
+        return 1;
+    }
+    long size;
+    u8* payload = read_file(argv[1], &size);
+    if (payload == NULL) {
+        return 1;
+    }
     FILE* out = fopen(argv[2], "wb");
     if (out == NULL) {
         fprintf(stderr, "sign_exec: cannot open %s for writing\n", argv[2]);
         free(payload);
         return 1;
     }
-    fwrite(&header, sizeof(header), 1, out);
-    fwrite(payload, 1, (size_t) size, out);
+
+    if (argc == 3) {
+        exec_sign_header header;
+        exec_sign_produce(payload, (u32) size, &header);
+        fwrite(&header, sizeof(header), 1, out);
+        fwrite(payload, 1, (size_t) size, out);
+        printf("sign_exec: wrote %s (SGN1, %ld byte payload)\n", argv[2], size);
+    } else {
+        long mlen;
+        u8* manifest = read_file(argv[3], &mlen);
+        app_manifest parsed;
+        if (manifest == NULL || mlen > EXEC_SIGN_MANIFEST_MAX || !manifest_parse(manifest, (u32) mlen, &parsed)) {
+            fprintf(stderr, "sign_exec: invalid manifest %s - not signing\n", argv[3]);
+            fclose(out);
+            remove(argv[2]);
+            free(payload);
+            free(manifest);
+            return 1;
+        }
+        size_t total = sizeof(exec_sign_header_v2) + (size_t) mlen + (size_t) size;
+        u8* image = (u8*) malloc(total);
+        memcpy(image + sizeof(exec_sign_header_v2), manifest, (size_t) mlen);
+        memcpy(image + sizeof(exec_sign_header_v2) + mlen, payload, (size_t) size);
+        exec_sign_finalize_v2(image, (u32) mlen, (u32) size);
+        fwrite(image, 1, total, out);
+        printf("sign_exec: wrote %s (SGN2, app \"%s\", %ld byte manifest, %ld byte payload)\n",
+               argv[2], parsed.name, mlen, size);
+        free(image);
+        free(manifest);
+    }
     fclose(out);
     free(payload);
-
-    printf("sign_exec: wrote %s (%ld byte payload + %zu byte header)\n", argv[2], size, sizeof(header));
     return 0;
 }

@@ -151,7 +151,7 @@ bool split_two_args(char* args, char* first_out, char** second_out) {
 // kernel/gfx/cursor_image.h documents for g_cursor_image.pixels). Fixed
 // the same way: assign every pointer at runtime instead (real `lea`/`mov`
 // instructions, which -fPIC handles fine), lazily on first use.
-#define SHELL_COMMAND_COUNT 114
+#define SHELL_COMMAND_COUNT 116
 static const char* g_shell_commands[SHELL_COMMAND_COUNT];
 static bool g_shell_commands_initialized;
 
@@ -220,6 +220,8 @@ static void shell_commands_init(void) {
     g_shell_commands[111] = "ring3mmapnx";
     g_shell_commands[112] = "ring3aio";
     g_shell_commands[113] = "ring3forknx";
+    g_shell_commands[114] = "installm";
+    g_shell_commands[115] = "spawnm";
     g_shell_commands_initialized = true;
 }
 
@@ -531,6 +533,10 @@ void run_command(void) {
         cmd_vfs_cat();
     } else if (streq(g_line_buffer, "vfswrite")) {
         cmd_vfs_write();
+    } else if (streq(g_line_buffer, "installm") || starts_with(g_line_buffer, "installm ")) {
+        cmd_installm();
+    } else if (streq(g_line_buffer, "spawnm")) {
+        cmd_spawnm();
     } else if (streq(g_line_buffer, "install")) {
         cmd_install();
     } else if (streq(g_line_buffer, "spawn")) {

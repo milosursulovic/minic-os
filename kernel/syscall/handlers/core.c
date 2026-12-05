@@ -48,6 +48,12 @@ bool syscall_core(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
             return true;
         }
         kernel_object* obj = &g_objects[g_handle_tables[caller_process][handle_idx].object_index];
+        // A sandbox handle restricts its holder: closing it would lift the
+        // restriction. It lives exactly as long as the process does.
+        if (obj->type == OBJ_SANDBOX) {
+            *result = (u64) -1;
+            return true;
+        }
         if (obj->type == OBJ_COMPLETION_QUEUE) {
             cq_destroy(obj->data_index);  // the queue itself, not just its object entry
         }

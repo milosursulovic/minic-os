@@ -14,12 +14,12 @@ bool run_trigger_security(u64 trigger_value) {
         do_syscall(1, (u64) "forbidden write succeeded (BUG!) at 0x", 0x100000, 0);
     } else if (trigger_value == 3) {
         // trigger 3 (ring3nx): execute a byte on the user stack - must NX fault.
-        do_syscall(1, (u64) "attempting to execute ring3 stack byte at 0x", 0x80020000, 0);
-        u8* stack_code = (u8*) 0x80020000;
+        do_syscall(1, (u64) "attempting to execute ring3 stack byte at 0x", RING3PROG_STACK_VADDR, 0);
+        u8* stack_code = (u8*) RING3PROG_STACK_VADDR;
         *stack_code = 0xC3;
         void (*fn)(void) = (void (*)(void)) stack_code;
         fn();
-        do_syscall(1, (u64) "stack execution succeeded (BUG!) at 0x", 0x80020000, 0);
+        do_syscall(1, (u64) "stack execution succeeded (BUG!) at 0x", RING3PROG_STACK_VADDR, 0);
     } else if (trigger_value == 4) {
         // trigger 4 (ring3reg): register testprog.bin at runtime, spawn it by index.
         u64 service_index = do_syscall(14, (u64) "/system/testprog.bin", 0, 0);
@@ -156,7 +156,7 @@ bool run_trigger_security(u64 trigger_value) {
     } else if (trigger_value == 32) {
         // trigger 32 (ring3guard) - Faza I point 4 item 8: real guard
         // pages. KERNEL-HALTING, run standalone. This process's own
-        // stack sits at a single mapped page (0x80020000, the same
+        // stack sits at a single mapped page (RING3PROG_STACK_VADDR, the same
         // fixed address ring3nx's own stack-execution test already
         // relies on) - clone_address_space()'s lazy, sparse PDPT[2]+
         // population never maps anything below it unless something
@@ -165,8 +165,8 @@ bool run_trigger_security(u64 trigger_value) {
         // with the present bit CLEAR (error_code 0x6: user+write+not-
         // present), distinctly different from ring3fault's 0x7
         // (present, wrong permission) and ring3nx's 0x15 (present+NX).
-        do_syscall(1, (u64) "attempting a deliberate stack-guard underflow write at 0x", 0x80020000 - 8, 0);
-        u64* guard = (u64*) (0x80020000 - 8);
+        do_syscall(1, (u64) "attempting a deliberate stack-guard underflow write at 0x", RING3PROG_STACK_VADDR - 8, 0);
+        u64* guard = (u64*) (RING3PROG_STACK_VADDR - 8);
         *guard = 0xDEADBEEF;
         do_syscall(1, (u64) "guard write succeeded (BUG!)", 0, 0);
     } else if (trigger_value == 33) {
@@ -206,7 +206,7 @@ bool run_trigger_security(u64 trigger_value) {
         const char* garbage = "this is not a signed executable, just plain bytes";
         u64 write_ok = do_syscall(5, (u64) path, (u64) garbage, 51);
         do_syscall(1, (u64) "ring3signfail: raw write ok=0x", write_ok, 0);
-        u64 spawn_result = do_syscall(6, (u64) path, 0x80000000, 0x80020000);
+        u64 spawn_result = do_syscall(6, (u64) path, RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
         do_syscall(1, (u64) "ring3signfail: spawn of unsigned blob result=0x", spawn_result, 0);
     } else if (trigger_value == 38) {
         // trigger 38 (ring3env): real per-process environment (Faza I

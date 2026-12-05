@@ -1,4 +1,6 @@
 #include "process.h"
+#include "../../../proc/demo/ring3prog/ring3prog_layout.h"
+#include "../../../kernel/drivers/keyboard/keyboard.h"
 #include "../../../kernel/drivers/io/io.h"
 #include "../../../kernel/lib/strings.h"
 #include "../../../kernel/isr/isr.h"
@@ -114,7 +116,7 @@ void cmd_objs(void) {
 // verifier uses, no host tool needed for this path) so the existing
 // install-then-spawn shell demo keeps working end-to-end through the
 // new verification gate.
-#define INSTALL_SIGN_BUF_SIZE 65536
+#define INSTALL_SIGN_BUF_SIZE (256 * 1024)  // matches proc/process.c's LOADED_IMAGE_BUF_SIZE
 static u8 g_install_sign_buf[INSTALL_SIGN_BUF_SIZE];
 
 void cmd_install(void) {
@@ -152,7 +154,7 @@ void cmd_install(void) {
 }
 
 void cmd_spawn(void) {
-    int idx = spawn_process_from_path("/system/testprog.bin", 0x80000000, 0x80020000);
+    int idx = spawn_process_from_path("/system/testprog.bin", RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
     if (idx < 0) {
         vga_print("spawn failed");
         serial_print("spawn failed");
@@ -181,4 +183,62 @@ void cmd_users(void) {
         serial_print("  ");
         i = i + 1;
     }
+}
+
+// Faza I point 14: the same demo blob signed as SGN2 with an app
+// manifest (kernel/security/manifest/manifest.h) granting file access
+// under /temp and nothing else. `installm tamper` flips one manifest byte
+// AFTER signing (the HMAC must catch it); `installm bad` signs a manifest
+// with an unknown permission (the parser must refuse it). spawnm runs it.
+static const char MANIFEST_OK[] = "name: testprog\npermission: files /temp\n";
+static const char MANIFEST_BAD[] = "name: testprog\npermission: everything\n";
+
+void cmd_installm(void) {
+    const char* arg = g_line_buffer[8] == ' ' ? &g_line_buffer[9] : "";
+    bool tamper = streq(arg, "tamper");
+    const char* manifest = streq(arg, "bad") ? MANIFEST_BAD : MANIFEST_OK;
+    u32 mlen = (u32) strlen_(manifest);
+    u32 len = (u32) ((u64) &g_test_prog_end - (u64) &g_test_prog_start);
+    u32 header_len = (u32) sizeof(exec_sign_header_v2);
+    if ((u64) header_len + mlen + len > INSTALL_SIGN_BUF_SIZE) {
+        vga_print("installm failed - blob too large to sign");
+        serial_print("installm failed - blob too large to sign");
+        return;
+    }
+    u8* dst = &g_install_sign_buf[0];
+    u32 i = 0;
+    while (i < mlen) {
+        dst[header_len + i] = (u8) manifest[i];
+        i = i + 1;
+    }
+    i = 0;
+    while (i < len) {
+        dst[header_len + mlen + i] = (&g_test_prog_start)[i];
+        i = i + 1;
+    }
+    exec_sign_finalize_v2(dst, mlen, len);
+    if (tamper) {
+        // "files /temp" -> "files /tem/" would still be refused by the
+        // parser; make it a VALID wider grant instead, so only the HMAC
+        // can be what stops it: "/temp" -> "/" plus spaces.
+        u32 k = header_len;
+        while (k + 5 < header_len + mlen) {
+            if (dst[k] == '/' && dst[k + 1] == 't' && dst[k + 2] == 'e') {
+                dst[k + 1] = ' '; dst[k + 2] = ' '; dst[k + 3] = ' '; dst[k + 4] = ' ';
+                break;
+            }
+            k = k + 1;
+        }
+    }
+    vfs_delete("/system/testprogm.bin", 0);  // MiniFS is write-once per name - replace, don't fail
+    bool ok = vfs_write("/system/testprogm.bin", dst, header_len + mlen + len, 0);
+    vga_print(ok ? "installed /system/testprogm.bin (SGN2 + manifest)" : "installm failed");
+    serial_print(ok ? "installed /system/testprogm.bin (SGN2 + manifest)" : "installm failed");
+}
+
+void cmd_spawnm(void) {
+    int idx = spawn_process_from_path("/system/testprogm.bin", RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
+    vga_print("spawnm result=0x");
+    serial_print("spawnm result=0x");
+    print_hex((u64) (i64) idx);
 }

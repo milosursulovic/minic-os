@@ -37,7 +37,8 @@ u64 syscall_dispatch(u64 num, u64 a1, u64 a2, u64 a3) {
     // OBJ_SANDBOX handle - see kernel/security/sandbox/sandbox.h) is
     // refused before any handler even sees the call. Checked here, once,
     // at the real single choke point every syscall passes through.
-    if (sandbox_denies(g_tasks[g_current_task].process_index, num)) {
+    if (sandbox_denies(g_tasks[g_current_task].process_index, num)
+        || sandbox_path_denied(g_tasks[g_current_task].process_index, num, a1)) {
         return (u64) -1;
     }
     u64 result;

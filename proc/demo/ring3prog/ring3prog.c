@@ -41,6 +41,33 @@ void _start(void) {
     u64 sandbox_probe = do_syscall(49, 0, 0, 0);
     do_syscall(1, (u64) "sandbox_setuid_probe (0x0=unsandboxed, -1=denied): 0x", sandbox_probe, 0);
 
+    // Faza I point 14: the matching passive report for app manifests.
+    // Unsandboxed (boot) and default-sandboxed (install+spawn) instances
+    // may touch /system and the network; the manifest instance (installm
+    // + spawnm, "files /temp" only) may touch /temp and nothing else -
+    // "..", /system and networking all refused by the kernel.
+    u8 probe_buf[4];
+    bool probe_sys = gt_vfs_write("/system/probe.txt", (u8*) "ok", 2);
+    bool probe_temp = gt_vfs_write("/temp/probe.txt", (u8*) "ok", 2)
+        && gt_vfs_read("/temp/probe.txt", probe_buf, 4) == 2;
+    bool probe_dotdot = gt_vfs_read("/temp/../system/probe.txt", probe_buf, 4) >= 0;
+    u64 probe_net = do_syscall(20, 0x0A000202, 0, 0);  // ping request to the QEMU gateway
+    if (probe_net != (u64) -1) {
+        gt_handle_close((int) probe_net);
+    }
+    do_syscall(1, (u64) "manifest_probe /system write=0x", (u64) probe_sys, 0);
+    do_syscall(1, (u64) "manifest_probe /temp rw=0x", (u64) probe_temp, 0);
+    do_syscall(1, (u64) "manifest_probe /temp/.. read=0x", (u64) probe_dotdot, 0);
+    do_syscall(1, (u64) "manifest_probe network=0x", (u64) (probe_net != (u64) -1), 0);
+    if (sandbox_probe == (u64) -1) {
+        // A sandboxed process must not be able to shed its sandbox by
+        // closing the handle (handle 1 = the sandbox spawn_process() grants
+        // right after handle 0 = self).
+        bool closed = gt_handle_close(1);
+        do_syscall(1, (u64) "sandbox_escape close(handle 1) ok=0x", (u64) closed, 0);
+        do_syscall(1, (u64) "sandbox_escape setuid after close=0x", do_syscall(49, 0, 0, 0), 0);
+    }
+
     // Real cross-process SharedMemory round-trip child-role pre-check
     // (Faza I point 8, trigger 25) - if trigger 25's own parent already
     // atomically granted this fresh instance handles 1/2/3 (SharedMemory/
@@ -141,7 +168,7 @@ void _start(void) {
         && !run_trigger_ipc(trigger_value)) {
         process child_image;
         child_image.path = "/system/testprog.bin";
-        u64 child_task_index = process_spawn(&child_image, 0x80000000, 0x80020000);
+        u64 child_task_index = process_spawn(&child_image, RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
         do_syscall(1, (u64) "Process.spawn() launched task_index 0x", child_task_index, 0);
 
         if (child_task_index != (u64) -1) {

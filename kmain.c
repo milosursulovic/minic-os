@@ -17,6 +17,7 @@
 #include "proc/process.h"
 #include "proc/ipc/io_request/io_request.h"
 #include "proc/ipc/aio/aio.h"
+#include "proc/demo/ring3prog/ring3prog_layout.h"
 #include "proc/ipc/net_request/net_request.h"
 #include "proc/ipc/wifi_request/wifi_request.h"
 #include "proc/ipc/net_tcp_request/net_tcp_request.h"
@@ -120,15 +121,15 @@ void _start(void) {
     // every other spawn site below): ring3prog.c is a fixed-address-
     // anchored test harness, not an ordinary program - several of its own
     // triggers hardcode absolute addresses relative to this exact base
-    // (ring3nx's 0x80020000 stack-execution target, ring3shm's
+    // (ring3nx's RING3PROG_STACK_VADDR stack-execution target, ring3shm's
     // 0x80300000/0x80400000 mapping test, its own child-spawn's
-    // 0x80000000/0x80020000 via syscall 6) - randomizing this spawn was
+    // RING3PROG_LOAD_VADDR/RING3PROG_STACK_VADDR via syscall 6) - randomizing this spawn was
     // tried and found to break ring3nx for real (its hardcoded stack
     // address stopped being its actual stack, turning a real NX fault
     // - error_code=0x15 - into a not-present fault - error_code=0x6 -
     // silently testing the wrong thing). stack_vaddr keeps the same
     // 128KB gap every call site here already relied on.
-    spawn_process(&g_test_prog_start, &g_test_prog_end, 0x80000000, 0x80020000, false);
+    spawn_process(&g_test_prog_start, &g_test_prog_end, RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR, false, NULL);
     create_isolated_task(&proc_receiver_entry);
 
     // Real block-device dispatch (kernel/fs/blockdev) - probes for a
@@ -195,7 +196,7 @@ void _start(void) {
 
     // init process: spawns proc/demo/hello_service.c via spawn_builtin once running.
     u64 init_load_vaddr = randomize_load_vaddr(0x80000000);
-    spawn_process(&g_init_prog_start, &g_init_prog_end, init_load_vaddr, init_load_vaddr + 0x20000, false);
+    spawn_process(&g_init_prog_start, &g_init_prog_end, init_load_vaddr, init_load_vaddr + 0x20000, false, NULL);
 
     // Faza I point 14, item 14: real ring3 driver isolation proof of
     // concept - the CMOS RTC's actual port I/O now happens in ring3, not
@@ -211,7 +212,7 @@ void _start(void) {
     int rtc_response_channel = create_channel();
     u64 rtc_driver_load_vaddr = randomize_load_vaddr(0x80000000);
     int rtc_driver_proc = spawn_process(&g_rtc_driver_prog_start, &g_rtc_driver_prog_end,
-                                         rtc_driver_load_vaddr, rtc_driver_load_vaddr + 0x20000, false);
+                                         rtc_driver_load_vaddr, rtc_driver_load_vaddr + 0x20000, false, NULL);
     if (rtc_driver_proc >= 0) {
         int io_slot = io_port_range_create(0x70, 0x71);
         int io_obj = alloc_object(OBJ_IO_PORT_RANGE, io_slot);
@@ -231,7 +232,7 @@ void _start(void) {
     // itself needs to exist at boot.
     u64 desktop_shell_load_vaddr = randomize_load_vaddr(0x80000000);
     int desktop_shell_proc = spawn_process(&g_desktop_shell_prog_start, &g_desktop_shell_prog_end,
-                  desktop_shell_load_vaddr, desktop_shell_load_vaddr + 0x20000, false);
+                  desktop_shell_load_vaddr, desktop_shell_load_vaddr + 0x20000, false, NULL);
     if (desktop_shell_proc >= 0) {
         // gt_get_time()/gt_get_date() (proc/gui_toolkit/system.h) assume
         // exactly this handle layout - handle 1 = request (send), handle

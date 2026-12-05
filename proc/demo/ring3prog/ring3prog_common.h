@@ -13,6 +13,7 @@
 #include "../../../types.h"
 #include "../../gui_toolkit.h"
 #include "../../posix/posix.h"
+#include "ring3prog_layout.h"
 
 // CLAUDE.md's own documented reason: -fPIC without hidden visibility makes
 // gcc materialize any reference to an externally-linkable symbol via

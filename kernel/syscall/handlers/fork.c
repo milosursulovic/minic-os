@@ -3,6 +3,7 @@
 #include "../../mm/paging/paging.h"
 #include "../../../proc/process.h"
 #include "../../../proc/ipc/object/object.h"
+#include "../../security/sandbox/sandbox.h"
 
 #pragma GCC visibility push(hidden)
 extern void fork_enter_ring3(u64* regs);
@@ -193,6 +194,20 @@ bool syscall_fork(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         // duplication focus (point 4).
         int self_object = alloc_object(OBJ_PROCESS, proc_index);
         alloc_handle(proc_index, self_object, RIGHT_QUERY);
+
+        // Faza I point 14: the one thing the child DOES inherit from the
+        // handle table - its parent's sandbox. Without this, a sandboxed
+        // process allowed to fork would get an unrestricted child. Fail
+        // closed: no inherited sandbox, no child.
+        if (!sandbox_inherit(proc_index, parent_process)) {
+            process_release_handles(proc_index);
+            g_processes[proc_index].used = false;
+            g_tasks[task_index].used = false;
+            restore_interrupts(saved_flags);
+            free_address_space(child_cr3);  // drops the child's COW references
+            *result = (u64) -1;
+            return true;
+        }
 
         restore_interrupts(saved_flags);
         *result = (u64) task_index;
