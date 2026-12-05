@@ -22,7 +22,21 @@ typedef struct {
     int process_index;       // -1 = plain kernel task; else an index into g_processes[]
     bool* waiting_on;         // NULL = blocked on wake_tick; else wakes once *waiting_on is true
     u64 kernel_stack_top;    // this task's own TSS.RSP0 target - see set_tss_rsp0's comment
+    // Faza I point 3: weighted round-robin priority. A task with priority N
+    // runs N consecutive timer quanta before the timer ISR preempts it
+    // (scheduler_tick()); a voluntary yield()/block still hands the CPU over
+    // immediately. quantum_left is refilled from priority every time yield()
+    // switches to this task.
+    u8 priority;
+    u8 quantum_left;
+    u64 ticks_run;           // timer ticks that landed while this task was current
 } task;
+
+// Weighted, not strict: a busy high-priority task can't starve task 0 (the
+// shell), which sleep_ticks()'s blocked-task scan relies on (see CLAUDE.md).
+#define TASK_PRIORITY_MIN 1
+#define TASK_PRIORITY_MAX 8
+#define TASK_PRIORITY_DEFAULT 1  // = the old one-quantum-each behavior
 
 extern task g_tasks[MAX_TASKS];
 extern int g_task_count;
@@ -53,6 +67,8 @@ int create_task_with_cr3(void (*entry)(void), u64 cr3);
 bool create_task(void (*entry)(void));
 bool create_isolated_task(void (*entry)(void));
 void yield(void);
+void scheduler_tick(void);
+bool task_set_priority(int task_index, u64 priority);
 void thread_join(int target_task_index);
 void event_wait(int index);
 void mutex_lock(int index);

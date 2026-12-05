@@ -150,7 +150,9 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip) {
         // Calling yield() from inside the timer ISR is what makes scheduling
         // preemptive: this call is just suspended mid-call like a voluntary
         // yield(), and the trap frame rides along for a correct iretq later.
-        yield();
+        // scheduler_tick() only actually yields once the current task's
+        // priority-weighted quantum is used up (Faza I point 3).
+        scheduler_tick();
         return;
     }
 

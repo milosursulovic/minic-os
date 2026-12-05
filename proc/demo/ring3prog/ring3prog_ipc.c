@@ -1,5 +1,15 @@
 #include "ring3prog_common.h"
 
+// trigger 37's spinning threads - deliberately never yield or block.
+#define PRIO_HIGH 3
+static volatile bool g_prio_stop;
+
+static void prio_spin_entry(void) {
+    while (!g_prio_stop) {
+    }
+    gt_thread_exit();
+}
+
 // Extracted from the former single ring3prog.c (1380 lines) - see that
 // file's own header comment and ring3prog_common.h for the split rationale.
 // Returns true if trigger_value matched one of this group's own triggers
@@ -201,6 +211,43 @@ bool run_trigger_ipc(u64 trigger_value) {
         do_syscall(1, (u64) "device category=0x", (u64) device_category, 0);
         do_syscall(1, (u64) "device info=0x", (u64) device_info, 0);
         gt_device_close(device_handle);
+    } else if (trigger_value == 37) {
+        // trigger 37 (ring3prio): real weighted thread priority (Faza I
+        // point 3, syscalls 106-107). Two threads that never yield - the
+        // only thing ending their turn is the timer ISR's preemption - one
+        // at priority 1, one at PRIO_HIGH. Each turn charges exactly
+        // `priority` ticks, and round-robin gives both the same number of
+        // turns (+-1 at the window edges), so over any window the kernel's
+        // own per-thread tick count must satisfy
+        // |high_ticks - PRIO_HIGH * low_ticks| <= PRIO_HIGH.
+        do_syscall(1, (u64) "self priority=0x", gt_thread_query(GT_THREAD_SELF, GT_THREAD_PRIORITY), 0);
+        do_syscall(1, (u64) "set priority 0 rejected=0x", (u64) !gt_thread_set_priority(GT_THREAD_SELF, 0), 0);
+        do_syscall(1, (u64) "set priority 9 rejected=0x", (u64) !gt_thread_set_priority(GT_THREAD_SELF, 9), 0);
+
+        g_prio_stop = false;
+        int low = gt_thread_create((u64) &prio_spin_entry);
+        int high = gt_thread_create((u64) &prio_spin_entry);
+        bool set_low = gt_thread_set_priority(low, 1);
+        bool set_high = gt_thread_set_priority(high, PRIO_HIGH);
+        do_syscall(1, (u64) "set low/high ok=0x", (u64) (set_low && set_high), 0);
+        do_syscall(1, (u64) "high priority readback=0x", gt_thread_query(high, GT_THREAD_PRIORITY), 0);
+
+        u64 low_start = gt_thread_query(low, GT_THREAD_TICKS_RUN);
+        u64 high_start = gt_thread_query(high, GT_THREAD_TICKS_RUN);
+        int timer_handle = gt_timer_create(300);
+        gt_timer_wait(timer_handle);
+        u64 low_ticks = gt_thread_query(low, GT_THREAD_TICKS_RUN) - low_start;
+        u64 high_ticks = gt_thread_query(high, GT_THREAD_TICKS_RUN) - high_start;
+        g_prio_stop = true;
+        gt_thread_join(low);
+        gt_thread_join(high);
+
+        do_syscall(1, (u64) "low ticks=0x", low_ticks, 0);
+        do_syscall(1, (u64) "high ticks=0x", high_ticks, 0);
+        i64 diff = (i64) high_ticks - (i64) (PRIO_HIGH * low_ticks);
+        bool ratio_ok = low_ticks > 0 && diff >= -PRIO_HIGH && diff <= PRIO_HIGH;
+        do_syscall(1, (u64) "priority ratio ok=0x", (u64) ratio_ok, 0);
+        do_syscall(1, (u64) "joined thread state=0x", gt_thread_query(low, GT_THREAD_STATE), 0);
     } else {
         return false;
     }

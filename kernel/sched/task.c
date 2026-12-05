@@ -42,6 +42,8 @@ int g_current_task;
 void scheduler_init(void) {
     g_tasks[0].used = true;
     g_tasks[0].cr3 = g_pml4_phys;  // the shell/main loop keeps using the boot-time kernel space
+    g_tasks[0].priority = TASK_PRIORITY_DEFAULT;
+    g_tasks[0].quantum_left = TASK_PRIORITY_DEFAULT;
     g_task_count = 1;
     g_current_task = 0;
 }
@@ -95,6 +97,9 @@ int create_task_with_cr3(void (*entry)(void), u64 cr3) {
     t->process_index = -1;    // -1, not 0, so it can't look like g_processes[0]
     t->waiting_on = NULL;
     t->kernel_stack_top = stack_top;  // reused as this task's TSS.RSP0 target
+    t->priority = TASK_PRIORITY_DEFAULT;
+    t->quantum_left = TASK_PRIORITY_DEFAULT;
+    t->ticks_run = 0;  // a reused slot must not inherit the previous task's CPU time
     return index;
 }
 
@@ -160,6 +165,7 @@ void yield(void) {
     g_current_task = next;
     task* prev_task = &g_tasks[prev];
     task* next_task = &g_tasks[next];
+    next_task->quantum_left = next_task->priority;
     // Safe before the stack switch: every address space shares PDPT[0]/[1].
     load_cr3(next_task->cr3);
     if (next_task->ring3_entry_vaddr != 0) {
@@ -167,6 +173,33 @@ void yield(void) {
     }
     switch_context(&prev_task->saved_rsp, next_task->saved_rsp);
     // Resumes here once some other task switches back.
+}
+
+// Called from the timer ISR (interrupts already off, EOI already sent) in
+// place of a bare yield(): charges the tick to whoever was running, and
+// only preempts once that task's quantum is used up. A task that blocked
+// itself or exited (used=false) calls yield() on its own right after, so
+// skipping the preemption here never strands it.
+void scheduler_tick(void) {
+    task* current = &g_tasks[g_current_task];
+    current->ticks_run = current->ticks_run + 1;
+    if (current->quantum_left > 1) {
+        current->quantum_left = current->quantum_left - 1;
+        return;
+    }
+    yield();
+}
+
+// Takes effect from the task's next quantum refill, never mid-quantum.
+bool task_set_priority(int task_index, u64 priority) {
+    if (task_index < 0 || task_index >= MAX_TASKS || !g_tasks[task_index].used) {
+        return false;
+    }
+    if (priority < TASK_PRIORITY_MIN || priority > TASK_PRIORITY_MAX) {
+        return false;
+    }
+    g_tasks[task_index].priority = (u8) priority;
+    return true;
 }
 
 // A simple cooperative busy-yield, not the blocked/waiting_on mechanism

@@ -502,3 +502,15 @@ void cmd_ring3_input_events(void) {
     vga_print("sent ring3 input events trigger");
     serial_print("sent ring3 input events trigger");
 }
+
+// Weighted thread priority (Faza I point 3, see ring3prog_ipc.c trigger 37).
+void cmd_ring3_prio(void) {
+    bool ok = channel_send(g_ring3_channel_demo, 37);
+    if (!ok) {
+        vga_print("ring3prio failed - channel full");
+        serial_print("ring3prio failed - channel full");
+        return;
+    }
+    vga_print("sent ring3 prio trigger");
+    serial_print("sent ring3 prio trigger");
+}

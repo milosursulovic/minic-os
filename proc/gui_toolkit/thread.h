@@ -24,3 +24,21 @@ static __attribute__((unused)) void gt_thread_join(int handle) {
 static __attribute__((unused)) void gt_thread_exit(void) {
     gt_syscall(73, 0, 0, 0);
 }
+
+// Weighted round-robin priority (Faza I point 3): a thread with priority
+// N gets N consecutive timer quanta before being preempted. Range 1-8,
+// default 1. Pass GT_THREAD_SELF instead of a handle for the calling
+// thread. Needs RIGHT_WRITE on the handle; true on success.
+#define GT_THREAD_SELF (-1)
+#define GT_THREAD_PRIORITY 0
+#define GT_THREAD_TICKS_RUN 1  // CPU time, in timer ticks
+#define GT_THREAD_STATE 2      // 0 runnable, 1 blocked, 2 exited
+
+static __attribute__((unused)) bool gt_thread_set_priority(int handle, u64 priority) {
+    return gt_syscall(106, (u64) (i64) handle, priority, 0) == 0;
+}
+
+// field = one of GT_THREAD_PRIORITY/TICKS_RUN/STATE; (u64) -1 on failure.
+static __attribute__((unused)) u64 gt_thread_query(int handle, u64 field) {
+    return gt_syscall(107, (u64) (i64) handle, field, 0);
+}

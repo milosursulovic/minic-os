@@ -27,6 +27,32 @@ static void restore_interrupts(u64 saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
+// Resolves a thread handle in the calling process's own table to its task
+// index, requiring `right` on that handle. THREAD_SELF (-1) means the
+// calling thread itself, which needs no handle. -1 on any failure.
+#define THREAD_SELF ((u64) -1)
+static int resolve_thread_handle(u64 handle_arg, u8 right) {
+    if (handle_arg == THREAD_SELF) {
+        return g_current_task;
+    }
+    int caller_process = g_tasks[g_current_task].process_index;
+    if (caller_process < 0) {
+        return -1;
+    }
+    if (handle_arg >= HANDLES_PER_PROCESS) {
+        return -1;
+    }
+    handle* h = &g_handle_tables[caller_process][handle_arg];
+    if (!h->used || (h->rights & right) == 0) {
+        return -1;
+    }
+    kernel_object* obj = &g_objects[h->object_index];
+    if (obj->type != OBJ_THREAD) {
+        return -1;
+    }
+    return obj->data_index;
+}
+
 // Real Thread object (Faza I point 3) - a second task sharing the
 // calling process's own cr3 (create_task_with_cr3 already accepts an
 // arbitrary cr3 - no scheduler changes needed), given its own private
@@ -79,7 +105,8 @@ bool syscall_thread(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
             *result = (u64) -1;
             return true;
         }
-        int h = alloc_handle(caller_process, obj, RIGHT_QUERY);
+        // RIGHT_WRITE = may change this thread's scheduling priority (syscall 106).
+        int h = alloc_handle(caller_process, obj, RIGHT_QUERY | RIGHT_WRITE);
         if (h < 0) {
             free_object(obj);
             g_tasks[task_index].used = false;
@@ -131,6 +158,33 @@ bool syscall_thread(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         restore_interrupts(saved_flags);
         yield();
         *result = 0;  // never actually reached
+        return true;
+    }
+    if (num == 106) {
+        // thread_set_priority(handle or THREAD_SELF, priority 1-8)
+        int task_index = resolve_thread_handle(a1, RIGHT_WRITE);
+        *result = (task_index >= 0 && task_set_priority(task_index, a2)) ? 0 : (u64) -1;
+        return true;
+    }
+    if (num == 107) {
+        // thread_query(handle or THREAD_SELF, field): 0 = priority,
+        // 1 = ticks_run (CPU time in timer ticks), 2 = state
+        // (0 runnable, 1 blocked, 2 exited).
+        int task_index = resolve_thread_handle(a1, RIGHT_QUERY);
+        if (task_index < 0) {
+            *result = (u64) -1;
+            return true;
+        }
+        task* t = &g_tasks[task_index];
+        if (a2 == 0) {
+            *result = t->priority;
+        } else if (a2 == 1) {
+            *result = t->ticks_run;
+        } else if (a2 == 2) {
+            *result = !t->used ? 2 : (t->blocked ? 1 : 0);
+        } else {
+            *result = (u64) -1;
+        }
         return true;
     }
     return false;
