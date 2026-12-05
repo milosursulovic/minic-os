@@ -9,6 +9,7 @@
 #include "../kernel/fs/vfs/vfs.h"
 #include "../kernel/security/exec_sign/exec_sign.h"
 #include "../kernel/security/sandbox/sandbox.h"
+#include "../kernel/lib/strings.h"
 
 #pragma GCC visibility push(hidden)
 extern void run_ring3_test(u64 entry, u64 user_stack);
@@ -135,6 +136,9 @@ int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vadd
     // stack pages without any per-thread region bookkeeping.
     g_processes[proc_index].main_stack_vaddr = stack_vaddr;
     g_processes[proc_index].next_thread_stack_vaddr = stack_vaddr + 0x10000;
+    // Still the spawning task here: a process calling spawn (syscalls
+    // 11/15) passes its environment on; a kernel-side spawn gets none.
+    env_inherit(proc_index, g_tasks[g_current_task].process_index);
     g_tasks[task_index].process_index = proc_index;
 
     // handle 0 = myself, free for every process. (A reused slot's handle
@@ -192,4 +196,131 @@ int spawn_process_from_path(const char* path, u64 load_vaddr, u64 stack_vaddr) {
         return -1;
     }
     return spawn_process((u8*) payload, (u8*) payload + payload_len, load_vaddr, stack_vaddr, true);
+}
+
+// --- Per-process environment (Faza I point 3) ---
+
+// Bounded copy; false if src (including its NUL) doesn't fit in max.
+static bool env_copy_str(char* dst, const char* src, u32 max) {
+    u32 i = 0;
+    while (i < max) {
+        dst[i] = src[i];
+        if (src[i] == '\0') {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+static bool env_valid_process(int process_index) {
+    return process_index >= 0 && process_index < MAX_PROCESSES && g_processes[process_index].used;
+}
+
+void env_inherit(int child_process, int parent_process) {
+    env_var* child = &g_processes[child_process].env[0];
+    bool has_parent = parent_process >= 0 && parent_process < MAX_PROCESSES
+        && parent_process != child_process && g_processes[parent_process].used;
+    int i = 0;
+    while (i < ENV_MAX_VARS) {
+        if (has_parent) {
+            child[i] = g_processes[parent_process].env[i];
+        } else {
+            child[i].used = false;
+        }
+        i = i + 1;
+    }
+}
+
+static int env_find(int process_index, const char* key) {
+    int i = 0;
+    while (i < ENV_MAX_VARS) {
+        env_var* v = &g_processes[process_index].env[i];
+        if (v->used && streq(v->key, key)) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+int env_get(int process_index, const char* key, char* out, u32 out_len) {
+    if (!env_valid_process(process_index)) {
+        return -1;
+    }
+    int slot = env_find(process_index, key);
+    if (slot < 0 || !env_copy_str(out, g_processes[process_index].env[slot].value, out_len)) {
+        return -1;
+    }
+    return strlen_(out);
+}
+
+bool env_set(int process_index, const char* key, const char* value) {
+    if (!env_valid_process(process_index)) {
+        return false;
+    }
+    char key_buf[ENV_KEY_MAX];
+    if (!env_copy_str(key_buf, key, ENV_KEY_MAX) || key_buf[0] == '\0') {
+        return false;
+    }
+    int i = 0;
+    while (key_buf[i] != '\0') {
+        if (key_buf[i] == '=') {
+            return false;
+        }
+        i = i + 1;
+    }
+    int slot = env_find(process_index, key_buf);
+    if (value == NULL) {
+        if (slot >= 0) {
+            g_processes[process_index].env[slot].used = false;
+        }
+        return true;
+    }
+    char value_buf[ENV_VALUE_MAX];
+    if (!env_copy_str(value_buf, value, ENV_VALUE_MAX)) {
+        return false;
+    }
+    if (slot < 0) {
+        int free_slot = 0;
+        while (free_slot < ENV_MAX_VARS && g_processes[process_index].env[free_slot].used) {
+            free_slot = free_slot + 1;
+        }
+        if (free_slot == ENV_MAX_VARS) {
+            return false;
+        }
+        slot = free_slot;
+    }
+    env_var* v = &g_processes[process_index].env[slot];
+    env_copy_str(v->key, key_buf, ENV_KEY_MAX);
+    env_copy_str(v->value, value_buf, ENV_VALUE_MAX);
+    v->used = true;
+    return true;
+}
+
+int env_entry(int process_index, int index, char* out, u32 out_len) {
+    if (!env_valid_process(process_index) || index < 0) {
+        return -1;
+    }
+    int seen = 0;
+    int i = 0;
+    while (i < ENV_MAX_VARS) {
+        env_var* v = &g_processes[process_index].env[i];
+        if (v->used) {
+            if (seen == index) {
+                int key_len = strlen_(v->key);
+                int value_len = strlen_(v->value);
+                if ((u32) (key_len + 1 + value_len + 1) > out_len) {
+                    return -1;
+                }
+                env_copy_str(out, v->key, ENV_KEY_MAX);
+                out[key_len] = '=';
+                env_copy_str(&out[key_len + 1], v->value, ENV_VALUE_MAX);
+                return key_len + 1 + value_len;
+            }
+            seen = seen + 1;
+        }
+        i = i + 1;
+    }
+    return -1;
 }

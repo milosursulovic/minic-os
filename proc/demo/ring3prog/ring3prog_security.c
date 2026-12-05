@@ -208,6 +208,83 @@ bool run_trigger_security(u64 trigger_value) {
         do_syscall(1, (u64) "ring3signfail: raw write ok=0x", write_ok, 0);
         u64 spawn_result = do_syscall(6, (u64) path, 0x80000000, 0x80020000);
         do_syscall(1, (u64) "ring3signfail: spawn of unsigned blob result=0x", spawn_result, 0);
+    } else if (trigger_value == 38) {
+        // trigger 38 (ring3env): real per-process environment (Faza I
+        // point 3, syscalls 108-110). This process was spawned by the
+        // kernel, so it must start with an EMPTY environment; a fork()ed
+        // child must see a copy of it, and the child's own changes must
+        // not leak back into the parent.
+        char buf[96];
+        do_syscall(1, (u64) "env: initial entry0 len=0x", (u64) (i64) gt_env_entry(0, buf, 96), 0);
+
+        bool set_ok = gt_env_set("HOME", "/users/root") && gt_env_set("LANG", "sr");
+        bool overwrite_ok = gt_env_set("LANG", "en");
+        do_syscall(1, (u64) "env: set+overwrite ok=0x", (u64) (set_ok && overwrite_ok), 0);
+        int n = gt_env_get("HOME", buf, 96);
+        do_syscall(1, (u64) "env: HOME len=0x", (u64) n, 0);
+        do_syscall(1, (u64) buf, 0, 0);
+        gt_env_get("LANG", buf, 96);
+        do_syscall(1, (u64) "env: LANG=", 0, 0);
+        do_syscall(1, (u64) buf, 0, 0);
+
+        bool bad_eq = !gt_env_set("A=B", "x");
+        bool bad_empty = !gt_env_set("", "x");
+        bool bad_long = !gt_env_set("KEY_THAT_IS_EXACTLY_32_CHARS_XX", "x");  // 31 chars: allowed
+        bool bad_long2 = !gt_env_set("KEY_THAT_IS_EXACTLY_32_CHARS_XXX", "x");  // 32 chars: rejected
+        bool small_buf = gt_env_get("HOME", buf, 4) == -1;
+        do_syscall(1, (u64) "env: rejects '=' / empty / 32-char key / small buf=0x",
+                   (u64) (bad_eq && bad_empty && !bad_long && bad_long2 && small_buf), 0);
+        gt_env_unset("KEY_THAT_IS_EXACTLY_32_CHARS_XX");
+
+        // 2 set so far; 14 more fill the 16-slot table, the 17th must fail.
+        char key[3];
+        key[0] = 'V';
+        key[2] = 0;
+        int filled = 0;
+        int i = 0;
+        while (i < 15) {
+            key[1] = (char) ('A' + i);
+            if (gt_env_set(key, "1")) {
+                filled = filled + 1;
+            }
+            i = i + 1;
+        }
+        do_syscall(1, (u64) "env: filled extra slots=0x", (u64) filled, 0);
+        int count = 0;
+        while (gt_env_entry(count, buf, 96) >= 0) {
+            count = count + 1;
+        }
+        do_syscall(1, (u64) "env: entry count=0x", (u64) count, 0);
+        i = 0;
+        while (i < 15) {
+            key[1] = (char) ('A' + i);
+            gt_env_unset(key);
+            i = i + 1;
+        }
+        gt_env_entry(0, buf, 96);
+        do_syscall(1, (u64) "env: entry0 after cleanup: ", 0, 0);
+        do_syscall(1, (u64) buf, 0, 0);
+
+        u64 fork_result = do_syscall(95, 0, 0, 0);
+        if (fork_result == 0) {
+            gt_env_get("LANG", buf, 96);
+            do_syscall(1, (u64) "env child: inherited LANG=", 0, 0);
+            do_syscall(1, (u64) buf, 0, 0);
+            gt_env_set("LANG", "child");
+            gt_env_get("LANG", buf, 96);
+            do_syscall(1, (u64) "env child: changed LANG=", 0, 0);
+            do_syscall(1, (u64) buf, 0, 0);
+            do_syscall(12, 0, 0, 0);  // process_exit - never returns
+            for (;;) {
+            }
+        }
+        int child = gt_process_open((int) fork_result, RIGHT_QUERY);
+        gt_process_wait(child);
+        gt_env_get("LANG", buf, 96);
+        do_syscall(1, (u64) "env parent: LANG after child exit=", 0, 0);
+        do_syscall(1, (u64) buf, 0, 0);
+        gt_env_unset("HOME");
+        do_syscall(1, (u64) "env: HOME after unset len=0x", (u64) (i64) gt_env_get("HOME", buf, 96), 0);
     } else {
         return false;
     }

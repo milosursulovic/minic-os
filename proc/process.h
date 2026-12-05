@@ -10,6 +10,18 @@
 // "spawn"/"install" demo commands.
 #define MAX_PROCESSES 8
 
+// Per-process environment (Faza I point 3) - a small fixed table of
+// KEY=VALUE strings, copied parent -> child at spawn_process()/fork().
+#define ENV_MAX_VARS 16
+#define ENV_KEY_MAX 32     // including the terminating NUL
+#define ENV_VALUE_MAX 96   // including the terminating NUL
+
+typedef struct {
+    bool used;
+    char key[ENV_KEY_MAX];
+    char value[ENV_VALUE_MAX];
+} env_var;
+
 typedef struct {
     bool used;
     u64 cr3;
@@ -26,6 +38,7 @@ typedef struct {
     // never overlapping. See object.h's OBJ_THREAD.
     u64 main_stack_vaddr;
     u64 next_thread_stack_vaddr;
+    env_var env[ENV_MAX_VARS];
 } process;
 
 extern process g_processes[MAX_PROCESSES];
@@ -41,5 +54,18 @@ void process_entry_trampoline(void);
 // call site passes false, unchanged from before this item existed.
 int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vaddr, bool sandboxed);
 int spawn_process_from_path(const char* path, u64 load_vaddr, u64 stack_vaddr);
+
+// Replaces child's whole environment with a copy of parent's (parent < 0
+// = no parent process, e.g. spawned by the kernel itself: empty env).
+void env_inherit(int child_process, int parent_process);
+// Copies key's value into out (NUL-terminated); returns its length, or
+// -1 if unset or it doesn't fit in out_len.
+int env_get(int process_index, const char* key, char* out, u32 out_len);
+// value == NULL unsets key. False on a malformed key (empty, contains '=',
+// too long), an over-long value, or a full table.
+bool env_set(int process_index, const char* key, const char* value);
+// Writes the index-th set variable as "KEY=VALUE" into out; returns its
+// length, or -1 past the last one / if it doesn't fit.
+int env_entry(int process_index, int index, char* out, u32 out_len);
 
 #pragma GCC visibility pop

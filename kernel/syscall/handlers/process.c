@@ -293,5 +293,26 @@ bool syscall_process(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         *result = 0;
         return true;
     }
+    // Per-process environment (Faza I point 3) - always the caller's own;
+    // there is deliberately no way to read or write another process's env.
+    if (num == 108) {
+        // env_get(key, out_buf, out_len) -> value length, or -1
+        int caller_process = g_tasks[g_current_task].process_index;
+        *result = (u64) (i64) env_get(caller_process, (const char*) a1, (char*) a2, (u32) a3);
+        return true;
+    }
+    if (num == 109) {
+        // env_set(key, value) -> 0 / -1; value == 0 unsets key
+        int caller_process = g_tasks[g_current_task].process_index;
+        bool ok = env_set(caller_process, (const char*) a1, (const char*) a2);
+        *result = ok ? 0 : (u64) -1;
+        return true;
+    }
+    if (num == 110) {
+        // env_entry(index, out_buf, out_len) -> "KEY=VALUE" length, or -1 past the end
+        int caller_process = g_tasks[g_current_task].process_index;
+        *result = (u64) (i64) env_entry(caller_process, (int) a1, (char*) a2, (u32) a3);
+        return true;
+    }
     return false;
 }

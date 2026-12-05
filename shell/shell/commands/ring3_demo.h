@@ -38,5 +38,6 @@ void cmd_ring3_posix2(void);
 void cmd_ring3_signfail(void);
 void cmd_ring3_input_events(void);
 void cmd_ring3_prio(void);
+void cmd_ring3_env(void);
 
 #pragma GCC visibility pop

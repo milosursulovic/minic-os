@@ -40,3 +40,28 @@ static __attribute__((unused)) u64 gt_process_query(int handle) {
 static __attribute__((unused)) bool gt_process_wait(int handle) {
     return gt_syscall(96, (u64) handle, 0, 0) != (u64) -1;
 }
+
+// Per-process environment (Faza I point 3, syscalls 108-110) - KEY=VALUE
+// strings, the caller's own only. A child created by spawn or fork starts
+// with a copy of its parent's environment. Keys: 1-31 chars, no '=';
+// values: up to 95 chars; at most 16 variables.
+
+// Copies key's value into out; returns its length, or -1 if unset or it
+// doesn't fit in out_len.
+static __attribute__((unused)) int gt_env_get(const char* key, char* out, u32 out_len) {
+    return (int) gt_syscall(108, (u64) key, (u64) out, out_len);
+}
+
+static __attribute__((unused)) bool gt_env_set(const char* key, const char* value) {
+    return gt_syscall(109, (u64) key, (u64) value, 0) == 0;
+}
+
+static __attribute__((unused)) bool gt_env_unset(const char* key) {
+    return gt_syscall(109, (u64) key, 0, 0) == 0;
+}
+
+// The index-th variable as "KEY=VALUE"; returns its length, or -1 past
+// the last one. Iterate index = 0, 1, ... until -1.
+static __attribute__((unused)) int gt_env_entry(int index, char* out, u32 out_len) {
+    return (int) gt_syscall(110, (u64) index, (u64) out, out_len);
+}

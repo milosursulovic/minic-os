@@ -514,3 +514,15 @@ void cmd_ring3_prio(void) {
     vga_print("sent ring3 prio trigger");
     serial_print("sent ring3 prio trigger");
 }
+
+// Per-process environment (Faza I point 3, see ring3prog_security.c trigger 38).
+void cmd_ring3_env(void) {
+    bool ok = channel_send(g_ring3_channel_demo, 38);
+    if (!ok) {
+        vga_print("ring3env failed - channel full");
+        serial_print("ring3env failed - channel full");
+        return;
+    }
+    vga_print("sent ring3 env trigger");
+    serial_print("sent ring3 env trigger");
+}
