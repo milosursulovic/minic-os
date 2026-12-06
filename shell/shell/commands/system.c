@@ -1,13 +1,14 @@
 #include "system.h"
 #include "../../../kernel/drivers/io/io.h"
+#include "../../../kernel/drivers/acpi/acpi.h"
 #include "../../../kernel/drivers/keyboard/keyboard.h"
 #include "../../../kernel/lib/strings.h"
 #include "../../../kernel/isr/isr.h"
 #include "../../../kernel/mm/heap/heap.h"
 
 void cmd_help(void) {
-    vga_print("commands: help clear ticks alloc bigalloc free free <addr> mem reset shutdown reboot cursor frame unframe frames map tasks procs ps objs netconns chan send disk diskwrite mkfs mkfile cat ls pwd cd <dir> mkdir <dir> cp <src> <dst> mv <src> <dst> touch <name> edit <name> vfscat <path> vfswrite install spawn ring3go ring3fault ring3nx ring3reg ring3unreg ring3async ring3asyncwrite ring3asyncping ring3asyncdns ring3asynctcp ring3win ring3mouse ring3text ring3button pci nic fb text mouse win winlist wincontent textcontent buttoncontent desktop arp ping <host> ipconfig dns tcp echo <text> pngtest ring3fileobj ring3perms ring3posix ring3pipe ring3shm devices exit ring3tcpserver service <start|stop|restart|kill|status> <name> ring3widgets checkboxcontent radiocontent progresscontent slidercontent listcontent ring3focus ring3thread ring3sync ring3shmsync ring3msg ring3objs users ring3users ring3vfsperm ring3fork ring3guard ring3wait ring3posix2 ring3signfail usbinfo ipv6config ping6 tlsfetch httpserve ring3inputevents ring3prio ring3env ring3mmap ring3mmapro ring3mmapnx ring3aio ring3forknx installm [tamper|bad] spawnm ring3posixnet ring3services ext2check");
-    serial_print("commands: help clear ticks alloc bigalloc free free <addr> mem reset shutdown reboot cursor frame unframe frames map tasks procs ps objs netconns chan send disk diskwrite mkfs mkfile cat ls pwd cd <dir> mkdir <dir> cp <src> <dst> mv <src> <dst> touch <name> edit <name> vfscat <path> vfswrite install spawn ring3go ring3fault ring3nx ring3reg ring3unreg ring3async ring3asyncwrite ring3asyncping ring3asyncdns ring3asynctcp ring3win ring3mouse ring3text ring3button pci nic fb text mouse win winlist wincontent textcontent buttoncontent desktop arp ping <host> ipconfig dns tcp echo <text> pngtest ring3fileobj ring3perms ring3posix ring3pipe ring3shm devices exit ring3tcpserver service <start|stop|restart|kill|status> <name> ring3widgets checkboxcontent radiocontent progresscontent slidercontent listcontent ring3focus ring3thread ring3sync ring3shmsync ring3msg ring3objs users ring3users ring3vfsperm ring3fork ring3guard ring3wait ring3posix2 ring3signfail usbinfo ipv6config ping6 tlsfetch httpserve ring3inputevents ring3prio ring3env ring3mmap ring3mmapro ring3mmapnx ring3aio ring3forknx installm [tamper|bad] spawnm ring3posixnet ring3services ext2check");
+    vga_print("commands: help clear ticks alloc bigalloc free free <addr> mem reset shutdown reboot cursor frame unframe frames map tasks procs ps objs netconns chan send disk diskwrite mkfs mkfile cat ls pwd cd <dir> mkdir <dir> cp <src> <dst> mv <src> <dst> touch <name> edit <name> vfscat <path> vfswrite install spawn ring3go ring3fault ring3nx ring3reg ring3unreg ring3async ring3asyncwrite ring3asyncping ring3asyncdns ring3asynctcp ring3win ring3mouse ring3text ring3button pci nic fb text mouse win winlist wincontent textcontent buttoncontent desktop arp ping <host> ipconfig dns tcp echo <text> pngtest ring3fileobj ring3perms ring3posix ring3pipe ring3shm devices exit ring3tcpserver service <start|stop|restart|kill|status> <name> ring3widgets checkboxcontent radiocontent progresscontent slidercontent listcontent ring3focus ring3thread ring3sync ring3shmsync ring3msg ring3objs users ring3users ring3vfsperm ring3fork ring3guard ring3wait ring3posix2 ring3signfail usbinfo ipv6config ping6 tlsfetch httpserve ring3inputevents ring3prio ring3env ring3mmap ring3mmapro ring3mmapnx ring3aio ring3forknx installm [tamper|bad] spawnm ring3posixnet ring3services ext2check acpi");
+    serial_print("commands: help clear ticks alloc bigalloc free free <addr> mem reset shutdown reboot cursor frame unframe frames map tasks procs ps objs netconns chan send disk diskwrite mkfs mkfile cat ls pwd cd <dir> mkdir <dir> cp <src> <dst> mv <src> <dst> touch <name> edit <name> vfscat <path> vfswrite install spawn ring3go ring3fault ring3nx ring3reg ring3unreg ring3async ring3asyncwrite ring3asyncping ring3asyncdns ring3asynctcp ring3win ring3mouse ring3text ring3button pci nic fb text mouse win winlist wincontent textcontent buttoncontent desktop arp ping <host> ipconfig dns tcp echo <text> pngtest ring3fileobj ring3perms ring3posix ring3pipe ring3shm devices exit ring3tcpserver service <start|stop|restart|kill|status> <name> ring3widgets checkboxcontent radiocontent progresscontent slidercontent listcontent ring3focus ring3thread ring3sync ring3shmsync ring3msg ring3objs users ring3users ring3vfsperm ring3fork ring3guard ring3wait ring3posix2 ring3signfail usbinfo ipv6config ping6 tlsfetch httpserve ring3inputevents ring3prio ring3env ring3mmap ring3mmapro ring3mmapnx ring3aio ring3forknx installm [tamper|bad] spawnm ring3posixnet ring3services ext2check acpi");
 }
 
 void cmd_ticks(void) {
@@ -41,20 +42,21 @@ void cmd_reset(void) {
     serial_print("heap reset");
 }
 
-// QEMU/Bochs's ACPI PM shutdown trick: writing 0x2000 to the PM1a control
-// port (0x604 under QEMU's default i440fx machine) requests S5 (soft off)
-// - no real ACPI table parsing exists in this kernel, this is a
-// QEMU/Bochs-specific shortcut, not real-hardware ACPI. Never returns on
-// QEMU; on real hardware (or a different virtual chipset) it's a no-op.
+// Real ACPI S5 soft-off (kernel/drivers/acpi): the PM1 control ports and
+// \_S5_ sleep type come from the platform's own FADT/DSDT, not a
+// QEMU-specific constant. Only returns if the tables don't describe S5
+// or the chipset ignored the request.
 void cmd_shutdown(void) {
-    vga_print("shutting down (QEMU/Bochs ACPI trick - no-op on real hardware)");
-    serial_print("shutting down (QEMU/Bochs ACPI trick - no-op on real hardware)");
-    outw(0x604, 0x2000);
+    vga_print("shutting down (ACPI S5)");
+    serial_print("shutting down (ACPI S5)\n");
+    acpi_power_off();
+    vga_print(" - failed: no usable ACPI S5 description");
+    serial_print("shutdown failed: no usable ACPI S5 description\n");
 }
 
-// The classic 8042 keyboard-controller reset pulse - a real CPU reset,
-// works on real hardware (unlike cmd_shutdown's QEMU/Bochs-only ACPI
-// trick). Drains the controller's output buffer and waits for its input
+// Tries the FADT reset register first (the platform's own declared reset
+// method), then falls back to the classic 8042 keyboard-controller reset
+// pulse - a real CPU reset. Drains the controller's output buffer and waits for its input
 // buffer to go empty before pulsing, same sequence every real OS's
 // fallback reboot path uses, since writing the command byte while the
 // controller is mid-transaction is unreliable.
@@ -71,6 +73,7 @@ void cmd_shutdown(void) {
 void cmd_reboot(void) {
     vga_print("rebooting...");
     serial_print("rebooting...");
+    acpi_reset();
     uint8_t status;
     do {
         status = inb(0x64);

@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "kernel/drivers/io/io.h"
+#include "kernel/drivers/acpi/acpi.h"
 #include "kernel/drivers/interrupts_init/interrupts_init.h"
 #include "kernel/drivers/keyboard/keyboard.h"
 #include "kernel/drivers/device_manager/device_manager.h"
@@ -82,6 +83,16 @@ void _start(void) {
     pit_init();
     frames_init();
     read_pml4();
+
+    // Faza I point 9: the platform's own description of itself (CPUs,
+    // interrupt controllers, power-management ports) - after paging is
+    // up, since tables above the identity map get mapped on demand.
+    if (acpi_init()) {
+        device_manager_register("ACPI", DEVICE_CATEGORY_PLATFORM, (uint32_t) g_acpi.cpu_count);
+        if (g_acpi.ioapic_count > 0) {
+            device_manager_register("I/O APIC", DEVICE_CATEGORY_PLATFORM, g_acpi.ioapics[0].address);
+        }
+    }
 
     // Real hand-written UHCI + xHCI USB drivers (Faza I point 9, item
     // 16, extended by the real-hardware driver arc's item 4) - a real,

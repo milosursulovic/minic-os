@@ -1,0 +1,84 @@
+// Platform inspection commands (Faza I point 9): `acpi` dumps what
+// kernel/drivers/acpi decoded from the firmware's tables.
+
+#include "platform.h"
+#include "../../../kernel/drivers/io/io.h"
+#include "../../../kernel/drivers/acpi/acpi.h"
+#include "../../../kernel/lib/strings.h"
+
+static void out(const char* s) {
+    serial_print(s);
+    vga_print(s);
+}
+
+static void out_hex(const char* label, uint64_t value) {
+    out(label);
+    out("0x");
+    print_hex(value);
+}
+
+void cmd_acpi(void) {
+    if (!g_acpi.present) {
+        out("acpi: no valid RSDP found\n");
+        return;
+    }
+    out("acpi: oem=");
+    out(g_acpi.oem_id);
+    out_hex(" rsdp_rev=", g_acpi.rsdp_revision);
+    out(g_acpi.use_xsdt ? " root=XSDT" : " root=RSDT");
+    out_hex(" tables=", (uint64_t) g_acpi.table_count);
+    out("\n");
+    int i = 0;
+    while (i < g_acpi.table_count) {
+        acpi_table_info* t = &g_acpi.tables[i];
+        out("acpi: table ");
+        out(t->signature);
+        out_hex(" at=", t->phys);
+        out_hex(" len=", t->length);
+        out_hex(" rev=", t->revision);
+        out("\n");
+        i = i + 1;
+    }
+    out_hex("acpi: lapic=", g_acpi.lapic_address);
+    out_hex(" pic8259=", g_acpi.has_8259);
+    out_hex(" cpus=", (uint64_t) g_acpi.cpu_count);
+    out("\n");
+    i = 0;
+    while (i < g_acpi.cpu_count) {
+        out_hex("acpi: cpu processor_id=", g_acpi.cpus[i].processor_id);
+        out_hex(" apic_id=", g_acpi.cpus[i].apic_id);
+        out_hex(" enabled=", g_acpi.cpus[i].enabled);
+        out("\n");
+        i = i + 1;
+    }
+    i = 0;
+    while (i < g_acpi.ioapic_count) {
+        out_hex("acpi: ioapic id=", g_acpi.ioapics[i].id);
+        out_hex(" address=", g_acpi.ioapics[i].address);
+        out_hex(" gsi_base=", g_acpi.ioapics[i].gsi_base);
+        out("\n");
+        i = i + 1;
+    }
+    i = 0;
+    while (i < g_acpi.override_count) {
+        out_hex("acpi: irq override source=", g_acpi.overrides[i].source);
+        out_hex(" gsi=", g_acpi.overrides[i].gsi);
+        out_hex(" flags=", g_acpi.overrides[i].flags);
+        out("\n");
+        i = i + 1;
+    }
+    out_hex("acpi: pm1a_cnt=", g_acpi.pm1a_control);
+    out_hex(" pm1b_cnt=", g_acpi.pm1b_control);
+    out_hex(" smi_cmd=", g_acpi.smi_command);
+    out_hex(" acpi_enable=", g_acpi.acpi_enable_value);
+    out_hex(" sci_irq=", g_acpi.sci_irq);
+    out_hex(" century_reg=", g_acpi.century_register);
+    out("\n");
+    out_hex("acpi: s5 found=", g_acpi.have_s5);
+    out_hex(" slp_typ_a=", g_acpi.s5_type_a);
+    out_hex(" slp_typ_b=", g_acpi.s5_type_b);
+    out_hex(" reset_reg=", g_acpi.reset_supported);
+    out_hex(" reset_port=", g_acpi.reset_port);
+    out_hex(" reset_value=", g_acpi.reset_value);
+    out("\n");
+}
