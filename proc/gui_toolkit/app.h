@@ -76,8 +76,11 @@ struct gt_widget {
     int child_count;
     gt_rect r;
     bool stretch;
+    uint32_t fixed_height;  // 0 = the kind's own preferred height
     char text[GT_APP_TEXT_MAX];
-    uint32_t color;
+    uint32_t color;         // text color
+    uint32_t background;    // a button's face
+    uint32_t font_size;
     gt_click_fn on_click;
     void* ctx;
     bool was_down;
@@ -178,8 +181,11 @@ static __attribute__((unused)) gt_widget* gt_app_new_widget(gt_app_window* w, gt
     g->parent = parent;
     g->child_count = 0;
     g->stretch = false;
+    g->fixed_height = 0;
     g->text[0] = '\0';
-    g->color = 0x202020;
+    g->color = kind == GT_W_BUTTON ? 0xFFFFFF : 0x202020;
+    g->background = 0x3875D7;
+    g->font_size = GT_UI_TEXT_SIZE;
     g->on_click = NULL;
     g->ctx = NULL;
     g->was_down = false;
@@ -309,9 +315,31 @@ static __attribute__((unused)) void gt_widget_stretch(gt_widget* g) {
     g->stretch = true;
 }
 
+// A fixed height instead of the kind's default (a canvas no longer
+// stretches in a column once it has one).
+static __attribute__((unused)) void gt_widget_set_height(gt_widget* g, uint32_t height) {
+    g->fixed_height = height;
+    if (g->kind == GT_W_CANVAS) {
+        g->stretch = false;
+    }
+}
+
+// Text color, and (for a button) its face color.
+static __attribute__((unused)) void gt_widget_set_colors(gt_widget* g, uint32_t background, uint32_t text) {
+    g->background = background;
+    g->color = text;
+}
+
+static __attribute__((unused)) void gt_widget_set_font_size(gt_widget* g, uint32_t pixel_size) {
+    g->font_size = pixel_size;
+}
+
 // --- sizes, layout, drawing ---
 
 static __attribute__((unused)) uint32_t gt_widget_pref_height(gt_widget* g) {
+    if (g->fixed_height != 0) {
+        return g->fixed_height;
+    }
     if (g->kind == GT_W_LABEL) {
         return 22;
     }
@@ -336,7 +364,10 @@ static __attribute__((unused)) uint32_t gt_widget_pref_width(gt_widget* g) {
         return gt_text_width(g->text) + 4;
     }
     if (g->kind == GT_W_BUTTON) {
-        return gt_text_width(g->text) + 28;
+        uint32_t w;
+        uint32_t line;
+        gt_text_measure(g->font_size, g->text, &w, &line);
+        return w + 28;
     }
     return 120;
 }
@@ -383,9 +414,13 @@ static __attribute__((unused)) void gt_widget_draw(gt_widget* g) {
         gt_fill(id, g->r, 0xF5F6F8);
         gt_text_in_box(id, g->r.x + 2, g->r.y, g->r.height, g->color, g->text);
     } else if (g->kind == GT_W_BUTTON) {
-        gt_fill(id, g->r, 0x3875D7);
-        uint32_t w = gt_text_width(g->text);
-        gt_text_in_box(id, g->r.x + ((int32_t) g->r.width - (int32_t) w) / 2, g->r.y, g->r.height, 0xFFFFFF, g->text);
+        gt_fill(id, g->r, g->background);
+        uint32_t w = 0;
+        uint32_t line = 0;
+        gt_text_measure(g->font_size, g->text, &w, &line);
+        gt_window_draw_text_ttf(id, g->r.x + ((int32_t) g->r.width - (int32_t) w) / 2,
+                                g->r.y + ((int32_t) g->r.height - (int32_t) line) / 2, g->font_size, g->color,
+                                g->text);
     } else if (g->kind == GT_W_TEXTBOX) {
         bool focused = g->window->focused == g;
         text_box_init(&g->box, id, (uint32_t) g->r.x, (uint32_t) g->r.y, g->r.width, g->r.height, 0xFFFFFF, 0x101010,

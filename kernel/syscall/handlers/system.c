@@ -21,6 +21,8 @@ extern uint8_t g_service_manager_prog_end;
 extern uint8_t g_wifi_prog_start;
 extern uint8_t g_editor_prog_start;
 extern uint8_t g_editor_prog_end;
+extern uint8_t g_calculator_prog_start;
+extern uint8_t g_calculator_prog_end;
 extern uint8_t g_wifi_prog_end;
 #pragma GCC visibility pop
 
@@ -75,6 +77,11 @@ static bool gui_app_bounds(int app_id, uint8_t** start_out, uint8_t** end_out) {
     if (app_id == 6) {
         *start_out = &g_editor_prog_start;
         *end_out = &g_editor_prog_end;
+        return true;
+    }
+    if (app_id == 7) {
+        *start_out = &g_calculator_prog_start;
+        *end_out = &g_calculator_prog_end;
         return true;
     }
     return false;

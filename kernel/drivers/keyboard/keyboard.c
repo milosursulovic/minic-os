@@ -58,4 +58,21 @@ void init_scancode_table(void) {
     // in g_scancode_table at all, so add both here.
     g_scancode_table[0x27] = ';';
     g_scancode_table_shifted[0x27] = ':';
+
+    // The rest of the US layout's punctuation (Faza II point 30 - the
+    // editor and calculator need '-', '=', '+', ',' and friends; the
+    // shell never did).
+    g_scancode_table[0x0C] = '-';  g_scancode_table_shifted[0x0C] = '_';
+    g_scancode_table[0x0D] = '=';  g_scancode_table_shifted[0x0D] = '+';
+    g_scancode_table[0x1A] = '[';  g_scancode_table_shifted[0x1A] = '{';
+    g_scancode_table[0x1B] = ']';  g_scancode_table_shifted[0x1B] = '}';
+    g_scancode_table[0x28] = '\''; g_scancode_table_shifted[0x28] = '"';
+    g_scancode_table[0x29] = '`';  g_scancode_table_shifted[0x29] = '~';
+    g_scancode_table[0x2B] = '\\'; g_scancode_table_shifted[0x2B] = '|';
+    g_scancode_table[0x33] = ',';  g_scancode_table_shifted[0x33] = '<';
+    // Keypad operators (no NumLock dependence, unlike the keypad digits,
+    // which double as arrows/Home/End).
+    g_scancode_table[0x37] = '*';  g_scancode_table_shifted[0x37] = '*';
+    g_scancode_table[0x4A] = '-';  g_scancode_table_shifted[0x4A] = '-';
+    g_scancode_table[0x4E] = '+';  g_scancode_table_shifted[0x4E] = '+';
 }

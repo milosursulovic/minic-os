@@ -29,7 +29,7 @@
 // small explicitly-scoped dropdown, not a full window-manager menu.
 #define POPUP_WIDTH 100
 #define POPUP_ITEM_HEIGHT 18
-#define POPUP_ITEM_COUNT 7
+#define POPUP_ITEM_COUNT 8
 #define POPUP_HEIGHT (POPUP_ITEM_HEIGHT * POPUP_ITEM_COUNT)
 #define POPUP_X 4
 #define POPUP_Y (SCREEN_HEIGHT - TASKBAR_HEIGHT - POPUP_HEIGHT)
@@ -131,13 +131,13 @@ void _start(void) {
     // of string pointers needs 64-bit absolute relocations the ELF32
     // build container can't represent.
     char* popup_labels[POPUP_ITEM_COUNT] = {
-        "TERMINAL", "FILES", "SETTINGS", "DEVICES", "SERVICES", "WIFI", "EDITOR",
+        "TERMINAL", "FILES", "SETTINGS", "DEVICES", "SERVICES", "WIFI", "EDITOR", "CALCULATOR",
     };
     // Single-instance apps - no window-focus/bring-to-front concept
     // exists yet, so re-selecting an already-running one is a harmless
-    // no-op instead of spawning a second window for it. The editor is
-    // multi-instance (one window per document).
-    const bool popup_single[POPUP_ITEM_COUNT] = {true, true, true, true, true, true, false};
+    // no-op instead of spawning a second window for it. The editor
+    // and the calculator are multi-instance.
+    const bool popup_single[POPUP_ITEM_COUNT] = {true, true, true, true, true, true, false, false};
     button popup_items[POPUP_ITEM_COUNT];
     bool app_open[POPUP_ITEM_COUNT];
     for (int i = 0; i < POPUP_ITEM_COUNT; i++) {
