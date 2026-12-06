@@ -191,11 +191,12 @@ static __attribute__((unused)) bool gt_file_dialog(bool save, const char* start_
         int32_t y;
         uint8_t mb;
         bool press = false;
-        if (gt_mouse_local(win, &x, &y, &mb)) {
-            bool down = (mb & 1) != 0;
-            press = gt_widget_press(win, down, was_down);
-            was_down = down;
+        if (!gt_mouse_local(win, &x, &y, &mb)) {
+            break;  // closed from its titlebar: same as Otkazi
         }
+        bool down = (mb & 1) != 0;
+        press = gt_widget_press(win, down, was_down);
+        was_down = down;
         bool reload = false;
         if (press && gt_rect_contains(buttons.item[0], x, y)) {
             gt_fd_parent(s.dir);
@@ -253,6 +254,11 @@ static __attribute__((unused)) bool gt_file_dialog(bool save, const char* start_
             }
         }
         gt_sleep_ticks(1);
+    }
+    if (done) {
+        // The click that closed the dialog is still held: it must not
+        // also land on the caller's window, now under the mouse.
+        gt_consume_press();
     }
     gt_window_close(win);
     return confirmed;

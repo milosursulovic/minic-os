@@ -29,7 +29,7 @@
 // small explicitly-scoped dropdown, not a full window-manager menu.
 #define POPUP_WIDTH 100
 #define POPUP_ITEM_HEIGHT 18
-#define POPUP_ITEM_COUNT 6
+#define POPUP_ITEM_COUNT 7
 #define POPUP_HEIGHT (POPUP_ITEM_HEIGHT * POPUP_ITEM_COUNT)
 #define POPUP_X 4
 #define POPUP_Y (SCREEN_HEIGHT - TASKBAR_HEIGHT - POPUP_HEIGHT)
@@ -125,16 +125,24 @@ void _start(void) {
                 LAUNCHER_NORMAL_COLOR, LAUNCHER_PRESSED_COLOR, LABEL_COLOR);
 
     int popup_id = -1;  // -1 = dropdown closed
-    button popup_terminal, popup_files, popup_settings, popup_devices, popup_services, popup_wifi;
-    // Single-instance guards - no window-focus/bring-to-front concept
-    // exists yet, so re-selecting an already-running app is a harmless
-    // no-op instead of spawning a second window for it.
-    bool terminal_open = false;
-    bool files_open = false;
-    bool settings_open = false;
-    bool devices_open = false;
-    bool services_open = false;
-    bool wifi_open = false;
+    // One entry per launchable app; index = syscall 41's app_id
+    // (kernel/syscall/handlers/system.c's gui_app_bounds()).
+    // Built at runtime (a local array), not static data: a static table
+    // of string pointers needs 64-bit absolute relocations the ELF32
+    // build container can't represent.
+    char* popup_labels[POPUP_ITEM_COUNT] = {
+        "TERMINAL", "FILES", "SETTINGS", "DEVICES", "SERVICES", "WIFI", "EDITOR",
+    };
+    // Single-instance apps - no window-focus/bring-to-front concept
+    // exists yet, so re-selecting an already-running one is a harmless
+    // no-op instead of spawning a second window for it. The editor is
+    // multi-instance (one window per document).
+    const bool popup_single[POPUP_ITEM_COUNT] = {true, true, true, true, true, true, false};
+    button popup_items[POPUP_ITEM_COUNT];
+    bool app_open[POPUP_ITEM_COUNT];
+    for (int i = 0; i < POPUP_ITEM_COUNT; i++) {
+        app_open[i] = false;
+    }
 
     // Sentinel: no real tick count is ever this value on a fresh boot, so
     // the first loop iteration always draws the label once.
@@ -163,24 +171,11 @@ void _start(void) {
                 popup_bg.color = POPUP_BG_COLOR;
                 gt_syscall(30, (uint64_t) &popup_bg, 0, 0);
 
-                button_init(&popup_terminal, popup_id, 4, 0 * POPUP_ITEM_HEIGHT + 1,
-                            POPUP_WIDTH - 8, POPUP_ITEM_HEIGHT - 2, "TERMINAL",
-                            POPUP_ITEM_NORMAL_COLOR, POPUP_ITEM_PRESSED_COLOR, LABEL_COLOR);
-                button_init(&popup_files, popup_id, 4, 1 * POPUP_ITEM_HEIGHT + 1,
-                            POPUP_WIDTH - 8, POPUP_ITEM_HEIGHT - 2, "FILES",
-                            POPUP_ITEM_NORMAL_COLOR, POPUP_ITEM_PRESSED_COLOR, LABEL_COLOR);
-                button_init(&popup_settings, popup_id, 4, 2 * POPUP_ITEM_HEIGHT + 1,
-                            POPUP_WIDTH - 8, POPUP_ITEM_HEIGHT - 2, "SETTINGS",
-                            POPUP_ITEM_NORMAL_COLOR, POPUP_ITEM_PRESSED_COLOR, LABEL_COLOR);
-                button_init(&popup_devices, popup_id, 4, 3 * POPUP_ITEM_HEIGHT + 1,
-                            POPUP_WIDTH - 8, POPUP_ITEM_HEIGHT - 2, "DEVICES",
-                            POPUP_ITEM_NORMAL_COLOR, POPUP_ITEM_PRESSED_COLOR, LABEL_COLOR);
-                button_init(&popup_services, popup_id, 4, 4 * POPUP_ITEM_HEIGHT + 1,
-                            POPUP_WIDTH - 8, POPUP_ITEM_HEIGHT - 2, "SERVICES",
-                            POPUP_ITEM_NORMAL_COLOR, POPUP_ITEM_PRESSED_COLOR, LABEL_COLOR);
-                button_init(&popup_wifi, popup_id, 4, 5 * POPUP_ITEM_HEIGHT + 1,
-                            POPUP_WIDTH - 8, POPUP_ITEM_HEIGHT - 2, "WIFI",
-                            POPUP_ITEM_NORMAL_COLOR, POPUP_ITEM_PRESSED_COLOR, LABEL_COLOR);
+                for (int i = 0; i < POPUP_ITEM_COUNT; i++) {
+                    button_init(&popup_items[i], popup_id, 4, i * POPUP_ITEM_HEIGHT + 1, POPUP_WIDTH - 8,
+                                POPUP_ITEM_HEIGHT - 2, popup_labels[i], POPUP_ITEM_NORMAL_COLOR,
+                                POPUP_ITEM_PRESSED_COLOR, LABEL_COLOR);
+                }
             } else {
                 gt_window_close(popup_id);
                 popup_id = -1;
@@ -188,52 +183,16 @@ void _start(void) {
         }
 
         if (popup_id >= 0) {
-            bool clicked_terminal = button_poll(&popup_terminal);
-            bool clicked_files = !clicked_terminal && button_poll(&popup_files);
-            bool clicked_settings = !clicked_terminal && !clicked_files && button_poll(&popup_settings);
-            bool clicked_devices = !clicked_terminal && !clicked_files && !clicked_settings && button_poll(&popup_devices);
-            bool clicked_services = !clicked_terminal && !clicked_files && !clicked_settings && !clicked_devices && button_poll(&popup_services);
-            bool clicked_wifi = !clicked_terminal && !clicked_files && !clicked_settings && !clicked_devices && !clicked_services && button_poll(&popup_wifi);
-
-            if (clicked_terminal) {
-                if (!terminal_open) {
-                    gt_spawn_app(0);
-                    terminal_open = true;
+            int clicked = -1;
+            for (int i = 0; i < POPUP_ITEM_COUNT && clicked < 0; i++) {
+                if (button_poll(&popup_items[i])) {
+                    clicked = i;
                 }
-                gt_window_close(popup_id);
-                popup_id = -1;
-            } else if (clicked_files) {
-                if (!files_open) {
-                    gt_spawn_app(1);
-                    files_open = true;
-                }
-                gt_window_close(popup_id);
-                popup_id = -1;
-            } else if (clicked_settings) {
-                if (!settings_open) {
-                    gt_spawn_app(2);
-                    settings_open = true;
-                }
-                gt_window_close(popup_id);
-                popup_id = -1;
-            } else if (clicked_devices) {
-                if (!devices_open) {
-                    gt_spawn_app(3);
-                    devices_open = true;
-                }
-                gt_window_close(popup_id);
-                popup_id = -1;
-            } else if (clicked_services) {
-                if (!services_open) {
-                    gt_spawn_app(4);
-                    services_open = true;
-                }
-                gt_window_close(popup_id);
-                popup_id = -1;
-            } else if (clicked_wifi) {
-                if (!wifi_open) {
-                    gt_spawn_app(5);
-                    wifi_open = true;
+            }
+            if (clicked >= 0) {
+                if (!popup_single[clicked] || !app_open[clicked]) {
+                    gt_spawn_app(clicked);
+                    app_open[clicked] = true;
                 }
                 gt_window_close(popup_id);
                 popup_id = -1;

@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/services/*' -not -path './proc/apps/desktop_shell/desktop_shell.c' -not -path './proc/apps/terminal/terminal.c' -not -path './proc/apps/file_manager/file_manager.c' -not -path './proc/apps/settings/settings.c' -not -path './proc/apps/device_manager/device_manager.c' -not -path './proc/apps/service_manager/service_manager.c' -not -path './proc/apps/wifi/wifi.c' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './.claude/*' -not -path './tools/*'))
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 
 .PHONY: all run iso disk clean sign_exec
@@ -157,89 +157,29 @@ $(BUILD_DIR)/proc/demo/hello_service/hello_service.bin: proc/demo/hello_service/
 -include $(BUILD_DIR)/proc/demo/hello_service/hello_service.d
 
 
-# The desktop shell - same shape again, auto-spawned by kmain.c alongside
-# init (not shell-triggered like ring3prog.c's demos).
-$(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell.bin: proc/apps/desktop_shell/desktop_shell.c proc/gui_toolkit.h proc/ring3.ld
-	@mkdir -p $(BUILD_DIR)/proc/apps/desktop_shell
-	$(CC) $(CFLAGS) -MMD -MP -MT $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell.bin -MF $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell.d -S -o $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell.gen.s proc/apps/desktop_shell/desktop_shell.c
-	{ echo ".code64"; cat $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_linked.elf $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_raw.o
-	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents \
-		$(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_linked.elf $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell.bin
+# GUI apps (proc/apps/<name>/<name>.c): the same standalone link + flat
+# blob + .incbin wrapper as every program above, from one template.
+# desktop_shell is auto-spawned by kmain.c; every other one is launched
+# on demand via syscall 41 (kernel/syscall/handlers/system.c's
+# gui_app_bounds(), desktop_shell.c's MENU dropdown).
+APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor
 
--include $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell.d
+define APP_RULES
+$(BUILD_DIR)/proc/apps/$(1)/$(1).bin: proc/apps/$(1)/$(1).c proc/ring3.ld
+	@mkdir -p $(BUILD_DIR)/proc/apps/$(1)
+	$(CC) $(CFLAGS) -MMD -MP -MT $$@ -MF $(BUILD_DIR)/proc/apps/$(1)/$(1).d -S -o $(BUILD_DIR)/proc/apps/$(1)/$(1).gen.s $$<
+	{ echo ".code64"; cat $(BUILD_DIR)/proc/apps/$(1)/$(1).gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/apps/$(1)/$(1)_raw.o
+	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/apps/$(1)/$(1)_linked.elf $(BUILD_DIR)/proc/apps/$(1)/$(1)_raw.o
+	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents $(BUILD_DIR)/proc/apps/$(1)/$(1)_linked.elf $$@
 
-# The terminal emulator - same shape again, auto-spawned by kmain.c
-# alongside desktop_shell/init.
-$(BUILD_DIR)/proc/apps/terminal/terminal.bin: proc/apps/terminal/terminal.c proc/gui_toolkit.h proc/ring3.ld
-	@mkdir -p $(BUILD_DIR)/proc/apps/terminal
-	$(CC) $(CFLAGS) -MMD -MP -MT $(BUILD_DIR)/proc/apps/terminal/terminal.bin -MF $(BUILD_DIR)/proc/apps/terminal/terminal.d -S -o $(BUILD_DIR)/proc/apps/terminal/terminal.gen.s proc/apps/terminal/terminal.c
-	{ echo ".code64"; cat $(BUILD_DIR)/proc/apps/terminal/terminal.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/apps/terminal/terminal_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/apps/terminal/terminal_linked.elf $(BUILD_DIR)/proc/apps/terminal/terminal_raw.o
-	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents \
-		$(BUILD_DIR)/proc/apps/terminal/terminal_linked.elf $(BUILD_DIR)/proc/apps/terminal/terminal.bin
+$(BUILD_DIR)/proc/apps/$(1)/$(1)_blob.o: proc/apps/$(1)/$(1)_blob.s $(BUILD_DIR)/proc/apps/$(1)/$(1).bin
+	cd proc/apps/$(1) && $(AS) --32 $(1)_blob.s -o ../../../$$@
 
--include $(BUILD_DIR)/proc/apps/terminal/terminal.d
+-include $(BUILD_DIR)/proc/apps/$(1)/$(1).d
+endef
 
-# The file manager - same shape again, auto-spawned by kmain.c alongside
-# desktop_shell/terminal/init.
-$(BUILD_DIR)/proc/apps/file_manager/file_manager.bin: proc/apps/file_manager/file_manager.c proc/gui_toolkit.h proc/ring3.ld kernel/fs/minifs/minifs.h
-	@mkdir -p $(BUILD_DIR)/proc/apps/file_manager
-	$(CC) $(CFLAGS) -MMD -MP -MT $(BUILD_DIR)/proc/apps/file_manager/file_manager.bin -MF $(BUILD_DIR)/proc/apps/file_manager/file_manager.d -S -o $(BUILD_DIR)/proc/apps/file_manager/file_manager.gen.s proc/apps/file_manager/file_manager.c
-	{ echo ".code64"; cat $(BUILD_DIR)/proc/apps/file_manager/file_manager.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/apps/file_manager/file_manager_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/apps/file_manager/file_manager_linked.elf $(BUILD_DIR)/proc/apps/file_manager/file_manager_raw.o
-	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents \
-		$(BUILD_DIR)/proc/apps/file_manager/file_manager_linked.elf $(BUILD_DIR)/proc/apps/file_manager/file_manager.bin
-
--include $(BUILD_DIR)/proc/apps/file_manager/file_manager.d
-
-# System Settings - same shape again, auto-spawned by kmain.c alongside
-# desktop_shell/terminal/file_manager/init.
-$(BUILD_DIR)/proc/apps/settings/settings.bin: proc/apps/settings/settings.c proc/gui_toolkit.h proc/ring3.ld
-	@mkdir -p $(BUILD_DIR)/proc/apps/settings
-	$(CC) $(CFLAGS) -MMD -MP -MT $(BUILD_DIR)/proc/apps/settings/settings.bin -MF $(BUILD_DIR)/proc/apps/settings/settings.d -S -o $(BUILD_DIR)/proc/apps/settings/settings.gen.s proc/apps/settings/settings.c
-	{ echo ".code64"; cat $(BUILD_DIR)/proc/apps/settings/settings.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/apps/settings/settings_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/apps/settings/settings_linked.elf $(BUILD_DIR)/proc/apps/settings/settings_raw.o
-	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents \
-		$(BUILD_DIR)/proc/apps/settings/settings_linked.elf $(BUILD_DIR)/proc/apps/settings/settings.bin
-
--include $(BUILD_DIR)/proc/apps/settings/settings.d
-
-# Device Manager / Service Manager GUI apps - same shape again, launched
-# on demand via syscall 41 (desktop_shell.c's MENU dropdown), not
-# auto-spawned at boot.
-$(BUILD_DIR)/proc/apps/device_manager/device_manager.bin: proc/apps/device_manager/device_manager.c proc/gui_toolkit.h proc/ring3.ld kernel/drivers/device_manager/device_manager.h
-	@mkdir -p $(BUILD_DIR)/proc/apps/device_manager
-	$(CC) $(CFLAGS) -MMD -MP -MT $(BUILD_DIR)/proc/apps/device_manager/device_manager.bin -MF $(BUILD_DIR)/proc/apps/device_manager/device_manager.d -S -o $(BUILD_DIR)/proc/apps/device_manager/device_manager.gen.s proc/apps/device_manager/device_manager.c
-	{ echo ".code64"; cat $(BUILD_DIR)/proc/apps/device_manager/device_manager.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/apps/device_manager/device_manager_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/apps/device_manager/device_manager_linked.elf $(BUILD_DIR)/proc/apps/device_manager/device_manager_raw.o
-	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents \
-		$(BUILD_DIR)/proc/apps/device_manager/device_manager_linked.elf $(BUILD_DIR)/proc/apps/device_manager/device_manager.bin
-
--include $(BUILD_DIR)/proc/apps/device_manager/device_manager.d
-
-$(BUILD_DIR)/proc/apps/service_manager/service_manager.bin: proc/apps/service_manager/service_manager.c proc/gui_toolkit.h proc/ring3.ld kernel/services/service_manager.h
-	@mkdir -p $(BUILD_DIR)/proc/apps/service_manager
-	$(CC) $(CFLAGS) -MMD -MP -MT $(BUILD_DIR)/proc/apps/service_manager/service_manager.bin -MF $(BUILD_DIR)/proc/apps/service_manager/service_manager.d -S -o $(BUILD_DIR)/proc/apps/service_manager/service_manager.gen.s proc/apps/service_manager/service_manager.c
-	{ echo ".code64"; cat $(BUILD_DIR)/proc/apps/service_manager/service_manager.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/apps/service_manager/service_manager_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/apps/service_manager/service_manager_linked.elf $(BUILD_DIR)/proc/apps/service_manager/service_manager_raw.o
-	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents \
-		$(BUILD_DIR)/proc/apps/service_manager/service_manager_linked.elf $(BUILD_DIR)/proc/apps/service_manager/service_manager.bin
-
--include $(BUILD_DIR)/proc/apps/service_manager/service_manager.d
-
-# WiFi connect GUI - same shape again, launched on demand via syscall
-# 41 app_id 5 (desktop_shell.c's MENU dropdown), not auto-spawned at
-# boot (real-hardware driver arc item 5/5, Phase 8).
-$(BUILD_DIR)/proc/apps/wifi/wifi.bin: proc/apps/wifi/wifi.c proc/gui_toolkit.h proc/ring3.ld
-	@mkdir -p $(BUILD_DIR)/proc/apps/wifi
-	$(CC) $(CFLAGS) -MMD -MP -MT $(BUILD_DIR)/proc/apps/wifi/wifi.bin -MF $(BUILD_DIR)/proc/apps/wifi/wifi.d -S -o $(BUILD_DIR)/proc/apps/wifi/wifi.gen.s proc/apps/wifi/wifi.c
-	{ echo ".code64"; cat $(BUILD_DIR)/proc/apps/wifi/wifi.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/apps/wifi/wifi_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/apps/wifi/wifi_linked.elf $(BUILD_DIR)/proc/apps/wifi/wifi_raw.o
-	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents \
-		$(BUILD_DIR)/proc/apps/wifi/wifi_linked.elf $(BUILD_DIR)/proc/apps/wifi/wifi.bin
-
--include $(BUILD_DIR)/proc/apps/wifi/wifi.d
+$(foreach a,$(APP_NAMES),$(eval $(call APP_RULES,$(a))))
+APP_BLOBS := $(foreach a,$(APP_NAMES),$(BUILD_DIR)/proc/apps/$(a)/$(a)_blob.o)
 
 # `.incbin` in each *_blob.s resolves relative to the assembler's own
 # working directory, not the .s file's location - `cd` into that
@@ -259,33 +199,6 @@ $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o: proc/demo/hello_servi
 	@mkdir -p $(BUILD_DIR)/proc/demo/hello_service
 	cd proc/demo/hello_service && $(AS) --32 hello_service_blob.s -o ../../../$@
 
-$(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_blob.o: proc/apps/desktop_shell/desktop_shell_blob.s $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell.bin
-	@mkdir -p $(BUILD_DIR)/proc/apps/desktop_shell
-	cd proc/apps/desktop_shell && $(AS) --32 desktop_shell_blob.s -o ../../../$@
-
-$(BUILD_DIR)/proc/apps/terminal/terminal_blob.o: proc/apps/terminal/terminal_blob.s $(BUILD_DIR)/proc/apps/terminal/terminal.bin
-	@mkdir -p $(BUILD_DIR)/proc/apps/terminal
-	cd proc/apps/terminal && $(AS) --32 terminal_blob.s -o ../../../$@
-
-$(BUILD_DIR)/proc/apps/file_manager/file_manager_blob.o: proc/apps/file_manager/file_manager_blob.s $(BUILD_DIR)/proc/apps/file_manager/file_manager.bin
-	@mkdir -p $(BUILD_DIR)/proc/apps/file_manager
-	cd proc/apps/file_manager && $(AS) --32 file_manager_blob.s -o ../../../$@
-
-$(BUILD_DIR)/proc/apps/settings/settings_blob.o: proc/apps/settings/settings_blob.s $(BUILD_DIR)/proc/apps/settings/settings.bin
-	@mkdir -p $(BUILD_DIR)/proc/apps/settings
-	cd proc/apps/settings && $(AS) --32 settings_blob.s -o ../../../$@
-
-$(BUILD_DIR)/proc/apps/device_manager/device_manager_blob.o: proc/apps/device_manager/device_manager_blob.s $(BUILD_DIR)/proc/apps/device_manager/device_manager.bin
-	@mkdir -p $(BUILD_DIR)/proc/apps/device_manager
-	cd proc/apps/device_manager && $(AS) --32 device_manager_blob.s -o ../../../$@
-
-$(BUILD_DIR)/proc/apps/service_manager/service_manager_blob.o: proc/apps/service_manager/service_manager_blob.s $(BUILD_DIR)/proc/apps/service_manager/service_manager.bin
-	@mkdir -p $(BUILD_DIR)/proc/apps/service_manager
-	cd proc/apps/service_manager && $(AS) --32 service_manager_blob.s -o ../../../$@
-
-$(BUILD_DIR)/proc/apps/wifi/wifi_blob.o: proc/apps/wifi/wifi_blob.s $(BUILD_DIR)/proc/apps/wifi/wifi.bin
-	@mkdir -p $(BUILD_DIR)/proc/apps/wifi
-	cd proc/apps/wifi && $(AS) --32 wifi_blob.s -o ../../../$@
 
 # These three `.incbin` a real, committed binary asset directly (assets/*.png)
 # instead of a build/-generated .bin - the source is the PNG file itself, not
@@ -344,8 +257,8 @@ endef
 $(foreach s,$(SERVICE_NAMES),$(eval $(call SERVICE_RULES,$(s))))
 SERVICE_BLOBS := $(foreach s,$(SERVICE_NAMES),$(BUILD_DIR)/proc/services/$(s)/$(s)_service_blob.o)
 
-kernel.elf: $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(SERVICE_BLOBS) $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_blob.o $(BUILD_DIR)/proc/apps/terminal/terminal_blob.o $(BUILD_DIR)/proc/apps/file_manager/file_manager_blob.o $(BUILD_DIR)/proc/apps/settings/settings_blob.o $(BUILD_DIR)/proc/apps/device_manager/device_manager_blob.o $(BUILD_DIR)/proc/apps/service_manager/service_manager_blob.o $(BUILD_DIR)/proc/apps/wifi/wifi_blob.o $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
-	$(LD) -m elf_i386 -T kernel/boot/linker.ld -o $@ $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(SERVICE_BLOBS) $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_blob.o $(BUILD_DIR)/proc/apps/terminal/terminal_blob.o $(BUILD_DIR)/proc/apps/file_manager/file_manager_blob.o $(BUILD_DIR)/proc/apps/settings/settings_blob.o $(BUILD_DIR)/proc/apps/device_manager/device_manager_blob.o $(BUILD_DIR)/proc/apps/service_manager/service_manager_blob.o $(BUILD_DIR)/proc/apps/wifi/wifi_blob.o $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
+kernel.elf: $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(SERVICE_BLOBS) $(APP_BLOBS) $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
+	$(LD) -m elf_i386 -T kernel/boot/linker.ld -o $@ $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(SERVICE_BLOBS) $(APP_BLOBS) $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
 	@echo "built kernel.elf"
 
 disk.img:

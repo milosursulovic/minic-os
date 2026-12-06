@@ -5,5 +5,6 @@
 void cmd_acpi(void);
 void cmd_smp(void);
 void cmd_clipboard(void);
+void cmd_launch(const char* arg);
 
 #pragma GCC visibility pop

@@ -183,8 +183,11 @@ void mouse_handle_byte(uint8_t byte) {
 
     g_mouse_buttons = flags & 0x07;
     if (g_mouse_has_wheel) {
+        // The packet's Z is positive for a notch toward the user (scroll
+        // down); the input event convention is positive = up, away from
+        // the user - hence the negation.
         int8_t wheel_raw = (int8_t) g_packet[3];
-        g_mouse_wheel_delta = g_mouse_wheel_delta + (int32_t) wheel_raw;
+        g_mouse_wheel_delta = g_mouse_wheel_delta - (int32_t) wheel_raw;
     }
     g_mouse_packet_count = g_mouse_packet_count + 1;
 }

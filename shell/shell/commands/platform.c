@@ -141,3 +141,24 @@ void cmd_clipboard(void) {
         out("\n");
     }
 }
+
+#include "../../../kernel/syscall/handlers/system.h"
+
+// `launch <app_id>`: spawns a menu GUI app exactly the way the desktop's
+// MENU does (syscall 41's spawn_gui_app_index()) - for scripted tests.
+void cmd_launch(const char* arg) {
+    int id = 0;
+    bool any = false;
+    while (*arg >= '0' && *arg <= '9') {
+        id = id * 10 + (*arg - '0');
+        arg++;
+        any = true;
+    }
+    if (!any) {
+        out("usage: launch <app_id>\n");
+        return;
+    }
+    int process = spawn_gui_app_index(id);
+    out_hex("launch: process=", (uint64_t) (int64_t) process);
+    out("\n");
+}

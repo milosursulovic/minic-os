@@ -251,15 +251,29 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
         // keystrokes go to its own event queue instead of the console
         // shell/editor below, which stays 100% unchanged when nothing is
         // focused (g_focused_window_id == -1, the default, and everything
-        // this project tested before this existed). Deliberately minimal:
-        // extended keys (arrows/Delete) are ignored here - no GUI widget
-        // needs them yet - and only a real key-press scancode (top bit
-        // clear) is translated, same shift-aware table every console
+        // this project tested before this existed). Extended (0xE0-prefixed)
+        // keys - arrows, Home/End, PgUp/PgDn, Insert/Delete - go through
+        // as ascii 0 with INPUT_MODIFIER_EXTENDED set and their second
+        // scancode byte (Faza II point 30, the text editor). Only a real
+        // key-press scancode (top bit clear) is translated, same shift-aware table every console
         // keystroke below now uses too, plus a real Backspace (0x0E has
         // no g_scancode_table entry - the console handles it via its own
         // dedicated branch below, so a focused window needs the same
         // explicit case).
         if (g_focused_window_id >= 0) {
+            if (extended && scancode < 0x80) {
+                input_event_t evt;
+                evt.type = INPUT_EVENT_KEY_DOWN;
+                evt.ascii = 0;
+                evt.scancode = scancode;
+                evt.modifiers = (uint8_t) ((g_shift_down ? INPUT_MODIFIER_SHIFT : 0)
+                    | (g_ctrl_down ? INPUT_MODIFIER_CTRL : 0)
+                    | (g_alt_down ? INPUT_MODIFIER_ALT : 0) | INPUT_MODIFIER_EXTENDED);
+                evt.button = 0;
+                evt.pressed = false;
+                evt.wheel_delta = 0;
+                window_push_event(evt);
+            }
             if (!extended && scancode < 0x80) {
                 input_event_t evt;
                 evt.type = INPUT_EVENT_KEY_DOWN;

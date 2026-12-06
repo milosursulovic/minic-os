@@ -113,6 +113,7 @@ typedef enum {
 #define INPUT_MODIFIER_SHIFT 0x01
 #define INPUT_MODIFIER_CTRL 0x02
 #define INPUT_MODIFIER_ALT 0x04
+#define INPUT_MODIFIER_EXTENDED 0x08  // an 0xE0-prefixed key: scancode is its second byte
 
 // Packed so its layout is byte-identical to proc/gui_toolkit/window.h's
 // own mirrored gt_input_event_t - this struct crosses the syscall 100

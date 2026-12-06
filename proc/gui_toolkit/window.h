@@ -139,6 +139,17 @@ typedef enum {
 #define GT_INPUT_MODIFIER_SHIFT 0x01
 #define GT_INPUT_MODIFIER_CTRL 0x02
 #define GT_INPUT_MODIFIER_ALT 0x04
+// An 0xE0-prefixed key (ascii 0): scancode tells which.
+#define GT_INPUT_MODIFIER_EXTENDED 0x08
+#define GT_KEY_UP 0x48
+#define GT_KEY_DOWN 0x50
+#define GT_KEY_LEFT 0x4B
+#define GT_KEY_RIGHT 0x4D
+#define GT_KEY_HOME 0x47
+#define GT_KEY_END 0x4F
+#define GT_KEY_PAGE_UP 0x49
+#define GT_KEY_PAGE_DOWN 0x51
+#define GT_KEY_DELETE 0x53
 
 typedef struct __attribute__((packed)) {
     uint8_t type;              // a gt_input_event_type value

@@ -1,6 +1,7 @@
 #pragma once
 #include "widgets/layout.h"
 #include "widgets/text_box.h"
+#include "widgets/menu.h"
 #include "port.h"
 #include "sync.h"
 
@@ -44,12 +45,22 @@
 #define GT_W_LABEL 2
 #define GT_W_BUTTON 3
 #define GT_W_TEXTBOX 4
+#define GT_W_CANVAS 5   // the app draws it and handles its input itself
 
 typedef struct gt_widget gt_widget;
 typedef struct gt_app_window gt_app_window;
 typedef struct gt_app gt_app;
 
 typedef void (*gt_click_fn)(gt_widget* widget, void* ctx);
+// Canvas callbacks. draw: paint the whole of widget->r. key: a keyboard
+// or wheel event while the canvas has focus. press: a left/right button
+// press at (x, y) relative to the canvas; drag: mouse moved to (x, y)
+// with the left button still held after a press on the canvas.
+typedef void (*gt_canvas_draw_fn)(gt_widget* widget, void* ctx);
+typedef void (*gt_canvas_event_fn)(gt_widget* widget, const gt_input_event_t* evt, void* ctx);
+typedef void (*gt_canvas_point_fn)(gt_widget* widget, int32_t x, int32_t y, uint8_t buttons, void* ctx);
+// A menu bar item: GT_MENU_PICK(menu, item).
+typedef void (*gt_menu_fn)(gt_app_window* window, int pick, void* ctx);
 typedef void (*gt_timer_fn)(gt_app* app, void* ctx);
 // An incoming message from another app. Fill reply (up to *reply_len,
 // set it to what was written); sender_process is the kernel's word for
@@ -71,6 +82,13 @@ struct gt_widget {
     void* ctx;
     bool was_down;
     text_box box;
+    gt_canvas_draw_fn draw;
+    gt_canvas_event_fn on_event;
+    gt_canvas_point_fn on_press;
+    gt_canvas_point_fn on_drag;
+    bool dragging;
+    int32_t last_drag_x;
+    int32_t last_drag_y;
 };
 
 struct gt_app_window {
@@ -84,6 +102,10 @@ struct gt_app_window {
     uint32_t width;
     uint32_t height;
     bool was_down;
+    bool has_menu;
+    gt_menu_bar menu;
+    gt_menu_fn on_menu;
+    void* menu_ctx;
 };
 
 typedef struct {
@@ -162,6 +184,11 @@ static __attribute__((unused)) gt_widget* gt_app_new_widget(gt_app_window* w, gt
     g->ctx = NULL;
     g->was_down = false;
     g->r = gt_make_rect(0, 0, 0, 0);
+    g->draw = NULL;
+    g->on_event = NULL;
+    g->on_press = NULL;
+    g->on_drag = NULL;
+    g->dragging = false;
     if (parent != NULL) {
         parent->children[parent->child_count] = g;
         parent->child_count = parent->child_count + 1;
@@ -193,6 +220,9 @@ static __attribute__((unused)) gt_app_window* gt_app_window_create(gt_app* app, 
     w->was_down = false;
     w->width = width;
     w->height = height;
+    w->has_menu = false;
+    w->on_menu = NULL;
+    w->menu_ctx = NULL;
     w->root = gt_app_new_widget(w, NULL, GT_W_COLUMN);
     return w;
 }
@@ -233,6 +263,45 @@ static __attribute__((unused)) gt_widget* gt_textbox(gt_widget* parent, const ch
         }
     }
     return g;
+}
+
+// A widget the app paints and drives itself (an editor's text area, a
+// chart...). Stretches by default; takes keyboard focus when clicked.
+static __attribute__((unused)) gt_widget* gt_canvas(gt_widget* parent, gt_canvas_draw_fn draw,
+                                                    gt_canvas_event_fn on_event, gt_canvas_point_fn on_press,
+                                                    gt_canvas_point_fn on_drag, void* ctx) {
+    gt_widget* g = gt_app_new_widget(parent->window, parent, GT_W_CANVAS);
+    if (g != NULL) {
+        g->stretch = true;
+        g->draw = draw;
+        g->on_event = on_event;
+        g->on_press = on_press;
+        g->on_drag = on_drag;
+        g->ctx = ctx;
+        parent->window->focused = g;
+    }
+    return g;
+}
+
+// Repaints one widget now (a canvas after its content changed, say).
+static __attribute__((unused)) void gt_widget_redraw(gt_widget* g);
+
+// A menu bar across the top of the window; on_menu gets every pick.
+// Add menus with gt_app_window_menu_add() before showing the window.
+static __attribute__((unused)) void gt_app_window_set_menu(gt_app_window* w, gt_menu_fn on_menu, void* ctx) {
+    w->has_menu = true;
+    w->on_menu = on_menu;
+    w->menu_ctx = ctx;
+    gt_menu_bar_init(&w->menu, w->id, w->width);
+}
+
+static __attribute__((unused)) int gt_app_window_menu_add(gt_app_window* w, const char* title, const char** items,
+                                                          int count) {
+    return gt_menu_bar_add(&w->menu, title, items, count);
+}
+
+static __attribute__((unused)) void gt_app_window_set_title(gt_app_window* w, const char* title) {
+    gt_window_set_title(w->id, title);
 }
 
 // Takes the leftover space along its container's axis.
@@ -321,6 +390,10 @@ static __attribute__((unused)) void gt_widget_draw(gt_widget* g) {
         bool focused = g->window->focused == g;
         text_box_init(&g->box, id, (uint32_t) g->r.x, (uint32_t) g->r.y, g->r.width, g->r.height, 0xFFFFFF, 0x101010,
                       focused ? 0x3875D7 : 0x9AA5B5, g->text);
+    } else if (g->kind == GT_W_CANVAS) {
+        if (g->draw != NULL) {
+            g->draw(g, g->ctx);
+        }
     } else {
         int i = 0;
         while (i < g->child_count) {
@@ -328,6 +401,15 @@ static __attribute__((unused)) void gt_widget_draw(gt_widget* g) {
             i = i + 1;
         }
     }
+}
+
+static __attribute__((unused)) void gt_widget_redraw(gt_widget* g) {
+    if (!g->window->shown) {
+        return;
+    }
+    gt_batch_begin(g->window->id);
+    gt_widget_draw(g);
+    gt_batch_end(g->window->id);
 }
 
 static __attribute__((unused)) void gt_app_window_show(gt_app_window* w) {
@@ -338,12 +420,16 @@ static __attribute__((unused)) void gt_app_window_show(gt_app_window* w) {
     if (!gt_window_query(w->id, &bx, &by, &bw, &bh)) {
         return;
     }
-    gt_widget_layout(w->root, gt_make_rect(0, 0, bw, bh));
+    uint32_t top = w->has_menu ? GT_MENU_BAR_HEIGHT : 0;
+    gt_widget_layout(w->root, gt_make_rect(0, (int32_t) top, bw, bh - top));
+    w->shown = true;
     gt_batch_begin(w->id);
     gt_fill(w->id, gt_make_rect(0, 0, bw, bh), 0xF5F6F8);
+    if (w->has_menu) {
+        gt_menu_bar_draw(&w->menu);
+    }
     gt_widget_draw(w->root);
     gt_batch_end(w->id);
-    w->shown = true;
     gt_focus_window(w->id);
 }
 
@@ -439,22 +525,52 @@ static __attribute__((unused)) void gt_app_window_poll(gt_app_window* w) {
         w->used = false;
         return;
     }
+    if (w->has_menu) {
+        int pick = gt_menu_bar_poll(&w->menu);
+        if (pick != GT_MENU_NONE && w->on_menu != NULL) {
+            w->on_menu(w, pick, w->menu_ctx);
+        }
+        if (w->menu.open_menu >= 0) {
+            return;  // a drop-down owns the mouse while it's open
+        }
+    }
     int32_t x;
     int32_t y;
     uint8_t buttons;
     if (gt_mouse_local(w->id, &x, &y, &buttons)) {
         bool down = (buttons & 1) != 0;
         bool press = gt_widget_press(w->id, down, w->was_down);
-        w->was_down = down;
-        if (press) {
+        bool right_press = (buttons & 2) != 0 && !w->was_down && gt_mouse_over(w->id);
+        w->was_down = down || (buttons & 2) != 0;
+        gt_widget* focused = w->focused;
+        if (focused != NULL && focused->kind == GT_W_CANVAS && focused->dragging) {
+            if (!down) {
+                focused->dragging = false;
+            } else if ((x != focused->last_drag_x || y != focused->last_drag_y) && focused->on_drag != NULL) {
+                focused->last_drag_x = x;
+                focused->last_drag_y = y;
+                focused->on_drag(focused, x - focused->r.x, y - focused->r.y, buttons, focused->ctx);
+            }
+        }
+        if (press || right_press) {
             gt_widget* hit = gt_widget_at(w->root, x, y);
-            if (hit != NULL && hit->kind == GT_W_BUTTON && hit->on_click != NULL) {
+            if (hit != NULL && hit->kind == GT_W_CANVAS) {
+                w->focused = hit;
+                hit->dragging = press;
+                hit->last_drag_x = x;
+                hit->last_drag_y = y;
+                if (hit->on_press != NULL) {
+                    hit->on_press(hit, x - hit->r.x, y - hit->r.y, buttons, hit->ctx);
+                }
+            } else if (!press) {
+                // a right press elsewhere: nothing to do
+            } else if (hit != NULL && hit->kind == GT_W_BUTTON && hit->on_click != NULL) {
                 hit->on_click(hit, hit->ctx);
             } else if (hit != NULL && hit->kind == GT_W_TEXTBOX && w->focused != hit) {
                 gt_widget* old = w->focused;
                 w->focused = hit;
                 gt_batch_begin(w->id);
-                if (old != NULL) {  // redraw both borders (focus shows as a blue border)
+                if (old != NULL && old->kind == GT_W_TEXTBOX) {  // redraw both borders (focus shows as a blue border)
                     gt_app_copy(old->text, old->box.text, GT_APP_TEXT_MAX);
                     gt_widget_draw(old);
                 }
@@ -466,8 +582,16 @@ static __attribute__((unused)) void gt_app_window_poll(gt_app_window* w) {
     }
     gt_input_event_t evt;
     while (gt_read_event(w->id, &evt)) {
-        if (w->focused != NULL) {
-            text_box_on_event(&w->focused->box, &evt);
+        gt_widget* f = w->focused;
+        if (f == NULL) {
+            continue;
+        }
+        if (f->kind == GT_W_CANVAS) {
+            if (f->on_event != NULL) {
+                f->on_event(f, &evt, f->ctx);
+            }
+        } else if (f->kind == GT_W_TEXTBOX) {
+            text_box_on_event(&f->box, &evt);
         }
     }
 }
