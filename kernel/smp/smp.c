@@ -219,28 +219,49 @@ bool smp_timer_tick_entry(void) {
         restore_interrupts(flags);
         return false;  // interrupted kernel code: the caller's normal path
     }
-    if (bkl_try_enter(c)) {
-        int current = c->current_task;
-        if (current >= 0 && !g_tasks[current].used) {
-            yield();  // killed meanwhile - never back into it
+    int current = c->current_task;
+    // A quantum ending only matters if yield() would hand the CPU to
+    // someone else - with nothing else runnable here it just keeps the
+    // current task (quantum_left stays where it is, as below), so there is
+    // no reason to wait for the lock.
+    bool must_switch = current >= 0 && g_tasks[current].quantum_left <= 1 && task_switch_wanted(cpu_index());
+    if (!bkl_try_enter(c) && !must_switch) {
+        // Lock busy, quantum not used up: charge the tick and leave -
+        // this CPU's user code keeps running instead of stalling until
+        // the holder is done. The tick still counts against the quantum,
+        // exactly like a tick taken with the lock (scheduler_tick()):
+        // otherwise every busy tick is a free extra tick, a turn lasts
+        // longer than the task's priority by however many ticks happened
+        // to find the lock busy, and priorities stop meaning "N ticks per
+        // turn" (ring3prio's 3:1 ratio drifted past its tolerance). The
+        // fields touched belong to the task running here, which nothing
+        // else changes while it runs.
+        lapic_eoi();
+        c->timer_ticks = c->timer_ticks + 1;
+        if (current >= 0) {
+            g_tasks[current].ticks_run = g_tasks[current].ticks_run + 1;
+            if (g_tasks[current].quantum_left > 1) {
+                g_tasks[current].quantum_left = g_tasks[current].quantum_left - 1;
+            }
         }
-        smp_timer_tick();
-        c = &g_cpus[cpu_index()];
-        c->holds_bkl = false;
-        bkl_release();
         restore_interrupts(flags);
         return true;
     }
-    // Lock busy: charge the tick and leave - this CPU's user code keeps
-    // running instead of stalling until the holder is done. The fields
-    // touched belong to the task running here, which nothing else
-    // changes while it runs.
-    lapic_eoi();
-    c->timer_ticks = c->timer_ticks + 1;
-    int current = c->current_task;
-    if (current >= 0) {
-        g_tasks[current].ticks_run = g_tasks[current].ticks_run + 1;
+    if (!c->holds_bkl) {
+        // The quantum ends on this tick, another task is waiting for
+        // this CPU, and switching needs the lock: wait for it (one
+        // critical section at most) rather than let the task run on past
+        // its turn.
+        bkl_spin(c);
+        c->holds_bkl = true;
     }
+    if (current >= 0 && !g_tasks[current].used) {
+        yield();  // killed meanwhile - never back into it
+    }
+    smp_timer_tick();
+    c = &g_cpus[cpu_index()];
+    c->holds_bkl = false;
+    bkl_release();
     restore_interrupts(flags);
     return true;
 }

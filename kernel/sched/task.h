@@ -80,6 +80,11 @@ bool create_task(void (*entry)(void));
 bool create_isolated_task(void (*entry)(void));
 void yield(void);
 void scheduler_tick(void);
+// Would yield() on CPU `cpu` switch away from its current task right
+// now? Read WITHOUT the big kernel lock - a hint for a timer tick that
+// couldn't take the lock: a stale answer only costs one extra quantum
+// (missed) or one wait for the lock (spurious), never correctness.
+bool task_switch_wanted(int cpu);
 bool task_set_priority(int task_index, uint64_t priority);
 // Restricts where a task may run (bits beyond the CPUs online are
 // dropped; an empty result is refused). Takes effect at its next

@@ -220,6 +220,34 @@ void yield(void) {
     // Resumes here once some other task switches back.
 }
 
+bool task_switch_wanted(int cpu) {
+    cpu_state* c = &g_cpus[cpu];
+    uint32_t bit = 1u << cpu;
+    int current = c->current_task;
+    if (current < 0) {
+        return true;
+    }
+    task* cur = &g_tasks[current];
+    if (!cur->used || cur->blocked || cur->is_idle || (cur->affinity & bit) == 0) {
+        return true;  // it can't (or shouldn't) keep this CPU
+    }
+    // The same candidates yield() would accept, minus the current task.
+    for (int i = 0; i < g_task_count; i++) {
+        task* t = &g_tasks[i];
+        if (i == current || !t->used || t->is_idle || (t->affinity & bit) == 0 || t->on_cpu >= 0) {
+            continue;
+        }
+        if (!t->blocked) {
+            return true;
+        }
+        bool wake = t->waiting_on != NULL ? *(t->waiting_on) : g_tick_count >= t->wake_tick;
+        if (wake) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool task_set_affinity(int task_index, uint32_t mask) {
     if (task_index < 0 || task_index >= MAX_TASKS || !g_tasks[task_index].used || g_tasks[task_index].is_idle) {
         return false;
