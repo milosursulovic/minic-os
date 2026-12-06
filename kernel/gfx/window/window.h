@@ -168,6 +168,8 @@ bool window_move(int id, int32_t x, int32_t y);
 // that's a deliberate, documented scope limit, not an oversight).
 bool window_resize(int id, uint32_t width, uint32_t height);
 bool window_close(int id);
+// Closes every window a (now exiting) process created; true if any.
+bool window_close_owned(int process_index);
 // Moves id to the top of the z-order - the compositor draws it last.
 bool window_raise(int id);
 // Real desktop fullscreen toggle (Faza II point 18) - see the

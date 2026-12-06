@@ -161,6 +161,7 @@ void _start(void) {
     uint64_t last_rendered_ticks = gt_get_ticks();
 
     for (;;) {
+        gt_exit_if_window_closed(window_id);
         if (button_poll(&g_swatch_navy)) {
             write_wallpaper_color(COLOR_NAVY);
         }

@@ -192,6 +192,7 @@ void _start(void) {
     uint64_t last_rendered_ticks = gt_get_ticks();
 
     for (;;) {
+        gt_exit_if_window_closed(window_id);
         if (button_poll(&g_start_btn)) {
             if (g_selected_name[0] != '\0') {
                 gt_service_start(g_selected_name);

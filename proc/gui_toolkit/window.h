@@ -82,6 +82,19 @@ static __attribute__((unused)) void gt_mouse_query(int32_t* x, int32_t* y, uint8
 
 // Same slot/z-order rules as window_create, minus a titlebar - see
 // kernel/gfx/window.h's window_create_borderless(). Returns -1 on failure.
+// For an app whose whole life is one window: ends the process once that
+// window is gone (closed from its titlebar). The kernel closes any other
+// windows it still had.
+static __attribute__((unused)) void gt_exit_if_window_closed(int id) {
+    int32_t x;
+    int32_t y;
+    uint32_t w;
+    uint32_t h;
+    if (!gt_window_query(id, &x, &y, &w, &h)) {
+        gt_syscall(12, 0, 0, 0);  // process_exit - never returns
+    }
+}
+
 static __attribute__((unused)) int gt_window_create_borderless(int32_t x, int32_t y, uint32_t width, uint32_t height, uint32_t body_color) {
     gt_window_create_borderless_args args;
     args.x = x;

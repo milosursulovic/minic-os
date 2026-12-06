@@ -126,6 +126,7 @@ void _start(void) {
     uint64_t last_rendered_ticks = gt_get_ticks();
 
     for (;;) {
+        gt_exit_if_window_closed(window_id);
         uint64_t current_ticks = gt_get_ticks();
         if (current_ticks - last_rendered_ticks >= LIST_REDRAW_TICK_INTERVAL) {
             redraw_list(&lst);

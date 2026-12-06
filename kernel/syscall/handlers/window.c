@@ -268,7 +268,11 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     if (num == 33) {
         int32_t body_x, body_y;
         uint32_t body_width, body_height;
-        bool ok = window_query((int) a1, &body_x, &body_y, &body_width, &body_height);
+        // Only the window's own creator gets an answer: an app polling a
+        // window it no longer has (closed from its titlebar) must see
+        // "gone" even after another app's new window reuses the slot.
+        bool ok = caller_owns_window((int) a1)
+            && window_query((int) a1, &body_x, &body_y, &body_width, &body_height);
         if (!ok) {
             *result = (uint64_t) -1;
             return true;

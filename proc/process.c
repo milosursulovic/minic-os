@@ -13,6 +13,7 @@
 #include "ipc/port/port.h"
 #include "ipc/aio/aio.h"
 #include "../kernel/lib/strings.h"
+#include "../kernel/gfx/window/window.h"
 
 #pragma GCC visibility push(hidden)
 extern void run_ring3_test(uint64_t entry, uint64_t user_stack);
@@ -22,6 +23,24 @@ extern uint8_t g_test_prog_end;
 
 process g_processes[MAX_PROCESSES];
 int g_process_count;
+static uint32_t g_next_pid = 1;
+
+uint32_t process_next_pid(void) {
+    uint32_t pid = g_next_pid;
+    g_next_pid = g_next_pid + 1;
+    return pid;
+}
+
+bool process_pid_alive(uint32_t pid) {
+    int p = 0;
+    while (p < g_process_count) {
+        if (g_processes[p].used && g_processes[p].pid == pid) {
+            return true;
+        }
+        p = p + 1;
+    }
+    return false;
+}
 
 // Save/restore IF - same established pattern kernel/mm/frames/frames.c's
 // alloc_frame()/kernel/mm/heap/heap.c's kalloc() use. Real stuck-respawn
@@ -140,6 +159,7 @@ int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr,
         g_process_count = g_process_count + 1;
     }
     g_processes[proc_index].used = true;
+    g_processes[proc_index].pid = process_next_pid();
     g_processes[proc_index].cr3 = cr3;
     g_processes[proc_index].task_index = task_index;
     g_processes[proc_index].uid = 0;
@@ -275,6 +295,11 @@ void process_terminate(int process_index) {
     }
     free_address_space(g_processes[process_index].cr3);
     process_release_handles(process_index);  // also frees its sandbox policies
+    // Its windows go with it - left behind, a dead app's window stays on
+    // screen forever and its slot can't be reused.
+    if (window_close_owned(process_index)) {
+        compositor_redraw();
+    }
     restore_interrupts(saved_flags);
 }
 

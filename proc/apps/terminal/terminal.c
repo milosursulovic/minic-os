@@ -167,6 +167,7 @@ void _start(void) {
     char buf[READ_CHUNK];
 
     for (;;) {
+        gt_exit_if_window_closed(window_id);
         uint32_t copied = gt_term_read(last_pos, &buf[0], READ_CHUNK);
         if (copied > 0) {
             // Redrawing every row on every update - up to ROWS

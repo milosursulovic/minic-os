@@ -27,7 +27,7 @@ static __attribute__((unused)) uint64_t gt_get_ticks(void) {
 // Spawns one of the fixed compiled-in GUI apps (0=terminal, 1=file_manager,
 // 2=settings - kernel/syscall/handlers/system.c's own gui_app_bounds())
 // instead of kmain.c auto-spawning all of them at boot. Returns the new
-// process index, or -1 on failure (unknown app id, or the process/task
+// process's pid, or -1 on failure (unknown app id, or the process/task
 // table is full).
 static __attribute__((unused)) int gt_spawn_app(int app_id) {
     uint64_t result = gt_syscall(41, (uint64_t) app_id, 0, 0);
@@ -35,6 +35,11 @@ static __attribute__((unused)) int gt_spawn_app(int app_id) {
         return -1;
     }
     return (int) result;
+}
+
+// True while the process with this pid (gt_spawn_app's result) is running.
+static __attribute__((unused)) bool gt_process_alive(int pid) {
+    return gt_syscall(145, (uint64_t) pid, 0, 0) == 1;
 }
 
 // Copies console-shell output produced since since_pos into out_buf (up

@@ -144,7 +144,14 @@ bool syscall_system(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         return true;
     }
     if (num == 41) {
-        *result = (uint64_t) spawn_gui_app_index((int) a1);  // spawn_process's own -1-on-failure convention
+        // Returns the new process's pid (not its slot index, which gets
+        // reused), or -1.
+        int proc_index = spawn_gui_app_index((int) a1);
+        *result = proc_index < 0 ? (uint64_t) -1 : (uint64_t) g_processes[proc_index].pid;
+        return true;
+    }
+    if (num == 145) {  // process_alive(pid) -> 1 while it runs, else 0
+        *result = process_pid_alive((uint32_t) a1) ? 1 : 0;
         return true;
     }
     // Syscalls 42/43 (direct kernel-side rtc_read_time/rtc_read_date)

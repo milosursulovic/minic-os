@@ -342,6 +342,22 @@ bool window_close(int id) {
     return true;
 }
 
+bool window_close_owned(int process_index) {
+    bool any = false;
+    int id = 0;
+    while (id < WINDOW_SLOTS) {
+        if (g_windows[id].used && g_windows[id].owner_process == process_index) {
+            if (g_focused_window_id == id) {
+                g_focused_window_id = -1;
+            }
+            window_close(id);
+            any = true;
+        }
+        id = id + 1;
+    }
+    return any;
+}
+
 bool window_raise(int id) {
     if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
         return false;

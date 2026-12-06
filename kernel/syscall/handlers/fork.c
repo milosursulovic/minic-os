@@ -180,6 +180,7 @@ bool syscall_fork(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
             g_process_count = g_process_count + 1;
         }
         g_processes[proc_index].used = true;
+        g_processes[proc_index].pid = process_next_pid();
         g_processes[proc_index].cr3 = child_cr3;
         g_processes[proc_index].task_index = task_index;
         g_processes[proc_index].uid = g_processes[parent_process].uid;

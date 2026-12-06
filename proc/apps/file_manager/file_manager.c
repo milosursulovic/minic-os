@@ -381,6 +381,7 @@ void _start(void) {
     redraw_all_rows(window_id);
 
     for (;;) {
+        gt_exit_if_window_closed(window_id);
         if (button_poll(&g_up_btn)) {
             navigate_up(window_id);
         }

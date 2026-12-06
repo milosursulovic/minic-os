@@ -134,14 +134,16 @@ void _start(void) {
         "TERMINAL", "FILES", "SETTINGS", "DEVICES", "SERVICES", "WIFI", "EDITOR", "CALCULATOR",
     };
     // Single-instance apps - no window-focus/bring-to-front concept
-    // exists yet, so re-selecting an already-running one is a harmless
-    // no-op instead of spawning a second window for it. The editor
-    // and the calculator are multi-instance.
+    // exists yet, so re-selecting one that is still running is a
+    // harmless no-op instead of spawning a second window for it; once
+    // its process has exited (window closed), the menu starts it again.
+    // Tracked by pid, which the kernel never reuses. The editor and the
+    // calculator are multi-instance.
     const bool popup_single[POPUP_ITEM_COUNT] = {true, true, true, true, true, true, false, false};
     button popup_items[POPUP_ITEM_COUNT];
-    bool app_open[POPUP_ITEM_COUNT];
+    int app_pid[POPUP_ITEM_COUNT];
     for (int i = 0; i < POPUP_ITEM_COUNT; i++) {
-        app_open[i] = false;
+        app_pid[i] = -1;
     }
 
     // Sentinel: no real tick count is ever this value on a fresh boot, so
@@ -190,9 +192,8 @@ void _start(void) {
                 }
             }
             if (clicked >= 0) {
-                if (!popup_single[clicked] || !app_open[clicked]) {
-                    gt_spawn_app(clicked);
-                    app_open[clicked] = true;
+                if (!popup_single[clicked] || app_pid[clicked] < 0 || !gt_process_alive(app_pid[clicked])) {
+                    app_pid[clicked] = gt_spawn_app(clicked);
                 }
                 gt_window_close(popup_id);
                 popup_id = -1;

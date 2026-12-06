@@ -28,6 +28,10 @@ typedef struct {
 
 typedef struct {
     bool used;
+    // Unique for the whole boot, never reused - unlike the slot index,
+    // which a later process takes over once this one exits. "Is the
+    // process I started still running?" must ask by pid.
+    uint32_t pid;
     uint64_t cr3;
     int task_index;
     // Defaults to 0 (root) for every process - see kernel/syscall/syscall.c
@@ -48,6 +52,11 @@ typedef struct {
 
 extern process g_processes[MAX_PROCESSES];
 extern int g_process_count;
+
+// A fresh pid for a process being registered (called with interrupts off).
+uint32_t process_next_pid(void);
+// True while a process with this pid exists.
+bool process_pid_alive(uint32_t pid);
 
 void process_entry_trampoline(void);
 // sandboxed: Faza I point 14, item 17 - true atomically grants the new

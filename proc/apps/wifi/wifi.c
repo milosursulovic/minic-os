@@ -180,6 +180,7 @@ void _start(void) {
     draw_status(window_id, "CLICK SCAN");
 
     for (;;) {
+        gt_exit_if_window_closed(window_id);
         if (button_poll(&g_scan_button)) {
             run_scan(window_id);
         }
