@@ -288,7 +288,7 @@ static void str_append_char(char* dst, uint32_t max, char c) {
     str_append(dst, max, s);
 }
 
-// Formats with ',' as the decimal separator, 16 significant digits.
+// Formats with '.' as the decimal separator, 16 significant digits.
 static void dec_format(dec a, char* out, uint32_t max) {
     out[0] = '\0';
     if (a.m == 0) {
@@ -317,7 +317,7 @@ static void dec_format(dec a, char* out, uint32_t max) {
     if (x >= 16 || x < -6) {
         str_append_char(out, max, d[0]);
         if (last > 0) {
-            str_append(out, max, ",");
+            str_append(out, max, ".");
             for (int i = 1; i <= last; i++) {
                 str_append_char(out, max, d[i]);
             }
@@ -340,14 +340,14 @@ static void dec_format(dec a, char* out, uint32_t max) {
             str_append_char(out, max, d[i]);
         }
         if (last > x) {
-            str_append(out, max, ",");
+            str_append(out, max, ".");
             for (int i = x + 1; i <= last; i++) {
                 str_append_char(out, max, d[i]);
             }
         }
         return;
     }
-    str_append(out, max, "0,");
+    str_append(out, max, "0.");
     for (int i = 0; i < -x - 1; i++) {
         str_append(out, max, "0");
     }
@@ -381,7 +381,7 @@ static void display_text(char* out, uint32_t max) {
         return;
     }
     for (const char* p = g_entry; *p != '\0'; p++) {
-        str_append_char(out, max, *p == '.' ? ',' : *p);
+        str_append_char(out, max, *p);
     }
 }
 
@@ -442,12 +442,12 @@ static bool apply(dec a, char op, dec b, dec* out) {
     } else {
         *out = dec_div(a, b, &ok);
         if (!ok) {
-            fail("Deljenje nulom nije moguce");
+            fail("Cannot divide by zero");
             return false;
         }
     }
     if (!dec_in_range(*out)) {
-        fail("Preliv");
+        fail("Overflow");
         return false;
     }
     return true;
@@ -514,7 +514,7 @@ static void unary(char code) {
         r = dec_sqrt(g_cur, &ok);
         name = "\xE2\x88\x9A(";  // U+221A square root
         if (!ok) {
-            fail("Neispravan unos");
+            fail("Invalid input");
             return;
         }
     } else if (code == 'Q') {
@@ -524,12 +524,12 @@ static void unary(char code) {
         r = dec_div(dec_from_int(1), g_cur, &ok);
         name = "1/(";
         if (!ok) {
-            fail("Deljenje nulom nije moguce");
+            fail("Cannot divide by zero");
             return;
         }
     }
     if (!dec_in_range(r)) {
-        fail("Preliv");
+        fail("Overflow");
         return;
     }
     char num[48];
@@ -787,7 +787,7 @@ static void add_button(gt_widget* row, const char* label, char code, int kind) {
 __attribute__((section(".text.start")))
 void _start(void) {
     gt_app_init(&g_app, "calculator");
-    gt_app_window* w = gt_app_window_create(&g_app, "Kalkulator", WINDOW_W, WINDOW_H);
+    gt_app_window* w = gt_app_window_create(&g_app, "Calculator", WINDOW_W, WINDOW_H);
     if (w == NULL) {
         gt_syscall(12, 0, 0, 0);
     }
@@ -807,7 +807,7 @@ void _start(void) {
         "7|8|9|\xC3\x97|"
         "4|5|6|\xE2\x88\x92|"
         "1|2|3|+|"
-        "\xC2\xB1|0|,|=";
+        "\xC2\xB1|0|.|=";
     const char* codes = "%ECBSQI/789*456-123+N0.=";
     for (int r = 0; r < 6; r++) {
         gt_widget* row = gt_row(root);

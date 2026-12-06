@@ -5,8 +5,8 @@
 //     PgUp/PgDn; Ctrl+Home/Ctrl+End jump to the start/end of the file
 //   - selection: Shift+movement, mouse drag, Ctrl+A
 //   - clipboard: Ctrl+C / Ctrl+X / Ctrl+V (multi-line, system clipboard)
-//   - files: Ctrl+N / Ctrl+O / Ctrl+S, the Fajl menu (Novi, Otvori,
-//     Sacuvaj, Sacuvaj kao, Zatvori) through the toolkit's file dialog,
+//   - files: Ctrl+N / Ctrl+O / Ctrl+S, the File menu (New, Open,
+//     Save, Save as, Close) through the toolkit's file dialog,
 //     on any VFS mount (/ext2, /fat32, the root MiniFS...)
 //   - proportional TrueType text: cursor x, clicks and selection edges
 //     are all measured with the font engine (syscall 134), not assumed
@@ -249,7 +249,7 @@ static uint32_t sel_to(const editor* e) {
 static void update_title(editor* e) {
     char title[48];
     title[0] = '\0';
-    str_append(title, sizeof(title), e->path[0] != '\0' ? base_name(e->path) : "Bez imena");
+    str_append(title, sizeof(title), e->path[0] != '\0' ? base_name(e->path) : "Untitled");
     if (e->modified) {
         str_append(title, sizeof(title), " *");
     }
@@ -265,20 +265,20 @@ static void update_status(editor* e) {
     }
     char s[96];
     s[0] = '\0';
-    str_append(s, sizeof(s), "Red ");
+    str_append(s, sizeof(s), "Line ");
     str_append_uint(s, sizeof(s), line_of(e, e->cursor) + 1);
-    str_append(s, sizeof(s), ", kolona ");
+    str_append(s, sizeof(s), ", column ");
     str_append_uint(s, sizeof(s), column);
     str_append(s, sizeof(s), "  |  ");
     str_append_uint(s, sizeof(s), e->len);
     str_append(s, sizeof(s), " B");
     if (has_selection(e)) {
-        str_append(s, sizeof(s), "  |  izabrano ");
+        str_append(s, sizeof(s), "  |  selected ");
         str_append_uint(s, sizeof(s), sel_to(e) - sel_from(e));
         str_append(s, sizeof(s), " B");
     }
     if (e->modified) {
-        str_append(s, sizeof(s), "  |  izmenjeno");
+        str_append(s, sizeof(s), "  |  modified");
     }
     gt_widget_set_text(e->status, s);
 }
@@ -472,7 +472,7 @@ static bool load_file(editor* e, const char* path) {
     int n = gt_vfs_read(p, (uint8_t*) loaded, EDITOR_MAX);
     if (n < 0 || n >= EDITOR_MAX) {
         gt_debug_print("editor: open refused ", (uint64_t) (int64_t) n);
-        gt_notify("Editor", n < 0 ? "Fajl ne moze da se otvori" : "Fajl je prevelik (najvise 32 KB)");
+        gt_notify("Editor", n < 0 ? "Cannot open the file" : "File is too big (32 KB max)");
         return false;
     }
     for (int i = 0; i < n; i++) {
@@ -496,7 +496,7 @@ static bool save_file(editor* e, const char* path) {
     gt_fs_delete(p);  // replace: MiniFS files are write-once, and vfs_write only creates
     if (!gt_vfs_write(p, (uint8_t*) e->text, e->len)) {
         gt_debug_print("editor: save failed ", e->len);
-        gt_notify("Editor", "Cuvanje nije uspelo");
+        gt_notify("Editor", "Save failed");
         return false;
     }
     str_copy(e->path, path, sizeof(e->path));
@@ -505,7 +505,7 @@ static bool save_file(editor* e, const char* path) {
     gt_debug_print("editor: saved bytes ", e->len);
     char note[EDITOR_PATH_MAX + 16];
     note[0] = '\0';
-    str_append(note, sizeof(note), "Sacuvano: ");
+    str_append(note, sizeof(note), "Saved: ");
     str_append(note, sizeof(note), path);
     gt_notify("Editor", note);
     return true;
@@ -795,7 +795,7 @@ void _start(void) {
     // A second editor still works; only the first one owns "app.editor".
     gt_app_init(&g_app, "editor");
     gt_app_on_message(&g_app, on_message);
-    e->window = gt_app_window_create(&g_app, "Bez imena - Editor", EDITOR_WINDOW_W, EDITOR_WINDOW_H);
+    e->window = gt_app_window_create(&g_app, "Untitled - Editor", EDITOR_WINDOW_W, EDITOR_WINDOW_H);
     if (e->window == NULL) {
         gt_syscall(12, 0, 0, 0);
     }
@@ -815,10 +815,10 @@ void _start(void) {
     // Local arrays, not static data: a static table of string pointers
     // needs 64-bit absolute relocations the ELF32 container can't hold.
     // (The menu bar copies the pointers; the strings themselves are static.)
-    const char* file_items[] = {"Novi", "Otvori...", "Sacuvaj", "Sacuvaj kao...", "Zatvori"};
-    const char* edit_items[] = {"Iseci", "Kopiraj", "Nalepi", "Izaberi sve"};
-    gt_app_window_menu_add(e->window, "Fajl", file_items, 5);
-    gt_app_window_menu_add(e->window, "Uredi", edit_items, 4);
+    const char* file_items[] = {"New", "Open...", "Save", "Save as...", "Close"};
+    const char* edit_items[] = {"Cut", "Copy", "Paste", "Select all"};
+    gt_app_window_menu_add(e->window, "File", file_items, 5);
+    gt_app_window_menu_add(e->window, "Edit", edit_items, 4);
     gt_widget* root = gt_app_window_root(e->window);
     e->canvas = gt_canvas(root, canvas_draw, canvas_event, canvas_press, canvas_drag, e);
     e->status = gt_label(root, "");

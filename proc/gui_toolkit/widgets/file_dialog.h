@@ -5,7 +5,7 @@
 
 // Open/Save file dialog (Faza II point 27): a window listing a VFS
 // directory (any mount - /system, /fat32, /ext2, ...). Click an entry to
-// select it; click a selected folder again to go into it; "Gore" goes to
+// select it; click a selected folder again to go into it; "Up" goes to
 // the parent. In save mode the name box takes a new file name. Modal for
 // its caller: gt_file_dialog() returns only when the user confirms or
 // cancels (other apps keep running).
@@ -165,21 +165,21 @@ static __attribute__((unused)) bool gt_file_dialog(bool save, const char* start_
     gt_layout_add_fixed(&buttons, GT_FD_BUTTON_W);   // cancel
     gt_layout_add_fixed(&buttons, GT_FD_BUTTON_W);   // confirm
     gt_layout_compute(&buttons);
-    const char* title = save ? "Sacuvaj fajl" : "Otvori fajl";
+    const char* title = save ? "Save file" : "Open file";
 
     gt_batch_begin(win);
     gt_fill(win, gt_make_rect(0, 0, bw, bh), 0xF5F6F8);
     gt_fd_header(win, rows.item[0], title, s.dir);
     gt_table_init(&table, win, rows.item[1], &gt_fd_cell, &s);
-    gt_table_add_column(&table, "Ime", rows.item[1].width - 140);
-    gt_table_add_column(&table, "Velicina", 140);
+    gt_table_add_column(&table, "Name", rows.item[1].width - 140);
+    gt_table_add_column(&table, "Size", 140);
     gt_fd_load(&s);
     gt_table_set_rows(&table, s.count);
     text_box_init(&name_box, win, (uint32_t) rows.item[2].x, (uint32_t) rows.item[2].y, rows.item[2].width,
                   rows.item[2].height, 0xFFFFFF, 0x101010, 0x9AA5B5, "");
-    gt_fd_button(win, buttons.item[0], "Gore", false);
-    gt_fd_button(win, buttons.item[2], "Otkazi", false);
-    gt_fd_button(win, buttons.item[3], save ? "Sacuvaj" : "Otvori", true);
+    gt_fd_button(win, buttons.item[0], "Up", false);
+    gt_fd_button(win, buttons.item[2], "Cancel", false);
+    gt_fd_button(win, buttons.item[3], save ? "Save" : "Open", true);
     gt_batch_end(win);
     gt_focus_window(win);
 

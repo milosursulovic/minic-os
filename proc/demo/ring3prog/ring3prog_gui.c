@@ -41,13 +41,13 @@ static const char* w2_cell(void* ctx, int row, int column) {
     (void) ctx;
     uint32_t at = 0;
     if (column == 0) {
-        at = w2_append(g_w2_cell, 0, "Fajl ");
+        at = w2_append(g_w2_cell, 0, "File ");
         w2_append_number(g_w2_cell, at, (uint32_t) row);
     } else if (column == 1) {
         at = w2_append_number(g_w2_cell, 0, (uint32_t) (row * 37 % 1000));
         w2_append(g_w2_cell, at, " KB");
     } else {
-        w2_append(g_w2_cell, 0, (row % 3) == 0 ? "slika" : ((row % 3) == 1 ? "tekst" : "arhiva"));
+        w2_append(g_w2_cell, 0, (row % 3) == 0 ? "image" : ((row % 3) == 1 ? "text" : "archive"));
     }
     return g_w2_cell;
 }
@@ -62,7 +62,7 @@ static int g_app_clicks;
 static char g_app_line[GT_APP_TEXT_MAX];
 
 static void app_show_count(void) {
-    uint32_t at = w2_append(g_app_line, 0, "Kliknuto: ");
+    uint32_t at = w2_append(g_app_line, 0, "Clicks: ");
     w2_append_number(g_app_line, at, (uint32_t) g_app_clicks);
     gt_widget_set_text(g_app_count, g_app_line);
 }
@@ -94,7 +94,7 @@ static void app_on_copy(gt_widget* w, void* ctx) {
 static void app_on_message(gt_app* app, const uint8_t* msg, uint32_t len, int sender, uint8_t* reply,
                            uint32_t* reply_len) {
     (void) app;
-    uint32_t at = w2_append(g_app_line, 0, "Poruka: ");
+    uint32_t at = w2_append(g_app_line, 0, "Message: ");
     uint32_t i = 0;
     while (i < len && at < sizeof(g_app_line) - 1) {
         g_app_line[at] = (char) msg[i];
@@ -105,7 +105,7 @@ static void app_on_message(gt_app* app, const uint8_t* msg, uint32_t len, int se
     gt_widget_set_text(g_app_message, g_app_line);
     do_syscall(1, (uint64_t) "app: message from process 0x", (uint64_t) sender, 0);
     do_syscall(1, (uint64_t) g_app_line, 0, 0);
-    const char* answer = "primljeno";
+    const char* answer = "received";
     uint32_t n = 0;
     while (answer[n] != '\0') {
         reply[n] = (uint8_t) answer[n];
@@ -137,16 +137,16 @@ bool run_trigger_gui(uint64_t trigger_value) {
         gt_app_on_message(&g_app, &app_on_message);
         gt_app_add_timer(&g_app, 10, &app_on_timer, NULL);
 
-        gt_app_window* w = gt_app_window_create(&g_app, "Broja\xC4\x8D" " klikova", 380, 260);
+        gt_app_window* w = gt_app_window_create(&g_app, "Click counter", 380, 260);
         gt_widget* root = gt_app_window_root(w);
-        g_app_count = gt_label(root, "Kliknuto: 0");
+        g_app_count = gt_label(root, "Clicks: 0");
         gt_widget* buttons = gt_row(root);
         gt_button(buttons, "+1", &app_on_plus, NULL);
         gt_button(buttons, "Reset", &app_on_reset, NULL);
         g_app_input = gt_textbox(root, "");
         gt_widget* actions = gt_row(root);
-        gt_button(actions, "Kopiraj", &app_on_copy, NULL);
-        g_app_message = gt_label(root, "Poruka: (nema)");
+        gt_button(actions, "Copy", &app_on_copy, NULL);
+        g_app_message = gt_label(root, "Message: (none)");
         gt_app_window_show(w);
         do_syscall(1, (uint64_t) "app: shown", 0, 0);
 
@@ -155,7 +155,7 @@ bool run_trigger_gui(uint64_t trigger_value) {
         if (child == 0) {
             gt_sleep_ticks(30);
             char reply[32];
-            const char* text = "zdravo iz drugog procesa";
+            const char* text = "hello from another process";
             uint32_t len = 0;
             while (text[len] != '\0') {
                 len = len + 1;
@@ -179,7 +179,7 @@ bool run_trigger_gui(uint64_t trigger_value) {
     if (trigger_value == 48) {
         // Clipboard round trip + sequence numbers.
         uint32_t seq0 = gt_clipboard_sequence();
-        uint32_t seq1 = gt_clipboard_set_text("pozdrav iz ring3");
+        uint32_t seq1 = gt_clipboard_set_text("greetings from ring3");
         char clip[64];
         uint32_t clip_type = 0;
         int clip_len = gt_clipboard_get(clip, sizeof(clip) - 1, &clip_type);
@@ -191,11 +191,11 @@ bool run_trigger_gui(uint64_t trigger_value) {
         do_syscall(1, (uint64_t) "dsk: clipboard type=0x", clip_type, 0);
         do_syscall(1, (uint64_t) "dsk: clipboard text:", 0, 0);
         do_syscall(1, (uint64_t) clip, 0, 0);
-        uint32_t note = gt_notify("MiniC-OS", "Pozdrav iz ring3 aplikacije!");
+        uint32_t note = gt_notify("MiniC-OS", "Hello from a ring3 app!");
         do_syscall(1, (uint64_t) "dsk: notification id=0x", note, 0);
 
         // Window A: a text box (clipboard shortcuts) and a drag source.
-        // Window B: a drop target. Window A's "Otvori..." opens the file
+        // Window B: a drop target. Window A's "Open..." opens the file
         // dialog.
         int a = gt_window_create(40, 60, 340, 220, 0xFFFFFF, 0x2D5A9E);
         int b = gt_window_create(420, 60, 340, 220, 0xFFFFFF, 0x6A3D9A);
@@ -204,15 +204,15 @@ bool run_trigger_gui(uint64_t trigger_value) {
         gt_rect open_button = gt_make_rect(180, 60, 140, 40);
         gt_batch_begin(a);
         gt_fill(a, gt_make_rect(0, 0, 340, 200), 0xF5F6F8);
-        text_box_init(&box, a, 10, 10, 300, 24, 0xFFFFFF, 0x101010, 0x9AA5B5, "kopiraj me");
+        text_box_init(&box, a, 10, 10, 300, 24, 0xFFFFFF, 0x101010, 0x9AA5B5, "copy me");
         gt_fill(a, drag_item, 0xF2C14E);
-        gt_text_in_box(a, drag_item.x + 10, drag_item.y, drag_item.height, 0x202020, "Prevuci me");
+        gt_text_in_box(a, drag_item.x + 10, drag_item.y, drag_item.height, 0x202020, "Drag me");
         gt_fill(a, open_button, 0x3875D7);
-        gt_text_in_box(a, open_button.x + 22, open_button.y, open_button.height, 0xFFFFFF, "Otvori...");
+        gt_text_in_box(a, open_button.x + 22, open_button.y, open_button.height, 0xFFFFFF, "Open...");
         gt_batch_end(a);
         gt_batch_begin(b);
         gt_fill(b, gt_make_rect(0, 0, 340, 200), 0xEDE7F6);
-        gt_text_in_box(b, 10, 10, 24, 0x404040, "Pusti ovde");
+        gt_text_in_box(b, 10, 10, 24, 0x404040, "Drop here");
         gt_batch_end(b);
         gt_focus_window(a);
         do_syscall(1, (uint64_t) "dsk: ready", 0, 0);
@@ -318,33 +318,33 @@ bool run_trigger_gui(uint64_t trigger_value) {
         gt_batch_begin(win);
         gt_fill(win, gt_make_rect(0, 0, bw, bh), 0xF5F6F8);
         gt_menu_bar_init(&g_w2_menu, win, bw);
-        const char* file_items[] = { "Otvori", "Sacuvaj", "Zatvori" };
-        const char* edit_items[] = { "Kopiraj", "Nalepi" };
-        const char* view_items[] = { "Uvecaj", "Umanji", "Osvezi" };
-        gt_menu_bar_add(&g_w2_menu, "Fajl", file_items, 3);
-        gt_menu_bar_add(&g_w2_menu, "Izmena", edit_items, 2);
-        gt_menu_bar_add(&g_w2_menu, "Prikaz", view_items, 3);
+        const char* file_items[] = { "Open", "Save", "Close" };
+        const char* edit_items[] = { "Copy", "Paste" };
+        const char* view_items[] = { "Zoom in", "Zoom out", "Refresh" };
+        gt_menu_bar_add(&g_w2_menu, "File", file_items, 3);
+        gt_menu_bar_add(&g_w2_menu, "Edit", edit_items, 2);
+        gt_menu_bar_add(&g_w2_menu, "View", view_items, 3);
         gt_menu_bar_draw(&g_w2_menu);
 
         gt_tree_view_init(&g_w2_tree, win, body.item[0]);
-        int sys = gt_tree_view_add(&g_w2_tree, "Sistem", -1);
+        int sys = gt_tree_view_add(&g_w2_tree, "System", -1);
         gt_tree_view_add(&g_w2_tree, "kernel", sys);
-        int drv = gt_tree_view_add(&g_w2_tree, "drajveri", sys);
+        int drv = gt_tree_view_add(&g_w2_tree, "drivers", sys);
         gt_tree_view_add(&g_w2_tree, "usb", drv);
         gt_tree_view_add(&g_w2_tree, "net", drv);
         gt_tree_view_add(&g_w2_tree, "fs", sys);
-        int users = gt_tree_view_add(&g_w2_tree, "Korisnici", -1);
+        int users = gt_tree_view_add(&g_w2_tree, "Users", -1);
         gt_tree_view_add(&g_w2_tree, "root", users);
         gt_tree_view_add(&g_w2_tree, "milos", users);
-        gt_tree_view_add(&g_w2_tree, "Aplikacije", -1);
+        gt_tree_view_add(&g_w2_tree, "Apps", -1);
         gt_tree_view_refresh(&g_w2_tree);
 
         gt_table_init(&g_w2_table, win, body.item[1], &w2_cell, NULL);
-        gt_table_add_column(&g_w2_table, "Ime", 200);
-        gt_table_add_column(&g_w2_table, "Velicina", 120);
-        gt_table_add_column(&g_w2_table, "Vrsta", 140);
+        gt_table_add_column(&g_w2_table, "Name", 200);
+        gt_table_add_column(&g_w2_table, "Size", 120);
+        gt_table_add_column(&g_w2_table, "Type", 140);
         gt_table_set_rows(&g_w2_table, 60);
-        const char* ctx_items[] = { "Obrisi", "Preimenuj", "Svojstva" };
+        const char* ctx_items[] = { "Delete", "Rename", "Properties" };
         gt_context_menu_init(&g_w2_ctx, win, body.item[1], ctx_items, 3);
         gt_batch_end(win);
         gt_focus_window(win);

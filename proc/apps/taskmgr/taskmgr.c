@@ -1,12 +1,12 @@
 // Task Manager (Faza II point 30, core app 3/10): every running process
 // with its CPU share, memory, threads and state, refreshed once a second,
-// and "Zavrsi proces" to end one.
+// and "End task" to end one.
 //
 // Data comes from the kernel's own tables (syscall 146, process_info):
 //   - CPU %: the timer ticks charged to a process's threads since the
 //     last refresh, over the ticks all CPUs took in that time (cpu_info
 //     field 3) - so 100 % is the whole machine, every CPU together. The
-//     "Kernel i neaktivno" row is the rest: kernel tasks plus idle time.
+//     "Kernel and idle" row is the rest: kernel tasks plus idle time.
 //   - Memorija: resident 4KB pages in the process's own part of its
 //     address space (pages shared copy-on-write count for each sharer).
 // Ending a process goes through syscall 147, which refuses init and the
@@ -39,7 +39,7 @@
 #define COL_TYPE 6
 
 typedef struct {
-    bool kernel;            // the "Kernel i neaktivno" row
+    bool kernel;            // the "Kernel and idle" row
     gt_process_info info;
     uint32_t cpu_permille;  // share of all CPUs since the last refresh, in 0.1 %
     char cells[COLUMNS][CELL_MAX];
@@ -111,10 +111,10 @@ static void str_append_uint(char* dst, uint32_t max, uint64_t v) {
     str_append(dst, max, out);
 }
 
-// 123 (tenths) -> "12,3"
+// 123 (tenths) -> "12.3"
 static void str_append_tenths(char* dst, uint32_t max, uint64_t tenths) {
     str_append_uint(dst, max, tenths / 10);
-    str_append(dst, max, ",");
+    str_append(dst, max, ".");
     str_append_uint(dst, max, tenths % 10);
 }
 
@@ -146,7 +146,7 @@ static void fill_cells(row* r) {
     str_append(r->cells[COL_CPU], CELL_MAX, " %");
     if (r->kernel) {
         str_set(r->cells[COL_PID], CELL_MAX, "-");
-        str_set(r->cells[COL_NAME], CELL_MAX, "Kernel i neaktivno");
+        str_set(r->cells[COL_NAME], CELL_MAX, "Kernel and idle");
         str_set(r->cells[COL_STATE], CELL_MAX, "-");
         str_set(r->cells[COL_MEMORY], CELL_MAX, "-");
         str_set(r->cells[COL_THREADS], CELL_MAX, "-");
@@ -157,14 +157,14 @@ static void fill_cells(row* r) {
     str_append_uint(r->cells[COL_PID], CELL_MAX, p->pid);
     str_set(r->cells[COL_NAME], CELL_MAX, p->name[0] != '\0' ? p->name : "?");
     str_set(r->cells[COL_STATE], CELL_MAX,
-            p->state == GT_PROCESS_RUNNING ? "Radi" : (p->state == GT_PROCESS_READY ? "Spreman" : "\xC4\x8C" "eka"));
+            p->state == GT_PROCESS_RUNNING ? "Running" : (p->state == GT_PROCESS_READY ? "Ready" : "Waiting"));
     format_memory(r->cells[COL_MEMORY], CELL_MAX, p->pages);
     str_append_uint(r->cells[COL_THREADS], CELL_MAX, p->threads);
-    const char* type = "aplikacija";
+    const char* type = "app";
     if (p->critical) {
-        type = "sistemski";
+        type = "system";
     } else if (p->service) {
-        type = "servis";
+        type = "service";
     } else if (p->sandboxed) {
         type = "sandbox";
     }
@@ -214,7 +214,7 @@ static void sort_rows(void) {
 static void update_titles(void) {
     // One '|'-separated string: a static table of string pointers would
     // need 64-bit absolute relocations the ELF32 container can't hold.
-    const char* names = "PID|Ime|Stanje|CPU|Memorija|Niti|Tip";
+    const char* names = "PID|Name|Status|CPU|Memory|Threads|Type";
     for (int c = 0; c < COLUMNS; c++) {
         int n = 0;
         while (*names != '|' && *names != '\0') {
@@ -262,7 +262,7 @@ static void canvas_draw(gt_widget* w, void* ctx) {
         || g_table.r.height != r.height) {
         gt_table_init(&g_table, w->window->id, r, cell_text, NULL);
         // Widths add up to 588 of the 600 - the scrollbar takes 12.
-        uint32_t widths[COLUMNS] = {48, 150, 72, 68, 88, 52, 110};
+        uint32_t widths[COLUMNS] = {48, 140, 72, 68, 88, 70, 102};
         update_titles();
         for (int c = 0; c < COLUMNS; c++) {
             gt_table_add_column(&g_table, g_titles[c], widths[c]);
@@ -342,11 +342,11 @@ static void refresh(void) {
     gt_sys_info(&total_frames, &free_frames, &files);
     char s[64];
     s[0] = '\0';
-    str_append(s, sizeof(s), "Procesa: ");
+    str_append(s, sizeof(s), "Processes: ");
     str_append_uint(s, sizeof(s), (uint64_t) process_count);
-    str_append(s, sizeof(s), "   Aplikacije: ");
+    str_append(s, sizeof(s), "   App CPU: ");
     str_append_tenths(s, sizeof(s), used_permille > 1000 ? 1000 : used_permille);
-    str_append(s, sizeof(s), " % CPU   RAM: ");
+    str_append(s, sizeof(s), " %   RAM: ");
     str_append_uint(s, sizeof(s), (uint64_t) (total_frames - free_frames) * 4 / 1024);
     str_append(s, sizeof(s), " / ");
     str_append_uint(s, sizeof(s), (uint64_t) total_frames * 4 / 1024);
@@ -369,12 +369,12 @@ static void on_refresh_timer(gt_app* app, void* ctx) {
 static void end_selected(void) {
     int sel = g_table.sv.selected;
     if (sel < 0 || sel >= g_row_count) {
-        gt_widget_set_text(g_status, "Izaberite proces.");
+        gt_widget_set_text(g_status, "Select a process.");
         return;
     }
     row* r = &g_rows[sel];
     if (r->kernel) {
-        gt_widget_set_text(g_status, "Kernel se ne mo\xC5\xBE" "e zavr\xC5\xA1iti.");
+        gt_widget_set_text(g_status, "The kernel cannot be ended.");
         return;
     }
     int result = gt_process_kill(r->info.pid);
@@ -382,22 +382,22 @@ static void end_selected(void) {
     char s[64];
     s[0] = '\0';
     if (result == GT_KILL_OK) {
-        str_append(s, sizeof(s), "Zavr\xC5\xA1" "en: ");
+        str_append(s, sizeof(s), "Ended: ");
         str_append(s, sizeof(s), r->info.name);
         str_append(s, sizeof(s), " (PID ");
         str_append_uint(s, sizeof(s), r->info.pid);
         str_append(s, sizeof(s), ")");
         g_selected_pid = 0;
     } else if (result == GT_KILL_CRITICAL) {
-        str_append(s, sizeof(s), "Sistemski proces se ne mo\xC5\xBE" "e zavr\xC5\xA1iti.");
+        str_append(s, sizeof(s), "A system process cannot be ended.");
     } else if (result == GT_KILL_SERVICE) {
-        str_append(s, sizeof(s), "Servis - zaustavite ga u Menad\xC5\xBE" "eru servisa.");
+        str_append(s, sizeof(s), "Service - stop it in the Service Manager.");
     } else if (result == GT_KILL_NOT_PERMITTED) {
-        str_append(s, sizeof(s), "Nemate dozvolu za taj proces.");
+        str_append(s, sizeof(s), "Access denied for that process.");
     } else if (result == GT_KILL_SELF) {
-        str_append(s, sizeof(s), "Menad\xC5\xBE" "er zadataka se zatvara sa X.");
+        str_append(s, sizeof(s), "Close the Task Manager with its X button.");
     } else {
-        str_append(s, sizeof(s), "Proces vi\xC5\xA1" "e ne postoji.");
+        str_append(s, sizeof(s), "The process no longer exists.");
     }
     gt_widget_set_text(g_status, s);
     refresh();
@@ -449,7 +449,7 @@ static void canvas_event(gt_widget* w, const gt_input_event_t* evt, void* ctx) {
 __attribute__((section(".text.start")))
 void _start(void) {
     gt_app_init(&g_app, "taskmgr");
-    gt_app_window* w = gt_app_window_create(&g_app, "Menad\xC5\xBE" "er zadataka", WINDOW_W, WINDOW_H);
+    gt_app_window* w = gt_app_window_create(&g_app, "Task Manager", WINDOW_W, WINDOW_H);
     if (w == NULL) {
         gt_syscall(12, 0, 0, 0);
     }
@@ -459,7 +459,7 @@ void _start(void) {
     gt_widget* bottom = gt_row(root);
     g_status = gt_label(bottom, "");
     gt_widget_stretch(g_status);
-    gt_button(bottom, "Zavr\xC5\xA1i proces", on_end_click, NULL);
+    gt_button(bottom, "End task", on_end_click, NULL);
     refresh();  // first sample: the CPU column fills in from the next one
     gt_app_window_show(w);
     gt_app_add_timer(&g_app, REFRESH_TICKS, on_refresh_timer, NULL);
