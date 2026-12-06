@@ -10,6 +10,7 @@
 #include "../frames/frames.h"
 #include "../cow/cow.h"
 #include "../../../proc/ipc/shared_memory/shared_memory.h"
+#include "../../smp/smp.h"
 
 uint64_t g_pml4_phys;
 
@@ -70,6 +71,7 @@ bool map_page_in(uint64_t pml4_phys, uint64_t vaddr, uint64_t paddr, uint64_t fl
         return false;
     }
 
+    bool was_present = (pt[i1] & 1) != 0;
     pt[i1] = (paddr & ~((uint64_t) 0xFFF)) | (flags & (((uint64_t) 0xFFF) | PAGE_NX)) | 0x01;
     // Real bug found 2026-09-08 (Faza I point 8's cross-process SharedMemory
     // round-trip proof): this used to only invalidate when
@@ -89,6 +91,13 @@ bool map_page_in(uint64_t pml4_phys, uint64_t vaddr, uint64_t paddr, uint64_t fl
     // unconditionally (even while editing an address space that isn't
     // presently loaded) is always safe - worst case a harmless no-op.
     invalidate_page(vaddr);
+    // A present entry rewritten (permissions narrowed, a copy-on-write
+    // page made private...): other CPUs in this address space may still
+    // cache the old one. A brand-new mapping needs nothing - x86 never
+    // caches not-present entries.
+    if (was_present) {
+        smp_tlb_sync(pml4_phys);
+    }
     return true;
 }
 
@@ -148,6 +157,7 @@ uint64_t unmap_page_in(uint64_t pml4_phys, uint64_t vaddr) {
     uint64_t* pt = (uint64_t*) (pd[(vaddr >> 21) & 0x1FF] & ~((uint64_t) 0xFFF));
     pt[(vaddr >> 12) & 0x1FF] = 0;
     invalidate_page(vaddr);  // unconditional - see map_page_in()'s own comment
+    smp_tlb_sync(pml4_phys);
     return paddr & ~((uint64_t) 0xFFF);
 }
 
@@ -190,7 +200,18 @@ uint64_t clone_address_space(void) {
 // cow_track(). map_page_in() is reused as-is for both sides - it
 // already handles missing intermediate tables and already invalidates
 // unconditionally.
+static bool clone_cow_pass(uint64_t parent_pml4_phys, uint64_t child_pml4_phys);
+
+// Every parent page goes read-only here while the parent's other threads
+// may be running on other CPUs - one TLB sync for the whole pass.
 bool clone_address_space_cow(uint64_t parent_pml4_phys, uint64_t child_pml4_phys) {
+    smp_tlb_batch_begin();
+    bool ok = clone_cow_pass(parent_pml4_phys, child_pml4_phys);
+    smp_tlb_batch_end();
+    return ok;
+}
+
+static bool clone_cow_pass(uint64_t parent_pml4_phys, uint64_t child_pml4_phys) {
     uint64_t* pml4 = (uint64_t*) parent_pml4_phys;
     uint64_t* pdpt = (uint64_t*) (pml4[0] & ~((uint64_t) 0xFFF));
     uint32_t i3 = 2;
@@ -259,7 +280,14 @@ void free_address_space(uint64_t pml4_phys) {
                     uint32_t i1 = 0;
                     while (i1 < 512) {
                         if ((pt[i1] & 1) != 0) {
-                            void* leaf_frame = (void*) (pt[i1] & ~((uint64_t) 0xFFF));
+                            // Real bug found with SMP testing (2026-12-06): this
+                            // used to keep PAGE_NX (bit 63) in the address. Every
+                            // NX page (stacks, thread stacks) then missed its COW
+                            // entry, so cow_should_free() called it private and a
+                            // frame the parent still mapped went back to the
+                            // allocator - a fork()ed parent and a later process
+                            // ended up sharing memory.
+                            void* leaf_frame = (void*) (pt[i1] & ~(((uint64_t) 0xFFF) | PAGE_NX));
                             // Real bug found 2026-09-08 (Faza I point 8) -
                             // see shared_memory_owns_frame()'s own comment.
                             // Only leaf DATA pages need this check - the

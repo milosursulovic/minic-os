@@ -37,7 +37,6 @@ static void restore_interrupts(uint64_t saved_flags) {
 
 task g_tasks[MAX_TASKS];
 int g_task_count;
-int g_current_task;
 
 void scheduler_init(void) {
     g_tasks[0].used = true;
@@ -48,8 +47,23 @@ void scheduler_init(void) {
     g_tasks[0].process_index = -1;
     g_tasks[0].priority = TASK_PRIORITY_DEFAULT;
     g_tasks[0].quantum_left = TASK_PRIORITY_DEFAULT;
+    g_tasks[0].affinity = 1;  // CPU 0
+    g_tasks[0].on_cpu = 0;
     g_task_count = 1;
     g_current_task = 0;
+}
+
+int task_adopt_current(int cpu, uint64_t kernel_stack_top) {
+    int index = create_task_with_cr3(NULL, g_pml4_phys);
+    if (index < 0) {
+        return -1;
+    }
+    task* t = &g_tasks[index];
+    t->affinity = 1u << cpu;
+    t->on_cpu = cpu;
+    t->is_idle = true;
+    t->kernel_stack_top = kernel_stack_top;
+    return index;
 }
 
 // Reuses an exited slot (and its already-allocated stack - no kalloc,
@@ -58,7 +72,9 @@ int create_task_with_cr3(void (*entry)(void), uint64_t cr3) {
     int index = -1;
     int i = 0;
     while (i < g_task_count) {
-        if (!g_tasks[i].used) {
+        // on_cpu >= 0: exited, but some CPU is still on its kernel stack
+        // (about to switch away) - not reusable yet.
+        if (!g_tasks[i].used && g_tasks[i].on_cpu < 0 && !g_tasks[i].is_idle) {
             index = i;
             break;
         }
@@ -104,6 +120,9 @@ int create_task_with_cr3(void (*entry)(void), uint64_t cr3) {
     t->priority = TASK_PRIORITY_DEFAULT;
     t->quantum_left = TASK_PRIORITY_DEFAULT;
     t->ticks_run = 0;  // a reused slot must not inherit the previous task's CPU time
+    t->affinity = 1;   // kernel tasks: CPU 0; ring3 creators widen it
+    t->on_cpu = -1;
+    t->is_idle = false;
     return index;
 }
 
@@ -134,17 +153,25 @@ bool create_isolated_task(void (*entry)(void)) {
 // we're actually running on the resumed task's stack.
 void yield(void) {
     uint64_t saved_flags = disable_interrupts();
-    int prev = g_current_task;
-    int next = prev;
+    bkl_yield_point();  // let a CPU waiting for the kernel in first
+    int me = cpu_index();
+    cpu_state* cpu = &g_cpus[me];
+    uint32_t my_bit = 1u << me;
+    int prev = cpu->current_task;
+    int next = -1;
+    int i = prev;
     int scanned = 0;
-    // Task 0 never blocks itself, so this always terminates with
-    // something runnable.
+    // Task 0 never blocks itself, so CPU 0 always has something runnable;
+    // an AP falls back to its idle task.
     while (scanned < g_task_count) {
-        next = (next + 1) % g_task_count;
+        i = (i + 1) % g_task_count;
         scanned = scanned + 1;
-        task* candidate = &g_tasks[next];
-        if (!candidate->used) {
-            continue;  // exited - never runnable again
+        task* candidate = &g_tasks[i];
+        if (!candidate->used || candidate->is_idle || (candidate->affinity & my_bit) == 0) {
+            continue;  // exited, an idle task, or not allowed on this CPU
+        }
+        if (candidate->on_cpu >= 0 && i != prev) {
+            continue;  // running on another CPU
         }
         if (candidate->blocked) {
             bool wake;
@@ -159,24 +186,53 @@ void yield(void) {
             }
         }
         if (!candidate->blocked) {
+            next = i;
             break;
         }
     }
-    if (next == prev || g_tasks[next].blocked || !g_tasks[next].used) {
-        restore_interrupts(saved_flags);  // no switch happening - nothing else will re-enable IF
-        return;  // nothing else runnable right now - keep running prev
-    }
-    g_current_task = next;
     task* prev_task = &g_tasks[prev];
+    bool prev_runnable = prev_task->used && !prev_task->blocked && (prev_task->affinity & my_bit) != 0;
+    if (next < 0 || next == prev) {
+        if (prev_runnable) {
+            restore_interrupts(saved_flags);  // no switch happening - nothing else will re-enable IF
+            return;  // nothing else runnable right now - keep running prev
+        }
+        next = cpu->idle_task >= 0 ? cpu->idle_task : 0;
+        if (next == prev) {
+            restore_interrupts(saved_flags);
+            return;
+        }
+    }
+    // Under the big kernel lock: no other CPU can see prev's slot as free
+    // (on_cpu == -1) until this CPU has left its stack and released the
+    // lock somewhere further down the line.
+    prev_task->on_cpu = -1;
     task* next_task = &g_tasks[next];
+    next_task->on_cpu = me;
+    cpu->current_task = next;
     next_task->quantum_left = next_task->priority;
     // Safe before the stack switch: every address space shares PDPT[0]/[1].
     load_cr3(next_task->cr3);
-    if (next_task->ring3_entry_vaddr != 0) {
-        set_tss_rsp0(next_task->kernel_stack_top);
+    if (next_task->kernel_stack_top != 0) {
+        smp_set_rsp0(next_task->kernel_stack_top);
     }
     switch_context(&prev_task->saved_rsp, next_task->saved_rsp);
     // Resumes here once some other task switches back.
+}
+
+bool task_set_affinity(int task_index, uint32_t mask) {
+    if (task_index < 0 || task_index >= MAX_TASKS || !g_tasks[task_index].used || g_tasks[task_index].is_idle) {
+        return false;
+    }
+    mask = mask & g_online_cpu_mask;
+    if (mask == 0) {
+        return false;
+    }
+    g_tasks[task_index].affinity = mask;
+    if (task_index == g_current_task && (mask & (1u << cpu_index())) == 0) {
+        yield();  // migrate now: some allowed CPU picks it up from here
+    }
+    return true;
 }
 
 // Called from the timer ISR (interrupts already off, EOI already sent) in
@@ -206,18 +262,19 @@ bool task_set_priority(int task_index, uint64_t priority) {
     return true;
 }
 
-// A simple cooperative busy-yield, not the blocked/waiting_on mechanism
-// below (that one's built for "wait until true" - target_task's own
-// `used` needs to go from true to FALSE, and inverting the convention
-// cleanly would need a new per-task field for no real benefit at this
-// scope). Returns once the target task has exited (or immediately if it
-// already had, or was never valid - same "just stop waiting" shape).
+// Checks once per timer tick, sleeping in between - not a busy yield()
+// loop: with SMP a spinning joiner would keep a whole CPU (and the big
+// kernel lock, on every yield) busy while the thread it waits for needs
+// them. (The blocked/waiting_on mechanism would need the target's `used`
+// to go true -> FALSE, the inverse of its "wake once true" convention.)
+// Returns once the target task has exited (or immediately if it
+// already had, or was never valid).
 void thread_join(int target_task_index) {
     if (target_task_index < 0 || target_task_index >= MAX_TASKS) {
         return;
     }
     while (g_tasks[target_task_index].used) {
-        yield();
+        sleep_ticks(1);
     }
 }
 

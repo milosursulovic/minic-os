@@ -23,6 +23,9 @@
 .global irq1
 .global irq12
 .global isr_syscall
+.global irq_lapic_timer
+.global irq_lapic_sync
+.global irq_lapic_spurious
 
 .macro isr_noerr num
 isr\num:
@@ -55,6 +58,21 @@ irq12:
     push 0
     push 44
     jmp isr_common_stub
+
+# SMP (kernel/smp): the local APIC timer on the APs, the TLB-sync IPI,
+# and the spurious vector (which must not be EOI'd - just return).
+irq_lapic_timer:
+    push 0
+    push 0x40
+    jmp isr_common_stub
+
+irq_lapic_sync:
+    push 0
+    push 0xF0
+    jmp isr_common_stub
+
+irq_lapic_spurious:
+    iretq
 
 # Stack on entry: [vector, error_code, RIP, CS, RFLAGS, RSP, SS] (CPU pushed
 # the last five; the stub above pushed the first two).

@@ -69,7 +69,9 @@ static void restore_interrupts(uint64_t saved_flags) {
 // create_task_with_cr3()'s entry point. Reads this task's own stored
 // snapshot and jumps into it via fork_enter_ring3.s. Never returns.
 static void fork_resume_trampoline(void) {
-    fork_enter_ring3(&g_fork_pending_regs[g_current_task][0]);
+    uint64_t* regs = &g_fork_pending_regs[g_current_task][0];
+    bkl_exit(true);  // reached via switch_context() under the lock; ring3 runs without it
+    fork_enter_ring3(regs);
 }
 
 // Real copy-on-write fork() (Faza I point 4, item 8). The child resumes
@@ -186,6 +188,7 @@ bool syscall_fork(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
         env_inherit(proc_index, parent_process);
         mem_regions_copy(proc_index, parent_process);
         g_tasks[task_index].process_index = proc_index;
+        g_tasks[task_index].affinity = g_tasks[g_current_task].affinity;
 
         // Stated, honest scope limit: a fresh, empty handle table (handle
         // 0 = self only), not a duplicate of the parent's open handles -

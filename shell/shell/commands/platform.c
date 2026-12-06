@@ -5,6 +5,8 @@
 #include "../../../kernel/drivers/io/io.h"
 #include "../../../kernel/drivers/acpi/acpi.h"
 #include "../../../kernel/lib/strings.h"
+#include "../../../kernel/smp/smp.h"
+#include "../../../kernel/sched/task.h"
 
 static void out(const char* s) {
     serial_print(s);
@@ -81,4 +83,25 @@ void cmd_acpi(void) {
     out_hex(" reset_port=", g_acpi.reset_port);
     out_hex(" reset_value=", g_acpi.reset_value);
     out("\n");
+}
+
+// Per-CPU scheduler state (kernel/smp): which CPUs are online, what each
+// is running right now, and how many of its own timer ticks it took.
+void cmd_smp(void) {
+    out_hex("smp: cpus=", (uint64_t) g_cpu_count);
+    out_hex(" mask=", g_online_cpu_mask);
+    out("\n");
+    int i = 0;
+    while (i < MAX_CPUS) {
+        cpu_state* c = &g_cpus[i];
+        if (c->online) {
+            out_hex("smp: cpu ", (uint64_t) i);
+            out_hex(" apic=", c->apic_id);
+            out_hex(" task=", (uint64_t) (int64_t) c->current_task);
+            out_hex(" idle_task=", (uint64_t) (int64_t) c->idle_task);
+            out_hex(" lapic_ticks=", c->timer_ticks);
+            out("\n");
+        }
+        i = i + 1;
+    }
 }

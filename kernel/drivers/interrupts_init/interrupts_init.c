@@ -26,6 +26,9 @@ extern void irq0(void);
 extern void irq1(void);
 extern void irq12(void);
 extern void isr_syscall(void);
+extern void irq_lapic_timer(void);
+extern void irq_lapic_sync(void);
+extern void irq_lapic_spurious(void);
 #pragma GCC visibility pop
 
 static idt_entry g_idt[256];
@@ -50,9 +53,17 @@ void idt_init(void) {
     set_idt_entry(33, (uint64_t) &irq1, 0);
     set_idt_entry(44, (uint64_t) &irq12, 0);
     set_idt_entry(0x80, (uint64_t) &isr_syscall, 3);
+    set_idt_entry(0x40, (uint64_t) &irq_lapic_timer, 0);
+    set_idt_entry(0xF0, (uint64_t) &irq_lapic_sync, 0);
+    set_idt_entry(0xFF, (uint64_t) &irq_lapic_spurious, 0);
 
     g_idt_ptr.limit = (uint16_t) (sizeof(idt_entry) * 256 - 1);
     g_idt_ptr.base = (uint64_t) &g_idt[0];
+    idt_load();
+}
+
+// Every CPU shares the one IDT - an AP just loads it (kernel/smp).
+void idt_load(void) {
     __asm__ volatile("lidt %0" : : "m"(g_idt_ptr));
 }
 

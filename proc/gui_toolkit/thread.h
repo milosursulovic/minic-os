@@ -42,3 +42,25 @@ static __attribute__((unused)) bool gt_thread_set_priority(int handle, uint64_t 
 static __attribute__((unused)) uint64_t gt_thread_query(int handle, uint64_t field) {
     return gt_syscall(107, (uint64_t) (int64_t) handle, field, 0);
 }
+
+// SMP (Faza I point 1): which CPUs a thread may run on. Bit n = CPU n;
+// bits beyond the CPUs online are ignored, an empty mask is refused.
+// Restricting GT_THREAD_SELF off the CPU it's on migrates it before the
+// call returns. New threads inherit their creator's mask; a new program
+// may run anywhere.
+#define GT_THREAD_AFFINITY 3   // gt_thread_query: the current mask
+#define GT_THREAD_ON_CPU 4     // gt_thread_query: CPU it runs on, -1 if none
+#define GT_CPU_ANY 0xFFFFFFFFu
+
+static __attribute__((unused)) bool gt_thread_set_affinity(int handle, uint32_t cpu_mask) {
+    return gt_syscall(131, (uint64_t) (int64_t) handle, cpu_mask, 0) == 0;
+}
+
+static __attribute__((unused)) int gt_cpu_count(void) {
+    return (int) gt_syscall(132, 0, 0, 0);
+}
+
+// The CPU executing this call - may change at any preemption.
+static __attribute__((unused)) int gt_current_cpu(void) {
+    return (int) gt_syscall(132, 1, 0, 0);
+}

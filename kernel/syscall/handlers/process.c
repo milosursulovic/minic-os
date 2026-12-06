@@ -246,10 +246,9 @@ bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
     if (num == 96) {
         // process_wait - Faza I point 3 item 9: real blocking wait for a
         // whole process, same handle/RIGHT_QUERY/OBJ_PROCESS validation
-        // syscall 3 already does, then the exact cooperative busy-yield
-        // shape kernel/sched/task.c's own thread_join() already
-        // established for threads (checking the process's own `used`
-        // flag instead of the task's).
+        // syscall 3 already does, then the same once-per-tick check
+        // kernel/sched/task.c's thread_join() uses for threads (on the
+        // process's own `used` flag instead of the task's).
         int caller_process = g_tasks[g_current_task].process_index;
         if (caller_process < 0) {
             *result = (uint64_t) -1;
@@ -275,7 +274,7 @@ bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
         }
         int proc_idx = g_objects[obj_index].data_index;
         while (g_processes[proc_idx].used) {
-            yield();
+            sleep_ticks(1);  // not a busy yield() - see thread_join()
         }
         *result = 0;
         return true;

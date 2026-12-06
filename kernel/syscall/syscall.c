@@ -33,7 +33,7 @@
 #include "handlers/aio.h"
 #include "handlers/service_port.h"
 
-uint64_t syscall_dispatch(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3) {
+static uint64_t syscall_dispatch_locked(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3) {
     // Faza I point 14, item 17: a sandboxed process (holding an
     // OBJ_SANDBOX handle - see kernel/security/sandbox/sandbox.h) is
     // refused before any handler even sees the call. Checked here, once,
@@ -68,4 +68,13 @@ uint64_t syscall_dispatch(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3) {
     if (syscall_aio(num, a1, a2, a3, &result)) return result;
     if (syscall_service_port(num, a1, a2, a3, &result)) return result;
     return (uint64_t) -1;  // unknown syscall
+}
+
+// The int 0x80 entry (boot/interrupts.s): every syscall runs under the
+// big kernel lock (kernel/smp/smp.h).
+uint64_t syscall_dispatch(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3) {
+    bool took = bkl_enter();
+    uint64_t result = syscall_dispatch_locked(num, a1, a2, a3);
+    bkl_exit(took);
+    return result;
 }

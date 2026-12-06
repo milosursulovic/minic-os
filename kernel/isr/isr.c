@@ -17,6 +17,8 @@
 #include "../../shell/shell/shell.h"
 #include "../syscall/handlers/system.h"
 #include "../../proc/process.h"
+#include "../smp/smp.h"
+#include "../smp/lapic.h"
 
 uint64_t g_tick_count;
 
@@ -73,7 +75,11 @@ uint64_t read_cr2(void) {
 
 static bool kill_faulting_process(uint64_t saved_cs);
 
-void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
+static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
+    if (vector == LAPIC_TIMER_VECTOR) {
+        smp_timer_tick();  // an AP's scheduler tick
+        return;
+    }
     if (vector == 32) {
         g_tick_count = g_tick_count + 1;
         if (g_tick_count % 100 == 0) {
@@ -540,4 +546,24 @@ static bool kill_faulting_process(uint64_t saved_cs) {
     process_terminate(process_index);
     yield();  // never returns: this task is no longer schedulable
     return true;
+}
+
+// Every interrupt and exception enters here (boot/interrupts.s). The
+// TLB-sync IPI is answered before anything else - without the big kernel
+// lock, since the CPU that sent it holds the lock while it waits.
+// Everything else runs under the lock (kernel/smp/smp.h), taken here
+// only if the interrupted context didn't already hold it.
+void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
+    if (vector == LAPIC_SYNC_VECTOR) {
+        if (!smp_handle_sync_ipi()) {
+            return;
+        }
+        // Its task was killed: bkl_enter() below takes the lock and
+        // switches away for good.
+        bkl_exit(bkl_enter());
+        return;
+    }
+    bool took = bkl_enter();
+    interrupt_handler_locked(vector, error_code, saved_rip, saved_cs);
+    bkl_exit(took);
 }

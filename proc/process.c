@@ -51,6 +51,7 @@ static void restore_interrupts(uint64_t saved_flags) {
 // run_ring3_test() never returns - last kernel-mode code this task runs.
 void process_entry_trampoline(void) {
     task* self = &g_tasks[g_current_task];
+    bkl_exit(true);  // reached via switch_context() under the lock; ring3 runs without it
     run_ring3_test(self->ring3_entry_vaddr, self->ring3_user_stack_top);
 }
 
@@ -152,6 +153,7 @@ int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr,
     env_inherit(proc_index, g_tasks[g_current_task].process_index);
     mem_regions_reset(proc_index);  // fresh address space: no regions
     g_tasks[task_index].process_index = proc_index;
+    g_tasks[task_index].affinity = TASK_AFFINITY_ALL;  // a new program may run on any CPU
 
     // handle 0 = myself, free for every process. (A reused slot's handle
     // table is already clean - process_exit() clears it at exit time.)
@@ -257,6 +259,19 @@ void process_terminate(int process_index) {
             g_tasks[t].used = false;
         }
         t = t + 1;
+    }
+    // Its threads may be running on other CPUs right now: get every CPU
+    // off this address space before its frames go back to the allocator.
+    smp_evict_address_space(g_processes[process_index].cr3);
+    // ...including this one: a process exiting (or faulting) tears itself
+    // down while still on its own CR3. Real bug found with SMP: yield()
+    // briefly hands the big kernel lock to another CPU, which could get
+    // this very PML4 frame back from alloc_frame() and overwrite it while
+    // this CPU was still translating through it.
+    uint64_t current_cr3;
+    __asm__ volatile("mov %%cr3, %0" : "=r"(current_cr3));
+    if (current_cr3 == g_processes[process_index].cr3) {
+        load_cr3(g_pml4_phys);
     }
     free_address_space(g_processes[process_index].cr3);
     process_release_handles(process_index);  // also frees its sandbox policies

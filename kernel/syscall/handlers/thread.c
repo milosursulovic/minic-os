@@ -98,6 +98,7 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         g_tasks[task_index].ring3_entry_vaddr = a1;
         g_tasks[task_index].ring3_user_stack_top = stack_vaddr + 4096;
         g_tasks[task_index].process_index = caller_process;
+        g_tasks[task_index].affinity = g_tasks[g_current_task].affinity;  // inherits its creator's
         int obj = alloc_object(OBJ_THREAD, task_index);
         if (obj < 0) {
             g_tasks[task_index].used = false;
@@ -169,7 +170,8 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     if (num == 107) {
         // thread_query(handle or THREAD_SELF, field): 0 = priority,
         // 1 = ticks_run (CPU time in timer ticks), 2 = state
-        // (0 runnable, 1 blocked, 2 exited).
+        // (0 runnable, 1 blocked, 2 exited), 3 = CPU affinity mask,
+        // 4 = the CPU it's running on (-1 if none).
         int task_index = resolve_thread_handle(a1, RIGHT_QUERY);
         if (task_index < 0) {
             *result = (uint64_t) -1;
@@ -182,6 +184,32 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = t->ticks_run;
         } else if (a2 == 2) {
             *result = !t->used ? 2 : (t->blocked ? 1 : 0);
+        } else if (a2 == 3) {
+            *result = t->affinity & g_online_cpu_mask;
+        } else if (a2 == 4) {
+            *result = (uint64_t) (int64_t) t->on_cpu;  // -1 = not running right now
+        } else {
+            *result = (uint64_t) -1;
+        }
+        return true;
+    }
+    if (num == 131) {
+        // thread_set_affinity(handle or THREAD_SELF, cpu mask) - Faza I
+        // point 1. Restricting the caller itself off its current CPU
+        // migrates it before this returns.
+        int task_index = resolve_thread_handle(a1, RIGHT_WRITE);
+        *result = (task_index >= 0 && task_set_affinity(task_index, (uint32_t) a2)) ? 0 : (uint64_t) -1;
+        return true;
+    }
+    if (num == 132) {
+        // cpu_info(field): 0 = CPUs online, 1 = the CPU this call runs
+        // on, 2 = mask of online CPUs.
+        if (a1 == 0) {
+            *result = (uint64_t) g_cpu_count;
+        } else if (a1 == 1) {
+            *result = (uint64_t) cpu_index();
+        } else if (a1 == 2) {
+            *result = g_online_cpu_mask;
         } else {
             *result = (uint64_t) -1;
         }

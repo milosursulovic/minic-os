@@ -7,6 +7,7 @@
 #include "kernel/drivers/io/io.h"
 #include "kernel/drivers/acpi/acpi.h"
 #include "kernel/drivers/usb/usb_bus.h"
+#include "kernel/smp/smp.h"
 #include "kernel/drivers/interrupts_init/interrupts_init.h"
 #include "kernel/drivers/keyboard/keyboard.h"
 #include "kernel/drivers/device_manager/device_manager.h"
@@ -273,10 +274,17 @@ void _start(void) {
     __asm__ volatile("sti");
 
     serial_print("interrupts live\n");
+
+    // Faza I point 1: start the other CPUs the MADT lists (needs the PIT
+    // running - the APs' LAPIC timers are calibrated against it).
+    int cpus = smp_init();
+    serial_print("smp: cpus online=0x");
+    print_hex((uint64_t) cpus);
+    serial_print("\n");
     print_prompt();
 
     for (;;) {
-        __asm__ volatile("hlt");
+        cpu_idle_halt();  // hlt, without holding the big kernel lock meanwhile
         if (g_line_ready) {
             run_command();
             g_line_ready = false;

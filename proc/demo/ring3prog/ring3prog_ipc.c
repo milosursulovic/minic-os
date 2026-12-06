@@ -29,6 +29,124 @@ static void aio_sync_reader_entry(void) {
 // Returns true if trigger_value matched one of this group's own triggers
 // (and was therefore handled - some branches below never return at all,
 // looping forever, exactly as in the original single-file version).
+// --- trigger 46 (ring3smp): SMP + CPU affinity (Faza I point 1) ---
+
+// CPU 0 is left out: the kernel's own tasks (all pinned there, including
+// the always-busy demo task3) keep it saturated, which would measure them
+// rather than the APs.
+#define SMP_WORKERS 3
+#define SMP_WORK_ITERATIONS 6000000
+
+static volatile int g_smp_next_id;
+static volatile uint32_t g_smp_mask[SMP_WORKERS];
+static volatile int g_smp_cpu_lo[SMP_WORKERS];
+static volatile int g_smp_cpu_hi[SMP_WORKERS];
+static volatile uint64_t g_smp_sink[SMP_WORKERS];
+static volatile int g_smp_migrate_before;
+static volatile int g_smp_migrate_after;
+
+static void smp_note_cpu(int id) {
+    int cpu = gt_current_cpu();
+    if (cpu < g_smp_cpu_lo[id]) {
+        g_smp_cpu_lo[id] = cpu;
+    }
+    if (cpu > g_smp_cpu_hi[id]) {
+        g_smp_cpu_hi[id] = cpu;
+    }
+}
+
+// Pins itself to its mask, then burns a fixed amount of pure user-mode
+// work, sampling which CPU it's on as it goes.
+static void smp_worker_entry(void) {
+    int id = __atomic_fetch_add(&g_smp_next_id, 1, __ATOMIC_SEQ_CST);
+    gt_thread_set_affinity(GT_THREAD_SELF, g_smp_mask[id]);
+    g_smp_cpu_lo[id] = 99;
+    g_smp_cpu_hi[id] = -1;
+    uint64_t x = (uint64_t) id + 1;
+    uint64_t i = 0;
+    while (i < SMP_WORK_ITERATIONS) {
+        x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+        if ((i & 0x3FFFF) == 0) {
+            smp_note_cpu(id);
+        }
+        i = i + 1;
+    }
+    smp_note_cpu(id);
+    g_smp_sink[id] = x;
+    gt_thread_exit();
+}
+
+// Elapsed timer ticks for SMP_WORKERS workers with the given masks.
+static uint64_t smp_run_phase(const uint32_t* masks) {
+    g_smp_next_id = 0;
+    int w = 0;
+    while (w < SMP_WORKERS) {
+        g_smp_mask[w] = masks[w];
+        w = w + 1;
+    }
+    int handles[SMP_WORKERS];
+    uint64_t start = gt_get_ticks();
+    w = 0;
+    while (w < SMP_WORKERS) {
+        handles[w] = gt_thread_create((uint64_t) &smp_worker_entry);
+        w = w + 1;
+    }
+    w = 0;
+    while (w < SMP_WORKERS) {
+        gt_thread_join(handles[w]);
+        w = w + 1;
+    }
+    uint64_t elapsed = gt_get_ticks() - start;
+    w = 0;
+    while (w < SMP_WORKERS) {
+        gt_handle_close(handles[w]);  // the process handle table is small
+        w = w + 1;
+    }
+    return elapsed;
+}
+
+// Starts on CPU 2, moves itself to CPU 3 mid-run.
+static void smp_migrate_entry(void) {
+    gt_thread_set_affinity(GT_THREAD_SELF, 1u << 2);
+    g_smp_migrate_before = gt_current_cpu();
+    gt_thread_set_affinity(GT_THREAD_SELF, 1u << 3);
+    g_smp_migrate_after = gt_current_cpu();
+    gt_thread_exit();
+}
+
+// Pins itself to CPU 3 and spins until its process dies around it.
+static void smp_spin_entry(void) {
+    gt_thread_set_affinity(GT_THREAD_SELF, 1u << 3);
+    for (;;) {
+        g_smp_sink[0] = g_smp_sink[0] + 1;
+    }
+}
+
+// TLB shootdown check: pinned to CPU 2, keeps reading the first word of
+// the page at g_smp_tlb_page until it reads the value the main thread
+// puts in the page it maps there next.
+static volatile uint64_t g_smp_tlb_page;
+static volatile uint64_t g_smp_tlb_seen;
+static volatile bool g_smp_tlb_stop;
+static volatile bool g_smp_tlb_go;
+static volatile bool g_smp_tlb_paused;
+
+// Reads only while g_smp_tlb_go is set; acknowledges a pause, so the main
+// thread knows it stopped touching the page (its translation stays
+// cached in CPU 2's TLB meanwhile).
+static void smp_tlb_reader_entry(void) {
+    gt_thread_set_affinity(GT_THREAD_SELF, 1u << 2);
+    while (!g_smp_tlb_stop) {
+        if (g_smp_tlb_go) {
+            g_smp_tlb_paused = false;
+            g_smp_tlb_seen = *(volatile uint64_t*) g_smp_tlb_page;
+        } else {
+            g_smp_tlb_paused = true;
+        }
+    }
+    gt_thread_exit();
+}
+
 bool run_trigger_ipc(uint64_t trigger_value) {
     if (trigger_value == 19) {
         // trigger 19 (ring3shm): real frame-backed SharedMemory
@@ -241,6 +359,13 @@ bool run_trigger_ipc(uint64_t trigger_value) {
         g_prio_stop = false;
         int low = gt_thread_create((uint64_t) &prio_spin_entry);
         int high = gt_thread_create((uint64_t) &prio_spin_entry);
+        // Priority only arbitrates between threads sharing a CPU - on an
+        // SMP machine the two would otherwise just run side by side on
+        // different CPUs. Pin both to the same one (CPU 1 when there is
+        // one: CPU 0 also carries every kernel task).
+        uint32_t shared_cpu = gt_cpu_count() > 1 ? (1u << 1) : 1u;
+        gt_thread_set_affinity(low, shared_cpu);
+        gt_thread_set_affinity(high, shared_cpu);
         bool set_low = gt_thread_set_priority(low, 1);
         bool set_high = gt_thread_set_priority(high, PRIO_HIGH);
         do_syscall(1, (uint64_t) "set low/high ok=0x", (uint64_t) (set_low && set_high), 0);
@@ -357,6 +482,120 @@ bool run_trigger_ipc(uint64_t trigger_value) {
 
         do_syscall(1, (uint64_t) "aio: close queue ok=0x", (uint64_t) gt_handle_close(cq), 0);
         do_syscall(1, (uint64_t) "aio: poll after close=0x", (uint64_t) (int64_t) gt_cq_poll(cq, &c), 0);
+    } else if (trigger_value == 46) {
+        int cpus = gt_cpu_count();
+        do_syscall(1, (uint64_t) "smp: cpus online=0x", (uint64_t) cpus, 0);
+        do_syscall(1, (uint64_t) "smp: affinity 0 refused=0x", (uint64_t) !gt_thread_set_affinity(GT_THREAD_SELF, 0), 0);
+        do_syscall(1, (uint64_t) "smp: offline-only mask refused=0x",
+                   (uint64_t) !gt_thread_set_affinity(GT_THREAD_SELF, 1u << 20), 0);
+        if (cpus >= SMP_WORKERS + 1) {
+            // Same work twice: all three workers squeezed onto CPU 1, then
+            // one each on CPUs 1-3. With real parallel CPUs the second run
+            // is up to ~3x faster.
+            uint32_t packed[SMP_WORKERS];
+            uint32_t spread[SMP_WORKERS];
+            int k = 0;
+            while (k < SMP_WORKERS) {
+                packed[k] = 1u << 1;
+                spread[k] = 1u << (k + 1);
+                k = k + 1;
+            }
+            uint64_t packed_ticks = smp_run_phase(packed);
+            bool packed_ok = true;
+            int w = 0;
+            while (w < SMP_WORKERS) {
+                packed_ok = packed_ok && g_smp_cpu_lo[w] == 1 && g_smp_cpu_hi[w] == 1;
+                w = w + 1;
+            }
+            uint64_t spread_ticks = smp_run_phase(spread);
+            uint64_t spread_cpus_seen = 0;
+            bool spread_ok = true;
+            w = 0;
+            while (w < SMP_WORKERS) {
+                int expected = g_smp_cpu_lo[w];
+                // Worker ids are claimed in start order: worker w pinned
+                // itself to spread[w] = CPU w + 1.
+                spread_ok = spread_ok && g_smp_cpu_lo[w] == w + 1 && g_smp_cpu_hi[w] == w + 1;
+                spread_cpus_seen = spread_cpus_seen | (1u << (expected & 31));
+                w = w + 1;
+            }
+            do_syscall(1, (uint64_t) "smp: packed on CPU1 only=0x", (uint64_t) packed_ok, 0);
+            do_syscall(1, (uint64_t) "smp: spread each on own CPU=0x", (uint64_t) spread_ok, 0);
+            do_syscall(1, (uint64_t) "smp: spread CPUs seen mask=0x", spread_cpus_seen, 0);
+            do_syscall(1, (uint64_t) "smp: packed ticks=0x", packed_ticks, 0);
+            do_syscall(1, (uint64_t) "smp: spread ticks=0x", spread_ticks, 0);
+            do_syscall(1, (uint64_t) "smp: speedup x10=0x", spread_ticks ? packed_ticks * 10 / spread_ticks : 0, 0);
+
+            int m = gt_thread_create((uint64_t) &smp_migrate_entry);
+            gt_thread_join(m);
+            do_syscall(1, (uint64_t) "smp: migrate thread affinity after=0x", gt_thread_query(m, GT_THREAD_AFFINITY), 0);
+            gt_handle_close(m);
+            do_syscall(1, (uint64_t) "smp: migrate before=0x", (uint64_t) g_smp_migrate_before, 0);
+            do_syscall(1, (uint64_t) "smp: migrate after=0x", (uint64_t) g_smp_migrate_after, 0);
+
+            // TLB shootdown: the reader on CPU 2 has the page's
+            // translation cached. Pause it (it stops touching the page,
+            // the TLB entry stays), unmap the page and map a different
+            // frame at the same address from CPU 1, resume it. Without a
+            // cross-CPU flush it would read the old, freed frame (0x1111).
+            uint64_t page = gt_mem_map(4096, GT_MEM_READ | GT_MEM_WRITE);
+            *(volatile uint64_t*) page = 0x1111;
+            g_smp_tlb_page = page;
+            g_smp_tlb_stop = false;
+            g_smp_tlb_seen = 0;
+            g_smp_tlb_go = true;
+            gt_thread_set_affinity(GT_THREAD_SELF, 1u << 1);
+            int reader = gt_thread_create((uint64_t) &smp_tlb_reader_entry);
+            uint64_t wait_start = gt_get_ticks();
+            while (g_smp_tlb_seen != 0x1111 && gt_get_ticks() - wait_start < 200) {
+            }
+            g_smp_tlb_paused = false;
+            g_smp_tlb_go = false;
+            while (!g_smp_tlb_paused && gt_get_ticks() - wait_start < 400) {
+            }
+            gt_mem_unmap(page, 4096);
+            uint64_t again = gt_mem_map(4096, GT_MEM_READ | GT_MEM_WRITE);
+            *(volatile uint64_t*) again = 0x2222;
+            g_smp_tlb_go = true;
+            uint64_t start = gt_get_ticks();
+            while (g_smp_tlb_seen != 0x2222 && gt_get_ticks() - start < 200) {
+            }
+            g_smp_tlb_stop = true;
+            gt_thread_join(reader);
+            gt_handle_close(reader);
+            do_syscall(1, (uint64_t) "smp: remapped at same address=0x", (uint64_t) (again == page), 0);
+            do_syscall(1, (uint64_t) "smp: reader on CPU2 sees new page (0x2222)=0x", g_smp_tlb_seen, 0);
+            gt_mem_unmap(again, 4096);
+            gt_thread_set_affinity(GT_THREAD_SELF, GT_CPU_ANY);
+
+
+        }
+        // Teardown across CPUs: a forked child whose second thread
+        // spins on CPU 3 exits - the kernel must get CPU 3 off the
+        // dying address space before freeing it. Every round must give
+        // back exactly the frames it took.
+        int round = 0;
+        while (round < 3) {
+            uint32_t total_frames;
+            uint32_t free_before;
+            uint32_t free_after;
+            uint32_t file_count;
+            gt_sys_info(&total_frames, &free_before, &file_count);
+            uint64_t child = do_syscall(95, 0, 0, 0);  // fork
+            if (child == 0) {
+                gt_thread_create((uint64_t) &smp_spin_entry);
+                gt_sleep_ticks(20);
+                do_syscall(12, 0, 0, 0);  // exit: kills the spinner on CPU 3 as well
+            }
+            int handle = gt_process_open((int) child, RIGHT_QUERY);
+            bool waited = gt_process_wait(handle);
+            gt_handle_close(handle);
+            gt_sleep_ticks(5);
+            gt_sys_info(&total_frames, &free_after, &file_count);
+            do_syscall(1, (uint64_t) "smp: cross-CPU exit waited=0x", (uint64_t) waited, 0);
+            do_syscall(1, (uint64_t) "smp: cross-CPU exit frame delta=0x", (uint64_t) (int64_t) (free_before - free_after), 0);
+            round = round + 1;
+        }
     } else if (trigger_value == 45) {
         // trigger 45 (ring3services): the init-started system services
         // over named ports (proc/ipc/port/port.h, Faza I point 11).

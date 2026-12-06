@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../smp/smp.h"
 
 #pragma GCC visibility push(hidden)
 
@@ -32,7 +33,14 @@ typedef struct {
     uint8_t priority;
     uint8_t quantum_left;
     uint64_t ticks_run;           // timer ticks that landed while this task was current
+    // Faza I point 1 (SMP): bit n = may run on CPU n. Kernel tasks are
+    // CPU 0 only; ring3 tasks default to every CPU.
+    uint32_t affinity;
+    int on_cpu;    // the CPU running it right now, -1 = none (its kernel stack is free)
+    bool is_idle;  // an AP's idle task: chosen only when nothing else can run there
 } task;
+
+#define TASK_AFFINITY_ALL 0xFFFFFFFFu
 
 // Weighted, not strict: a busy high-priority task can't starve task 0 (the
 // shell), which sleep_ticks()'s blocked-task scan relies on (see CLAUDE.md).
@@ -42,7 +50,9 @@ typedef struct {
 
 extern task g_tasks[MAX_TASKS];
 extern int g_task_count;
-extern int g_current_task;
+// The task running on the calling CPU - per-CPU state (kernel/smp), so
+// every existing `g_current_task` use means "the current task here".
+#define g_current_task (g_cpus[cpu_index()].current_task)
 
 extern uint64_t g_task1_ticks;
 extern uint64_t g_task2_ticks;
@@ -71,6 +81,12 @@ bool create_isolated_task(void (*entry)(void));
 void yield(void);
 void scheduler_tick(void);
 bool task_set_priority(int task_index, uint64_t priority);
+// Restricts where a task may run (bits beyond the CPUs online are
+// dropped; an empty result is refused). Takes effect at its next
+// scheduling decision - for the calling task itself, right away.
+bool task_set_affinity(int task_index, uint32_t mask);
+// An AP's boot context becomes that CPU's idle task. Returns its index.
+int task_adopt_current(int cpu, uint64_t kernel_stack_top);
 void thread_join(int target_task_index);
 void event_wait(int index);
 void mutex_lock(int index);
