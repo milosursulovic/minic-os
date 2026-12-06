@@ -39,3 +39,8 @@
 #include "gui_toolkit/widgets/slider.h"
 #include "gui_toolkit/widgets/list_view.h"
 #include "gui_toolkit/widgets/text_box.h"
+#include "gui_toolkit/widgets/layout.h"
+#include "gui_toolkit/widgets/scroll_view.h"
+#include "gui_toolkit/widgets/table.h"
+#include "gui_toolkit/widgets/tree_view.h"
+#include "gui_toolkit/widgets/menu.h"

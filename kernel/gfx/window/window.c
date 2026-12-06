@@ -190,6 +190,8 @@ int window_create(int32_t x, int32_t y, uint32_t width, uint32_t height, uint32_
     }
 
     g_windows[id].used = true;
+    g_windows[id].batch_depth = 0;
+    g_windows[id].redraw_pending = false;
     g_windows[id].x = x;
     g_windows[id].y = y;
     g_windows[id].width = width;
@@ -228,6 +230,8 @@ int window_create_borderless(int32_t x, int32_t y, uint32_t width, uint32_t heig
     }
 
     g_windows[id].used = true;
+    g_windows[id].batch_depth = 0;
+    g_windows[id].redraw_pending = false;
     g_windows[id].x = x;
     g_windows[id].y = y;
     g_windows[id].width = width;
@@ -823,4 +827,46 @@ bool compositor_handle_mouse(void) {
 
     g_wm_prev_buttons = buttons;
     return changed;
+}
+
+void window_content_changed(int id) {
+    if (id >= 0 && id < WINDOW_SLOTS && g_windows[id].used && g_windows[id].batch_depth > 0) {
+        g_windows[id].redraw_pending = true;
+        return;
+    }
+    compositor_redraw();
+}
+
+bool window_batch(int id, bool begin) {
+    if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
+        return false;
+    }
+    if (begin) {
+        g_windows[id].batch_depth = g_windows[id].batch_depth + 1;
+        return true;
+    }
+    if (g_windows[id].batch_depth == 0) {
+        return false;
+    }
+    g_windows[id].batch_depth = g_windows[id].batch_depth - 1;
+    if (g_windows[id].batch_depth == 0 && g_windows[id].redraw_pending) {
+        g_windows[id].redraw_pending = false;
+        compositor_redraw();
+    }
+    return true;
+}
+
+int window_at(int32_t x, int32_t y) {
+    int zi = g_window_zorder_count - 1;
+    while (zi >= 0) {  // last in the z-order draws last: on top
+        int id = g_window_zorder[zi];
+        window* w = &g_windows[id];
+        uint32_t visible_height = w->minimized ? (uint32_t) TITLEBAR_HEIGHT : w->height;
+        if (w->used && x >= w->x && x < w->x + (int32_t) w->width && y >= w->y
+            && y < w->y + (int32_t) visible_height) {
+            return id;
+        }
+        zi = zi - 1;
+    }
+    return -1;
 }

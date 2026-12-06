@@ -102,7 +102,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = (uint64_t) -1;
             return true;
         }
-        compositor_redraw();
+        window_content_changed(args->id);
         *result = 0;
         return true;
     }
@@ -114,6 +114,16 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         *result = packed;
         return true;
     }
+    if (num == 136) {
+        // window_at(x, y) - which window a click there would land on.
+        *result = (uint64_t) (int64_t) window_at((int32_t) a1, (int32_t) a2);
+        return true;
+    }
+    if (num == 135) {
+        // window_batch(id, begin) - Faza II point 21.
+        *result = window_batch((int) a1, a2 != 0) ? 0 : (uint64_t) -1;
+        return true;
+    }
     if (num == 133) {
         // window_draw_text_ttf(args) - Faza II point 20.
         window_draw_text_ttf_args* args = (window_draw_text_ttf_args*) a1;
@@ -122,7 +132,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = (uint64_t) -1;
             return true;
         }
-        compositor_redraw();
+        window_content_changed(args->id);
         *result = 0;
         return true;
     }
@@ -144,7 +154,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = (uint64_t) -1;
             return true;
         }
-        compositor_redraw();
+        window_content_changed(args->id);
         *result = 0;
         return true;
     }

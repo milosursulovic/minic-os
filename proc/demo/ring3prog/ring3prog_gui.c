@@ -5,7 +5,175 @@
 // Returns true if trigger_value matched one of this group's own triggers
 // (and was therefore handled - some branches below never return at all,
 // looping forever, exactly as in the original single-file version).
+// --- trigger 47 (ring3widgets2): Faza II point 21 widgets ---
+
+static char g_w2_cell[32];
+
+static uint32_t w2_append(char* out, uint32_t at, const char* s) {
+    while (*s != '\0' && at < sizeof(g_w2_cell) - 1) {
+        out[at] = *s;
+        at = at + 1;
+        s = s + 1;
+    }
+    out[at] = '\0';
+    return at;
+}
+
+static uint32_t w2_append_number(char* out, uint32_t at, uint32_t v) {
+    char digits[10];
+    uint32_t n = 0;
+    do {
+        digits[n] = (char) ('0' + v % 10);
+        v = v / 10;
+        n = n + 1;
+    } while (v != 0);
+    while (n > 0 && at < sizeof(g_w2_cell) - 1) {
+        n = n - 1;
+        out[at] = digits[n];
+        at = at + 1;
+    }
+    out[at] = '\0';
+    return at;
+}
+
+// 60 rows of generated data: name, size, kind.
+static const char* w2_cell(void* ctx, int row, int column) {
+    (void) ctx;
+    uint32_t at = 0;
+    if (column == 0) {
+        at = w2_append(g_w2_cell, 0, "Fajl ");
+        w2_append_number(g_w2_cell, at, (uint32_t) row);
+    } else if (column == 1) {
+        at = w2_append_number(g_w2_cell, 0, (uint32_t) (row * 37 % 1000));
+        w2_append(g_w2_cell, at, " KB");
+    } else {
+        w2_append(g_w2_cell, 0, (row % 3) == 0 ? "slika" : ((row % 3) == 1 ? "tekst" : "arhiva"));
+    }
+    return g_w2_cell;
+}
+
+static gt_menu_bar g_w2_menu;
+static gt_table g_w2_table;
+static gt_tree_view g_w2_tree;
+static gt_context_menu g_w2_ctx;
+
 bool run_trigger_gui(uint64_t trigger_value) {
+    if (trigger_value == 47) {
+        // Layout arithmetic, checked against hand computation: a 400x300
+        // vertical box, padding 8, spacing 4, items fixed 24 / stretch 1 /
+        // stretch 2 / fixed 30. Leftover = 300 - 16 - 12 - 54 = 218, so
+        // the stretches get 72 and (the remainder) 146: y = 8, 36, 112, 262.
+        gt_layout check;
+        gt_layout_init(&check, gt_make_rect(0, 0, 400, 300), true, 8, 4);
+        gt_layout_add_fixed(&check, 24);
+        gt_layout_add_stretch(&check, 1);
+        gt_layout_add_stretch(&check, 2);
+        gt_layout_add_fixed(&check, 30);
+        gt_layout_compute(&check);
+        int li = 0;
+        while (li < 4) {
+            do_syscall(1, (uint64_t) "w2: layout item y/h=0x",
+                       ((uint64_t) (uint32_t) check.item[li].y << 16) | check.item[li].height, 0);
+            li = li + 1;
+        }
+        do_syscall(1, (uint64_t) "w2: layout width=0x", check.item[0].width, 0);
+
+        int win = gt_window_create(20, 20, 760, 540, 0xFFFFFF, 0x2D5A9E);
+        int32_t bx;
+        int32_t by;
+        uint32_t bw;
+        uint32_t bh;
+        gt_window_query(win, &bx, &by, &bw, &bh);
+        gt_layout outer;
+        gt_layout_init(&outer, gt_make_rect(0, 0, bw, bh), true, 0, 0);
+        gt_layout_add_fixed(&outer, GT_MENU_BAR_HEIGHT);
+        gt_layout_add_stretch(&outer, 1);
+        gt_layout_compute(&outer);
+        gt_layout body;
+        gt_layout_init(&body, outer.item[1], false, 8, 8);
+        gt_layout_add_fixed(&body, 220);
+        gt_layout_add_stretch(&body, 1);
+        gt_layout_compute(&body);
+
+        gt_batch_begin(win);
+        gt_fill(win, gt_make_rect(0, 0, bw, bh), 0xF5F6F8);
+        gt_menu_bar_init(&g_w2_menu, win, bw);
+        const char* file_items[] = { "Otvori", "Sacuvaj", "Zatvori" };
+        const char* edit_items[] = { "Kopiraj", "Nalepi" };
+        const char* view_items[] = { "Uvecaj", "Umanji", "Osvezi" };
+        gt_menu_bar_add(&g_w2_menu, "Fajl", file_items, 3);
+        gt_menu_bar_add(&g_w2_menu, "Izmena", edit_items, 2);
+        gt_menu_bar_add(&g_w2_menu, "Prikaz", view_items, 3);
+        gt_menu_bar_draw(&g_w2_menu);
+
+        gt_tree_view_init(&g_w2_tree, win, body.item[0]);
+        int sys = gt_tree_view_add(&g_w2_tree, "Sistem", -1);
+        gt_tree_view_add(&g_w2_tree, "kernel", sys);
+        int drv = gt_tree_view_add(&g_w2_tree, "drajveri", sys);
+        gt_tree_view_add(&g_w2_tree, "usb", drv);
+        gt_tree_view_add(&g_w2_tree, "net", drv);
+        gt_tree_view_add(&g_w2_tree, "fs", sys);
+        int users = gt_tree_view_add(&g_w2_tree, "Korisnici", -1);
+        gt_tree_view_add(&g_w2_tree, "root", users);
+        gt_tree_view_add(&g_w2_tree, "milos", users);
+        gt_tree_view_add(&g_w2_tree, "Aplikacije", -1);
+        gt_tree_view_refresh(&g_w2_tree);
+
+        gt_table_init(&g_w2_table, win, body.item[1], &w2_cell, NULL);
+        gt_table_add_column(&g_w2_table, "Ime", 200);
+        gt_table_add_column(&g_w2_table, "Velicina", 120);
+        gt_table_add_column(&g_w2_table, "Vrsta", 140);
+        gt_table_set_rows(&g_w2_table, 60);
+        const char* ctx_items[] = { "Obrisi", "Preimenuj", "Svojstva" };
+        gt_context_menu_init(&g_w2_ctx, win, body.item[1], ctx_items, 3);
+        gt_batch_end(win);
+        gt_focus_window(win);
+
+        do_syscall(1, (uint64_t) "w2: window body x/y=0x", ((uint64_t) (uint32_t) bx << 16) | (uint32_t) by, 0);
+        do_syscall(1, (uint64_t) "w2: tree rect x/y=0x",
+                   ((uint64_t) (uint32_t) body.item[0].x << 16) | (uint32_t) body.item[0].y, 0);
+        do_syscall(1, (uint64_t) "w2: table rect x/y/w=0x",
+                   ((uint64_t) (uint32_t) body.item[1].x << 32) | ((uint64_t) (uint32_t) body.item[1].y << 16)
+                       | body.item[1].width, 0);
+        do_syscall(1, (uint64_t) "w2: tree visible rows=0x", (uint64_t) g_w2_tree.visible_count, 0);
+        do_syscall(1, (uint64_t) "w2: table visible rows=0x", (uint64_t) gt_scroll_view_visible_rows(&g_w2_table.sv), 0);
+        do_syscall(1, (uint64_t) "w2: ready", 0, 0);
+
+        for (;;) {
+            int pick = gt_menu_bar_poll(&g_w2_menu);
+            if (pick != GT_MENU_NONE) {
+                do_syscall(1, (uint64_t) "w2: menu pick=0x", (uint64_t) pick, 0);
+            }
+            int ctx_pick = gt_context_menu_poll(&g_w2_ctx);
+            if (ctx_pick != GT_MENU_NONE) {
+                do_syscall(1, (uint64_t) "w2: context pick=0x", (uint64_t) ctx_pick, 0);
+            }
+            if (!gt_context_menu_is_open(&g_w2_ctx) && g_w2_menu.open_menu < 0) {
+                int t = gt_table_poll(&g_w2_table);
+                if (t == GT_TABLE_ROW_SELECTED) {
+                    do_syscall(1, (uint64_t) "w2: table row=0x", (uint64_t) g_w2_table.sv.selected, 0);
+                } else if (t == GT_TABLE_HEADER_CLICKED) {
+                    do_syscall(1, (uint64_t) "w2: table header=0x", (uint64_t) g_w2_table.clicked_column, 0);
+                } else if (t == GT_TABLE_SCROLLED) {
+                    do_syscall(1, (uint64_t) "w2: table first_row=0x", (uint64_t) g_w2_table.sv.first_row, 0);
+                }
+                int tr = gt_tree_view_poll(&g_w2_tree);
+                if (tr == GT_TREE_SELECTED) {
+                    do_syscall(1, (uint64_t) "w2: tree selected node=0x", (uint64_t) gt_tree_view_selected_node(&g_w2_tree), 0);
+                } else if (tr == GT_TREE_TOGGLED) {
+                    do_syscall(1, (uint64_t) "w2: tree toggled node=0x", (uint64_t) g_w2_tree.toggled_node, 0);
+                    do_syscall(1, (uint64_t) "w2: tree visible rows=0x", (uint64_t) g_w2_tree.visible_count, 0);
+                }
+            }
+            gt_input_event_t evt;
+            while (gt_read_event(win, &evt)) {
+                if (gt_scroll_view_on_event(&g_w2_table.sv, &evt)) {
+                    do_syscall(1, (uint64_t) "w2: table first_row=0x", (uint64_t) g_w2_table.sv.first_row, 0);
+                }
+            }
+            gt_sleep_ticks(1);
+        }
+    }
     if (trigger_value == 11) {
         // trigger 11 (ring3win): create/raise/move/close real windows via syscalls.
         window a;

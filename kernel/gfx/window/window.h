@@ -54,6 +54,11 @@ typedef struct {
     // once (window_fullscreen_toggle() clears `maximized` on entry
     // instead of stacking a second restore point; see its own comment).
     bool fullscreen;
+    // Faza II point 21: while batch_depth > 0, drawing into this window
+    // doesn't recomposite the screen after every call - the whole batch
+    // is composited once when it ends (window_batch()).
+    uint32_t batch_depth;
+    bool redraw_pending;
     int32_t restore_x;
     int32_t restore_y;
     uint32_t restore_width;
@@ -196,6 +201,14 @@ bool window_draw_text_ttf(int id, int32_t x, int32_t y, uint32_t pixel_size, uin
 bool window_query(int id, int32_t* body_x, int32_t* body_y, uint32_t* body_width, uint32_t* body_height);
 // Fills the background, then draws every window bottom-to-top.
 void compositor_redraw(void);
+// After drawing into window `id`: recomposite now, or once at the end of
+// its current batch.
+void window_content_changed(int id);
+// The topmost window covering screen point (x, y), or -1 (desktop).
+int window_at(int32_t x, int32_t y);
+// begin: start (nest) a batch; !begin: end one - recompositing if anything
+// was drawn during it.
+bool window_batch(int id, bool begin);
 // Writes one pixel into the compositor's off-screen backbuffer (bounds-
 // checked, out-of-range is a silent no-op) - the one seam gfx/image.c's
 // generic draw_image() needs; the backbuffer array itself and every other
