@@ -1057,6 +1057,6 @@ bool rtw89_init(void) {
     g_rtw89_our_mac[5] = (uint8_t) (r2 >> 8);
 
     g_chip_ready = true;
-    device_manager_register("Realtek RTL8852BE WiFi", DEVICE_CATEGORY_PCI, 0x10ECB852);
+    device_manager_bind(pci_node_of(bus, device, function), "Realtek RTL8852BE WiFi");
     return true;
 }

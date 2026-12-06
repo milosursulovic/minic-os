@@ -46,4 +46,8 @@ void uhci_arm_periodic(int slot, uint8_t device_addr, uint8_t endpoint, uint8_t 
 // itself. False while the TD is still in flight (don't touch it).
 bool uhci_poll_periodic(int slot, uint32_t* actual_len);
 
+// Device-manager node of the controller (-1 if not initialized) - USB
+// devices found on its ports register as its children.
+int uhci_device_node(void);
+
 #pragma GCC visibility pop

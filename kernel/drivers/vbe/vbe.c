@@ -139,7 +139,7 @@ bool vbe_init(uint32_t width, uint32_t height) {
     g_fb_height = height;
     g_fb_pitch = pitch;
     g_fb_enabled = true;
-    device_manager_register("Bochs VBE Framebuffer", DEVICE_CATEGORY_PLATFORM, 0);
+    device_manager_bind(pci_node_of(bus, device, function), "Bochs VBE framebuffer");
     return true;
 }
 

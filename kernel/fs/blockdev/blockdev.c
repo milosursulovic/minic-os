@@ -8,11 +8,25 @@
 #include "blockdev.h"
 #include "../ata/ata.h"
 #include "../nvme/nvme.h"
+#include "../../drivers/pci/pci.h"
+#include "../../drivers/device_manager/device_manager.h"
 
 static bool g_use_nvme;
 
 void blockdev_init(void) {
     g_use_nvme = nvme_init();
+    if (!g_use_nvme) {
+        // Legacy ATA PIO drives the PCI IDE controller (class 01:01)
+        // through its compatibility-mode ports - claim that node.
+        pci_enumerate();
+        int i = 0;
+        while (i < g_pci_device_count) {
+            if (g_pci_devices[i].class_code == 0x01 && g_pci_devices[i].subclass == 0x01) {
+                device_manager_bind(g_pci_devices[i].node, "ATA PIO (legacy IDE)");
+            }
+            i = i + 1;
+        }
+    }
 }
 
 // Logical device -> NVMe namespace (1-based) or legacy ATA drive index

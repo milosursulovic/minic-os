@@ -297,6 +297,8 @@ int xhci_port_count(void) {
     return g_max_ports;
 }
 
+static int g_xhci_node = -1;
+
 bool xhci_init(void) {
     uint8_t bus, device, function;
     if (!find_xhci_controller(&bus, &device, &function)) {
@@ -388,7 +390,8 @@ bool xhci_init(void) {
         return false;
     }
 
-    device_manager_register("xHCI Controller", DEVICE_CATEGORY_PCI, 0);
+    g_xhci_node = pci_node_of(bus, device, function);
+    device_manager_bind(g_xhci_node, "xHCI USB 3 controller");
     return true;
 }
 
@@ -697,4 +700,8 @@ bool xhci_poll_periodic(int slot, uint32_t* actual_len) {
     *actual_len = g_periodic_actual_len[slot];
     requeue_normal(slot);
     return true;
+}
+
+int xhci_device_node(void) {
+    return g_xhci_node;
 }

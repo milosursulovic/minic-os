@@ -41,43 +41,70 @@ void cmd_pci(void) {
     }
 }
 
-// Real Device Manager registry (kernel/drivers/device_manager/) - a
-// device appears here the moment its driver actually initializes, not
-// before, since every driver in this kernel is lazily initialized on
-// demand from a shell command (mouse/pci/fb/nic), not eagerly at boot.
-void cmd_devices(void) {
+static const char* category_label(int category) {
+    if (category == DEVICE_CATEGORY_PCI) {
+        return " [PCI]";
+    }
+    if (category == DEVICE_CATEGORY_PLATFORM) {
+        return " [PLATFORM]";
+    }
+    if (category == DEVICE_CATEGORY_INPUT) {
+        return " [INPUT]";
+    }
+    if (category == DEVICE_CATEGORY_BUS) {
+        return " [BUS]";
+    }
+    if (category == DEVICE_CATEGORY_USB) {
+        return " [USB]";
+    }
+    if (category == DEVICE_CATEGORY_CPU) {
+        return " [CPU]";
+    }
+    return " [?]";
+}
+
+static void print_device_subtree(int parent, int depth) {
     int i = 0;
-    int shown = 0;
     while (i < MAX_DEVICES) {
+        int node_parent;
+        char driver[DEVICE_DRIVER_NAME_MAX];
         char name[32];
         int category;
         uint32_t info;
-        if (device_manager_get(i, name, &category, &info)) {
+        if (device_manager_node(i, &node_parent, driver) && node_parent == parent
+            && device_manager_get(i, name, &category, &info)) {
+            int d = 0;
+            while (d < depth) {
+                vga_print("  ");
+                serial_print("  ");
+                d = d + 1;
+            }
             vga_print(name);
             serial_print(name);
-            if (category == DEVICE_CATEGORY_PCI) {
-                vga_print(" [PCI]");
-                serial_print(" [PCI]");
-            } else if (category == DEVICE_CATEGORY_PLATFORM) {
-                vga_print(" [PLATFORM]");
-                serial_print(" [PLATFORM]");
-            } else if (category == DEVICE_CATEGORY_INPUT) {
-                vga_print(" [INPUT]");
-                serial_print(" [INPUT]");
-            }
+            vga_print(category_label(category));
+            serial_print(category_label(category));
             vga_print(" info=0x");
             serial_print(" info=0x");
             print_hex((uint64_t) info);
-            vga_print("  ");
-            serial_print("  ");
-            shown = shown + 1;
+            if (driver[0] != '\0') {
+                vga_print(" -> ");
+                serial_print(" -> ");
+                vga_print(driver);
+                serial_print(driver);
+            }
+            vga_print("\n");
+            serial_print("\n");
+            print_device_subtree(i, depth + 1);
         }
         i = i + 1;
     }
-    if (shown == 0) {
-        vga_print("(no devices registered yet)");
-        serial_print("(no devices registered yet)");
-    }
+}
+
+// The device tree (kernel/drivers/device_manager): bus nodes at the
+// root, each device under the bus or controller it was found on, with
+// the driver that claimed it.
+void cmd_devices(void) {
+    print_device_subtree(-1, 0);
 }
 
 void cmd_nic(void) {

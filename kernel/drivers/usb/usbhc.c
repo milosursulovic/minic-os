@@ -85,3 +85,7 @@ bool usbhc_poll_periodic(int slot, uint32_t* actual_len) {
     }
     return uhci_poll_periodic(slot, actual_len);
 }
+
+int usbhc_controller_node(bool is_xhci) {
+    return is_xhci ? xhci_device_node() : uhci_device_node();
+}

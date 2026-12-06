@@ -261,7 +261,7 @@ bool nvme_init(void) {
         return false;
     }
 
-    device_manager_register("NVMe SSD", DEVICE_CATEGORY_PCI, ((uint32_t) vendor_id << 16) | device_id);
+    device_manager_bind(pci_node_of(bus, device, function), "NVMe SSD");
     return true;
 }
 

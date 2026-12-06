@@ -43,12 +43,16 @@ static void classify_and_arm(usbhc_device_info* info) {
         g_usb_mouse_y = 300;
         g_usb_mouse_present = true;
         usbhc_arm_periodic(0, &g_mouse_dev, g_mouse_buf);
-        device_manager_register("USB Mouse", DEVICE_CATEGORY_INPUT, (uint32_t) info->vendor_id << 16 | info->product_id);
+        device_manager_register_child("USB Mouse", DEVICE_CATEGORY_INPUT,
+                                      (uint32_t) info->vendor_id << 16 | info->product_id,
+                                      usbhc_controller_node(info->is_xhci));
     } else if (as_keyboard && !g_usb_keyboard_present) {
         g_kbd_dev = *info;
         g_usb_keyboard_present = true;
         usbhc_arm_periodic(1, &g_kbd_dev, g_kbd_buf);
-        device_manager_register("USB Keyboard", DEVICE_CATEGORY_INPUT, (uint32_t) info->vendor_id << 16 | info->product_id);
+        device_manager_register_child("USB Keyboard", DEVICE_CATEGORY_INPUT,
+                                      (uint32_t) info->vendor_id << 16 | info->product_id,
+                                      usbhc_controller_node(info->is_xhci));
     }
 }
 

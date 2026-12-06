@@ -99,7 +99,7 @@ static void pci_record_device(uint8_t bus, uint8_t device, uint8_t function) {
     pos = pos + 1;
     append_decimal(name, &pos, function);
     name[pos] = '\0';
-    device_manager_register(name, DEVICE_CATEGORY_PCI, ((uint32_t) vendor_id << 16) | device_id);
+    g_pci_devices[i].node = device_manager_register(name, DEVICE_CATEGORY_PCI, ((uint32_t) vendor_id << 16) | device_id);
 }
 
 // No separate "present" bit - vendor ID 0xFFFF means no device.
@@ -131,4 +131,17 @@ void pci_enumerate(void) {
         pci_check_device(0, (uint8_t) device);
         device = device + 1;
     }
+}
+
+int pci_node_of(uint8_t bus, uint8_t device, uint8_t function) {
+    pci_enumerate();
+    int i = 0;
+    while (i < g_pci_device_count) {
+        if (g_pci_devices[i].bus == bus && g_pci_devices[i].device == device
+            && g_pci_devices[i].function == function) {
+            return g_pci_devices[i].node;
+        }
+        i = i + 1;
+    }
+    return -1;
 }

@@ -17,6 +17,7 @@
 // need a real iterative debug pass (a wrong bit can hang a transfer or
 // the whole controller).
 
+#include "../device_manager/device_manager.h"
 #include "uhci.h"
 #include "../io/io.h"
 #include "../pci/pci.h"
@@ -158,6 +159,8 @@ static void bounded_spin(uint32_t iterations) {
     }
 }
 
+static int g_uhci_node = -1;
+
 bool uhci_init(void) {
     uint8_t bus, device, function;
     if (!find_uhci_controller(&bus, &device, &function)) {
@@ -201,6 +204,8 @@ bool uhci_init(void) {
         return false;  // failed to actually start - honest failure, not silently "present"
     }
     g_present = true;
+    g_uhci_node = pci_node_of(bus, device, function);
+    device_manager_bind(g_uhci_node, "UHCI USB 1.1 controller");
     return true;
 }
 
@@ -455,4 +460,8 @@ bool uhci_poll_periodic(int slot, uint32_t* actual_len) {
     g_periodic_toggle[slot] = (uint8_t) (g_periodic_toggle[slot] ^ 1);
     rearm_from_cache(slot);
     return true;
+}
+
+int uhci_device_node(void) {
+    return g_uhci_node;
 }

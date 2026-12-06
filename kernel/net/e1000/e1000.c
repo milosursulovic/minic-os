@@ -65,11 +65,9 @@ bool e1000_init(void) {
         page = page + 1;
     }
     g_e1000_mmio_base = E1000_MMIO_VADDR;
-    // A separate entry from PCI's own generic "PCI N.M" slot entry for
-    // this same physical card - one says "a PCI slot has something in
-    // it", this says "a driver actually recognized and claimed it",
-    // matching the roadmap's own nested PCI/NIC diagram.
-    device_manager_register("Intel e1000 NIC", DEVICE_CATEGORY_PCI, 0);
+    // Claims the PCI function pci_enumerate() already registered,
+    // rather than a second entry for the same card.
+    device_manager_bind(pci_node_of(E1000_BUS, E1000_DEVICE, E1000_FUNCTION), "Intel e1000 NIC");
     return true;
 }
 

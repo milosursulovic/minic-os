@@ -36,6 +36,7 @@
 #include "kernel/drivers/io_port_range/io_port_range.h"
 #include "shell/shell/shell.h"
 #include "shell/editor/editor.h"
+#include "kernel/lib/strings.h"
 
 #pragma GCC visibility push(hidden)
 extern uint8_t g_test_prog_start;
@@ -54,6 +55,17 @@ extern uint8_t g_net_service_prog_start;
 extern uint8_t g_net_service_prog_end;
 #pragma GCC visibility pop
 
+// "CPU " + 3 -> "CPU 3" (device-manager node names).
+static void numbered_name(char* out, const char* prefix, int n) {
+    int i = 0;
+    while (prefix[i] != '\0') {
+        out[i] = prefix[i];
+        i = i + 1;
+    }
+    int len = format_decimal((uint64_t) n, (uint8_t*) &out[i]);
+    out[i + len] = '\0';
+}
+
 void _start(void) {
     volatile vga_char* vga = (volatile vga_char*) 0xB8000;
     const char* message = "Hello from a C kernel!";
@@ -71,6 +83,7 @@ void _start(void) {
     vga_update_cursor(g_vga_cursor);
     init_scancode_table();
     users_init();
+    device_manager_init();
     device_manager_register("PS/2 Keyboard", DEVICE_CATEGORY_INPUT, 1);
     // RTC has no init function at all (kernel/drivers/rtc/rtc.c only ever
     // reads on demand) - registered as an assumed-always-present
@@ -88,9 +101,21 @@ void _start(void) {
     // interrupt controllers, power-management ports) - after paging is
     // up, since tables above the identity map get mapped on demand.
     if (acpi_init()) {
-        device_manager_register("ACPI", DEVICE_CATEGORY_PLATFORM, (uint32_t) g_acpi.cpu_count);
-        if (g_acpi.ioapic_count > 0) {
-            device_manager_register("I/O APIC", DEVICE_CATEGORY_PLATFORM, g_acpi.ioapics[0].address);
+        int acpi_node = device_manager_register("ACPI", DEVICE_CATEGORY_PLATFORM, (uint32_t) g_acpi.cpu_count);
+        device_manager_bind(acpi_node, "ACPI tables");
+        char node_name[24];
+        int c = 0;
+        while (c < g_acpi.cpu_count) {
+            numbered_name(node_name, "CPU ", c);
+            device_manager_register_child(node_name, DEVICE_CATEGORY_CPU, g_acpi.cpus[c].apic_id, acpi_node);
+            c = c + 1;
+        }
+        int io = 0;
+        while (io < g_acpi.ioapic_count) {
+            numbered_name(node_name, "I/O APIC ", io);
+            device_manager_register_child(node_name, DEVICE_CATEGORY_PLATFORM, g_acpi.ioapics[io].address,
+                                          acpi_node);
+            io = io + 1;
         }
     }
 

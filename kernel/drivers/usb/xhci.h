@@ -48,4 +48,7 @@ void xhci_arm_periodic(int slot, const usb_device_info* dev, uint8_t* buf);
 // uhci_poll_periodic().
 bool xhci_poll_periodic(int slot, uint32_t* actual_len);
 
+// Device-manager node of the controller (-1 if not initialized).
+int xhci_device_node(void);
+
 #pragma GCC visibility pop

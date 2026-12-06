@@ -45,4 +45,7 @@ bool usbhc_enumerate_next(usbhc_device_info* out);
 void usbhc_arm_periodic(int slot, const usbhc_device_info* dev, uint8_t* buf);
 bool usbhc_poll_periodic(int slot, uint32_t* actual_len);
 
+// Device-manager node of the controller a device was found on.
+int usbhc_controller_node(bool is_xhci);
+
 #pragma GCC visibility pop
