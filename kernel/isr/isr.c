@@ -563,6 +563,9 @@ void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip,
         bkl_exit(bkl_enter());
         return;
     }
+    if (vector == LAPIC_TIMER_VECTOR && smp_timer_tick_entry()) {
+        return;
+    }
     bool took = bkl_enter();
     interrupt_handler_locked(vector, error_code, saved_rip, saved_cs);
     bkl_exit(took);

@@ -319,5 +319,10 @@ void _start(void) {
 
             last_rendered_ticks = current_ticks;
         }
+
+        // Poll at the timer's rate, not flat out: a spinning loop kept a
+        // whole CPU busy (and, under SMP, kept taking the big kernel lock
+        // on every syscall) for a UI that only needs ~100 checks/second.
+        gt_sleep_ticks(1);
     }
 }

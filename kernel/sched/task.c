@@ -469,6 +469,10 @@ void task2_entry(void) {
 void task3_entry(void) {
     for (;;) {
         g_task3_ticks = g_task3_ticks + 1;
+        // Still never yields (it's the preemption demo), but a kernel
+        // loop holding the big kernel lock must offer it: otherwise the
+        // other CPUs' syscalls each wait up to a whole timer tick.
+        bkl_yield_point();
     }
 }
 

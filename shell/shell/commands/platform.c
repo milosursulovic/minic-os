@@ -104,4 +104,20 @@ void cmd_smp(void) {
         }
         i = i + 1;
     }
+    // Every live task: where it may run, where it is, and the timer
+    // ticks it has used - shows what keeps a CPU busy.
+    int t = 0;
+    while (t < g_task_count) {
+        task* k = &g_tasks[t];
+        if (k->used) {
+            out_hex("smp: task ", (uint64_t) t);
+            out_hex(" proc=", (uint64_t) (int64_t) k->process_index);
+            out_hex(" affinity=", k->affinity & g_online_cpu_mask);
+            out_hex(" on_cpu=", (uint64_t) (int64_t) k->on_cpu);
+            out_hex(" blocked=", k->blocked);
+            out_hex(" ticks_run=", k->ticks_run);
+            out("\n");
+        }
+        t = t + 1;
+    }
 }

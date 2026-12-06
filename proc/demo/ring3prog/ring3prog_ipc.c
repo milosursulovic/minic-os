@@ -35,7 +35,7 @@ static void aio_sync_reader_entry(void) {
 // the always-busy demo task3) keep it saturated, which would measure them
 // rather than the APs.
 #define SMP_WORKERS 3
-#define SMP_WORK_ITERATIONS 6000000
+#define SMP_PHASE_TICKS 200
 
 static volatile int g_smp_next_id;
 static volatile uint32_t g_smp_mask[SMP_WORKERS];
@@ -57,52 +57,84 @@ static void smp_note_cpu(int id) {
 
 // Pins itself to its mask, then burns a fixed amount of pure user-mode
 // work, sampling which CPU it's on as it goes.
+static volatile bool g_smp_stop;
+static volatile bool g_smp_go;
+static volatile uint64_t g_smp_iterations[SMP_WORKERS];
+
+// Pins itself to its mask, waits for the start signal, then burns pure
+// user-mode work until told to stop, counting iterations and sampling
+// which CPU it's on now and then (each sample is a syscall, which can
+// wait on the big kernel lock - so only a handful).
 static void smp_worker_entry(void) {
     int id = __atomic_fetch_add(&g_smp_next_id, 1, __ATOMIC_SEQ_CST);
     gt_thread_set_affinity(GT_THREAD_SELF, g_smp_mask[id]);
     g_smp_cpu_lo[id] = 99;
     g_smp_cpu_hi[id] = -1;
+    while (!g_smp_go) {
+    }
     uint64_t x = (uint64_t) id + 1;
     uint64_t i = 0;
-    while (i < SMP_WORK_ITERATIONS) {
+    while (!g_smp_stop) {
         x = x * 6364136223846793005ULL + 1442695040888963407ULL;
-        if ((i & 0x3FFFF) == 0) {
+        if ((i & 0xFFFFFF) == 0) {
             smp_note_cpu(id);
         }
         i = i + 1;
     }
     smp_note_cpu(id);
     g_smp_sink[id] = x;
+    g_smp_iterations[id] = i;
     gt_thread_exit();
 }
 
-// Elapsed timer ticks for SMP_WORKERS workers with the given masks.
+// CPU time (timer ticks charged) the last phase's workers used in total,
+// and the wall time it ran for.
+static uint64_t g_smp_cpu_ticks;
+static uint64_t g_smp_wall_ticks;
+
+// Waits by polling the tick count: the worker thread handles fill this
+// process's small handle table, so a Timer-based sleep can't be had.
+static void smp_wait_ticks(uint64_t ticks) {
+    uint64_t start = gt_get_ticks();
+    while (gt_get_ticks() - start < ticks) {
+    }
+}
+
+// Runs SMP_WORKERS workers with the given masks for SMP_PHASE_TICKS;
+// returns the iterations they completed in total. The caller stays on
+// CPU 0, out of the workers' way.
 static uint64_t smp_run_phase(const uint32_t* masks) {
     g_smp_next_id = 0;
+    g_smp_stop = false;
+    g_smp_go = false;
     int w = 0;
     while (w < SMP_WORKERS) {
         g_smp_mask[w] = masks[w];
         w = w + 1;
     }
     int handles[SMP_WORKERS];
-    uint64_t start = gt_get_ticks();
     w = 0;
     while (w < SMP_WORKERS) {
         handles[w] = gt_thread_create((uint64_t) &smp_worker_entry);
         w = w + 1;
     }
+    smp_wait_ticks(5);  // let them all reach their CPUs first
+    uint64_t start = gt_get_ticks();
+    g_smp_go = true;
+    smp_wait_ticks(SMP_PHASE_TICKS);
+    g_smp_stop = true;
+    g_smp_wall_ticks = gt_get_ticks() - start;
+    uint64_t total = 0;
+    g_smp_cpu_ticks = 0;
     w = 0;
     while (w < SMP_WORKERS) {
         gt_thread_join(handles[w]);
-        w = w + 1;
-    }
-    uint64_t elapsed = gt_get_ticks() - start;
-    w = 0;
-    while (w < SMP_WORKERS) {
+        total = total + g_smp_iterations[w];
+        g_smp_cpu_ticks = g_smp_cpu_ticks + gt_thread_query(handles[w], GT_THREAD_TICKS_RUN);
         gt_handle_close(handles[w]);  // the process handle table is small
         w = w + 1;
     }
-    return elapsed;
+    return total;
 }
 
 // Starts on CPU 2, moves itself to CPU 3 mid-run.
@@ -500,31 +532,35 @@ bool run_trigger_ipc(uint64_t trigger_value) {
                 spread[k] = 1u << (k + 1);
                 k = k + 1;
             }
-            uint64_t packed_ticks = smp_run_phase(packed);
+            gt_thread_set_affinity(GT_THREAD_SELF, 1u << 0);
+            uint64_t packed_work = smp_run_phase(packed);
+            uint64_t packed_cpu = g_smp_cpu_ticks * 10 / (g_smp_wall_ticks ? g_smp_wall_ticks : 1);
             bool packed_ok = true;
             int w = 0;
             while (w < SMP_WORKERS) {
                 packed_ok = packed_ok && g_smp_cpu_lo[w] == 1 && g_smp_cpu_hi[w] == 1;
                 w = w + 1;
             }
-            uint64_t spread_ticks = smp_run_phase(spread);
+            uint64_t spread_work = smp_run_phase(spread);
+            uint64_t spread_cpu = g_smp_cpu_ticks * 10 / (g_smp_wall_ticks ? g_smp_wall_ticks : 1);
             uint64_t spread_cpus_seen = 0;
             bool spread_ok = true;
             w = 0;
             while (w < SMP_WORKERS) {
-                int expected = g_smp_cpu_lo[w];
                 // Worker ids are claimed in start order: worker w pinned
                 // itself to spread[w] = CPU w + 1.
                 spread_ok = spread_ok && g_smp_cpu_lo[w] == w + 1 && g_smp_cpu_hi[w] == w + 1;
-                spread_cpus_seen = spread_cpus_seen | (1u << (expected & 31));
+                spread_cpus_seen = spread_cpus_seen | (1u << (g_smp_cpu_lo[w] & 31));
                 w = w + 1;
             }
             do_syscall(1, (uint64_t) "smp: packed on CPU1 only=0x", (uint64_t) packed_ok, 0);
             do_syscall(1, (uint64_t) "smp: spread each on own CPU=0x", (uint64_t) spread_ok, 0);
             do_syscall(1, (uint64_t) "smp: spread CPUs seen mask=0x", spread_cpus_seen, 0);
-            do_syscall(1, (uint64_t) "smp: packed ticks=0x", packed_ticks, 0);
-            do_syscall(1, (uint64_t) "smp: spread ticks=0x", spread_ticks, 0);
-            do_syscall(1, (uint64_t) "smp: speedup x10=0x", spread_ticks ? packed_ticks * 10 / spread_ticks : 0, 0);
+            // Same wall time, so total work done is the throughput.
+            do_syscall(1, (uint64_t) "smp: speedup x10=0x", packed_work ? spread_work * 10 / packed_work : 0, 0);
+            // Workers' CPU time / wall time = CPUs they really had at once.
+            do_syscall(1, (uint64_t) "smp: packed CPUs in use x10=0x", packed_cpu, 0);
+            do_syscall(1, (uint64_t) "smp: spread CPUs in use x10=0x", spread_cpu, 0);
 
             int m = gt_thread_create((uint64_t) &smp_migrate_entry);
             gt_thread_join(m);

@@ -64,7 +64,9 @@ int smp_init(void);
 bool bkl_enter(void);
 void bkl_exit(bool took);
 // If another CPU is waiting for the BKL, hand it over and wait for it
-// back. Called from yield() with the lock held.
+// back. Needs the lock held. yield() calls it; so must any kernel loop
+// that runs long without yielding, or every other CPU's syscalls and
+// interrupts wait for this CPU's next timer tick.
 void bkl_yield_point(void);
 // hlt without holding the BKL (the shell's and the AP idle loops).
 void cpu_idle_halt(void);
@@ -87,5 +89,11 @@ bool smp_handle_sync_ipi(void);
 void smp_set_rsp0(uint64_t rsp0);
 // The LAPIC timer tick on an AP (scheduler preemption there).
 void smp_timer_tick(void);
+// An AP's LAPIC timer interrupt, from interrupt_handler(). When it
+// interrupted code that doesn't hold the BKL (user code, idle), it never
+// waits for the lock: if the lock is busy the tick is only charged, and
+// preemption happens on a later tick. Returns false if it interrupted
+// kernel code (the caller then handles it the normal, locked way).
+bool smp_timer_tick_entry(void);
 
 #pragma GCC visibility pop

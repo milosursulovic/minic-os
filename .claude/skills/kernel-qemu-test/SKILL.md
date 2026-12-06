@@ -46,8 +46,9 @@ chipset's built-in AHCI controller instead of legacy IDE (kernel/fs/ahci,
 DMA) - `devices` then shows them as `SATA disk 0..2` under
 `AHCI SATA controller`. The default (i440fx) machine exercises ATA PIO.
 
-SMP: add `-accel tcg,thread=multi -smp 4` (multi-threaded TCG - real
-parallel vCPUs; KVM isn't usable from this WSL user). Serial prints
+SMP: add `-enable-kvm -cpu host -smp 4` (fastest - the WSL user is in
+the `kvm` group since 2026-12-06), or `-accel tcg,thread=multi -smp 4`
+(multi-threaded TCG, still real parallel vCPUs). Serial prints
 `smp: cpus online=0x4`; `smp` shows per-CPU state, `ring3smp` runs the
 affinity/speedup/TLB-shootdown/cross-CPU-exit checks. CPU 0 is always
 saturated by the demo kernel tasks (task1-3, proc_a/b are pinned there),

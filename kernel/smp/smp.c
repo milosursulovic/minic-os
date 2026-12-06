@@ -200,6 +200,51 @@ bool bkl_enter(void) {
     return true;
 }
 
+// Takes the lock only if it's free right now - never spins.
+static bool bkl_try_enter(cpu_state* c) {
+    uint32_t serving = __atomic_load_n(&g_bkl_now_serving, __ATOMIC_ACQUIRE);
+    uint32_t expected = serving;
+    if (!__atomic_compare_exchange_n(&g_bkl_next_ticket, &expected, serving + 1, false, __ATOMIC_ACQ_REL,
+                                     __ATOMIC_RELAXED)) {
+        return false;
+    }
+    c->holds_bkl = true;
+    return true;
+}
+
+bool smp_timer_tick_entry(void) {
+    uint64_t flags = disable_interrupts();
+    cpu_state* c = &g_cpus[cpu_index()];
+    if (c->holds_bkl) {
+        restore_interrupts(flags);
+        return false;  // interrupted kernel code: the caller's normal path
+    }
+    if (bkl_try_enter(c)) {
+        int current = c->current_task;
+        if (current >= 0 && !g_tasks[current].used) {
+            yield();  // killed meanwhile - never back into it
+        }
+        smp_timer_tick();
+        c = &g_cpus[cpu_index()];
+        c->holds_bkl = false;
+        bkl_release();
+        restore_interrupts(flags);
+        return true;
+    }
+    // Lock busy: charge the tick and leave - this CPU's user code keeps
+    // running instead of stalling until the holder is done. The fields
+    // touched belong to the task running here, which nothing else
+    // changes while it runs.
+    lapic_eoi();
+    c->timer_ticks = c->timer_ticks + 1;
+    int current = c->current_task;
+    if (current >= 0) {
+        g_tasks[current].ticks_run = g_tasks[current].ticks_run + 1;
+    }
+    restore_interrupts(flags);
+    return true;
+}
+
 void bkl_exit(bool took) {
     if (!took) {
         return;
@@ -216,11 +261,16 @@ void bkl_yield_point(void) {
     if (next - serving <= 1) {
         return;  // nobody waiting
     }
+    // Interrupts off across the hand-over: an interrupt between the
+    // release and our own new ticket being served would take a ticket
+    // behind ours on this same CPU and spin forever.
+    uint64_t flags = disable_interrupts();
     cpu_state* c = &g_cpus[cpu_index()];
     c->holds_bkl = false;
     bkl_release();
     bkl_spin(c);
     c->holds_bkl = true;
+    restore_interrupts(flags);
 }
 
 void cpu_idle_halt(void) {

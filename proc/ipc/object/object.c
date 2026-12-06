@@ -2,6 +2,9 @@
 // code only ever sees a small integer handle, never a raw object index.
 
 #include "object.h"
+#include "../timer/timer.h"
+#include "../event/event.h"
+#include "../mutex/mutex.h"
 
 kernel_object g_objects[OBJECT_SLOTS];
 int g_object_count;
@@ -47,6 +50,19 @@ int alloc_object(int type, int data_index) {
 
 void free_object(int object_index) {
     uint64_t saved_flags = disable_interrupts();
+    // A Timer/Event/Mutex object owns a slot in its own fixed table -
+    // give it back. Real bug found 2026-12-06: these slots were never
+    // released, so after TIMER_SLOTS (8) timers had ever been created,
+    // every timer_create() in the system failed and gt_sleep_ticks()
+    // silently stopped sleeping (same for events and mutexes).
+    kernel_object* obj = &g_objects[object_index];
+    if (obj->type == OBJ_TIMER && obj->data_index >= 0 && obj->data_index < TIMER_SLOTS) {
+        g_timers[obj->data_index].used = false;
+    } else if (obj->type == OBJ_EVENT && obj->data_index >= 0 && obj->data_index < EVENT_SLOTS) {
+        g_events[obj->data_index].used = false;
+    } else if (obj->type == OBJ_MUTEX && obj->data_index >= 0 && obj->data_index < MUTEX_SLOTS) {
+        g_mutexes[obj->data_index].used = false;
+    }
     g_objects[object_index].used = false;
     g_object_count = g_object_count - 1;
     restore_interrupts(saved_flags);
