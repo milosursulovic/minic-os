@@ -1,3 +1,4 @@
+#include "../../gfx/ttf/ttf.h"
 #include "window.h"
 #include "../../gfx/window/window.h"
 #include "../../drivers/mouse/mouse.h"
@@ -29,6 +30,15 @@ typedef struct __attribute__((packed)) {
     uint32_t bg_color;
     char* text;
 } window_draw_text_args;
+
+typedef struct __attribute__((packed)) {
+    int id;
+    int32_t x;
+    int32_t y;
+    uint32_t pixel_size;
+    uint32_t color;
+    const char* text;
+} window_draw_text_ttf_args;
 
 typedef struct __attribute__((packed)) {
     int32_t x;
@@ -102,6 +112,28 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             | (((uint64_t) (uint32_t) g_mouse_y & 0xFFFF) << 16)
             | ((uint64_t) g_mouse_buttons << 32);
         *result = packed;
+        return true;
+    }
+    if (num == 133) {
+        // window_draw_text_ttf(args) - Faza II point 20.
+        window_draw_text_ttf_args* args = (window_draw_text_ttf_args*) a1;
+        if (args == NULL || args->text == NULL
+            || !window_draw_text_ttf(args->id, args->x, args->y, args->pixel_size, args->color, args->text)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        compositor_redraw();
+        *result = 0;
+        return true;
+    }
+    if (num == 134) {
+        // text_measure(pixel_size, text) -> (line height << 32) | width.
+        const char* text = (const char*) a2;
+        if (text == NULL || a1 < 6 || a1 > 200) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        *result = ((uint64_t) ttf_line_height((uint32_t) a1) << 32) | ttf_text_width(text, (uint32_t) a1);
         return true;
     }
     if (num == 32) {

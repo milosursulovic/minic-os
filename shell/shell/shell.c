@@ -20,6 +20,7 @@
 #include "commands/fs.h"
 #include "commands/ext2check.h"
 #include "commands/platform.h"
+#include "commands/fonttest.h"
 #include "commands/hardware.h"
 #include "commands/service.h"
 #include "commands/gui.h"
@@ -153,7 +154,7 @@ bool split_two_args(char* args, char* first_out, char** second_out) {
 // kernel/gfx/cursor_image.h documents for g_cursor_image.pixels). Fixed
 // the same way: assign every pointer at runtime instead (real `lea`/`mov`
 // instructions, which -fPIC handles fine), lazily on first use.
-#define SHELL_COMMAND_COUNT 122
+#define SHELL_COMMAND_COUNT 124
 static const char* g_shell_commands[SHELL_COMMAND_COUNT];
 static bool g_shell_commands_initialized;
 
@@ -230,6 +231,8 @@ static void shell_commands_init(void) {
     g_shell_commands[119] = "acpi";
     g_shell_commands[120] = "smp";
     g_shell_commands[121] = "ring3smp";
+    g_shell_commands[122] = "fonttest";
+    g_shell_commands[123] = "fontdemo";
     g_shell_commands_initialized = true;
 }
 
@@ -651,6 +654,10 @@ void run_command(void) {
         cmd_tcp();
     } else if (starts_with(g_line_buffer, "echo ")) {
         cmd_echo();
+    } else if (streq(g_line_buffer, "fontdemo")) {
+        cmd_fontdemo();
+    } else if (streq(g_line_buffer, "fonttest")) {
+        cmd_fonttest();
     } else if (streq(g_line_buffer, "smp")) {
         cmd_smp();
     } else if (streq(g_line_buffer, "ring3smp")) {

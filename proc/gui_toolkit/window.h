@@ -161,3 +161,39 @@ static __attribute__((unused)) bool gt_read_event(int window_id, gt_input_event_
 static __attribute__((unused)) bool gt_window_draw_wallpaper(int window_id) {
     return gt_syscall(94, (uint64_t) window_id, 0, 0) != 0;
 }
+
+// Anti-aliased TrueType text (Faza II point 20) - UTF-8, any size from 6
+// to 200 pixels per em, blended over the window's existing content.
+// (x, y) is the top-left of the first line's box; '\n' breaks lines.
+typedef struct __attribute__((packed)) {
+    int id;
+    int32_t x;
+    int32_t y;
+    uint32_t pixel_size;
+    uint32_t color;
+    const char* text;
+} gt_window_draw_text_ttf_args;
+
+static __attribute__((unused)) bool gt_window_draw_text_ttf(int id, int32_t x, int32_t y, uint32_t pixel_size,
+                                                            uint32_t color, const char* text) {
+    gt_window_draw_text_ttf_args args;
+    args.id = id;
+    args.x = x;
+    args.y = y;
+    args.pixel_size = pixel_size;
+    args.color = color;
+    args.text = text;
+    return gt_syscall(133, (uint64_t) &args, 0, 0) == 0;
+}
+
+// Width in pixels of `text` at pixel_size, and the font's line height.
+static __attribute__((unused)) bool gt_text_measure(uint32_t pixel_size, const char* text, uint32_t* width_out,
+                                                    uint32_t* line_height_out) {
+    uint64_t r = gt_syscall(134, pixel_size, (uint64_t) text, 0);
+    if (r == (uint64_t) -1) {
+        return false;
+    }
+    *width_out = (uint32_t) r;
+    *line_height_out = (uint32_t) (r >> 32);
+    return true;
+}

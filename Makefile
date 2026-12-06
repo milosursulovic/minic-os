@@ -307,7 +307,11 @@ $(BUILD_DIR)/kernel/gfx/png/wallpaper_blob.o: kernel/gfx/png/wallpaper_blob.s as
 	@mkdir -p $(BUILD_DIR)/kernel/gfx/png
 	cd kernel/gfx/png && $(AS) --32 wallpaper_blob.s -o ../../../$@
 
-PNG_ASSET_BLOBS := $(BUILD_DIR)/kernel/gfx/png/cursor_blob.o $(BUILD_DIR)/kernel/gfx/png/png_test_stored_blob.o $(BUILD_DIR)/kernel/gfx/png/png_test_huffman_blob.o $(BUILD_DIR)/kernel/gfx/png/wallpaper_blob.o
+$(BUILD_DIR)/kernel/gfx/ttf/font_blob.o: kernel/gfx/ttf/font_blob.s assets/fonts/DejaVuSans.ttf
+	@mkdir -p $(BUILD_DIR)/kernel/gfx/ttf
+	cd kernel/gfx/ttf && $(AS) --32 font_blob.s -o ../../../$@
+
+PNG_ASSET_BLOBS := $(BUILD_DIR)/kernel/gfx/ttf/font_blob.o $(BUILD_DIR)/kernel/gfx/png/cursor_blob.o $(BUILD_DIR)/kernel/gfx/png/png_test_stored_blob.o $(BUILD_DIR)/kernel/gfx/png/png_test_huffman_blob.o $(BUILD_DIR)/kernel/gfx/png/wallpaper_blob.o
 
 # Real vendor firmware blob for the RTL8852BE WiFi chip - the one,
 # narrow, documented exception to this project's hand-written-only rule

@@ -187,6 +187,9 @@ bool window_draw_wallpaper(int id);
 // window_fill_content_rect. Single line only; unsupported characters (see
 // gfx/font.h) leave their cell untouched.
 bool window_draw_text(int id, uint32_t x, uint32_t y, const char* text, uint32_t fg, uint32_t bg);
+// Anti-aliased UTF-8 text in the system TrueType font (kernel/gfx/ttf),
+// blended over the existing content. (x, y) = top-left of the line box.
+bool window_draw_text_ttf(int id, int32_t x, int32_t y, uint32_t pixel_size, uint32_t color, const char* text);
 // Body-local origin (screen coords of body's top-left, past titlebar) +
 // body dims - matches window_fill_content_rect/window_draw_text's own
 // coordinate origin, so ring3 hit-testing needs no TITLEBAR_HEIGHT const.

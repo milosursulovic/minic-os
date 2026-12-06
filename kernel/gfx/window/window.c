@@ -11,6 +11,7 @@
 #include "../image/image.h"
 #include "../cursor_image/cursor_image.h"
 #include "../wallpaper/wallpaper.h"
+#include "../ttf/ttf.h"
 
 int g_terminal_window_id = -1;
 int g_focused_window_id = -1;
@@ -424,6 +425,67 @@ bool window_draw_text(int id, uint32_t x, uint32_t y, const char* text, uint32_t
         }
         cursor = cursor + FONT_GLYPH_WIDTH + 1;
         i = i + 1;
+    }
+    g_windows[id].has_content = true;
+    return true;
+}
+
+static uint32_t blend_channel(uint32_t fg, uint32_t bg, uint32_t alpha) {
+    return (fg * alpha + bg * (255 - alpha) + 127) / 255;
+}
+
+// Anti-aliased TrueType text (Faza II point 20): each glyph's coverage
+// is alpha-blended over whatever the content buffer already holds, so
+// text sits cleanly on any background. (x, y) is the top-left of the
+// first line box; '\n' starts a new line.
+bool window_draw_text_ttf(int id, int32_t x, int32_t y, uint32_t pixel_size, uint32_t color, const char* text) {
+    if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used || pixel_size < 6 || pixel_size > 200) {
+        return false;
+    }
+    const ttf_font* font = ttf_system_font();
+    if (font == NULL) {
+        return false;
+    }
+    int32_t body_height = (int32_t) window_body_height(&g_windows[id]);
+    int32_t width = (int32_t) g_windows[id].width;
+    int32_t ascent = (int32_t) (((int64_t) font->ascender * pixel_size + font->units_per_em - 1) / font->units_per_em);
+    int32_t baseline = y + ascent;
+    int64_t pen = (int64_t) x << 16;
+    uint32_t fr = (color >> 16) & 0xFF;
+    uint32_t fgc = (color >> 8) & 0xFF;
+    uint32_t fb = color & 0xFF;
+    while (*text != '\0') {
+        uint32_t codepoint = utf8_next(&text);
+        if (codepoint == '\n') {
+            pen = (int64_t) x << 16;
+            baseline = baseline + (int32_t) ttf_line_height(pixel_size);
+            continue;
+        }
+        uint32_t glyph = ttf_glyph_index(font, codepoint);
+        const ttf_bitmap* bm = ttf_cached_glyph(glyph, pixel_size);
+        if (bm != NULL && bm->coverage != NULL) {
+            int32_t gx = (int32_t) (pen >> 16) + bm->left;
+            int32_t gy = baseline - bm->top;
+            uint32_t row = 0;
+            while (row < bm->height) {
+                int32_t py = gy + (int32_t) row;
+                uint32_t col = 0;
+                while (col < bm->width && py >= 0 && py < body_height) {
+                    int32_t px = gx + (int32_t) col;
+                    uint32_t alpha = bm->coverage[row * bm->width + col];
+                    if (alpha != 0 && px >= 0 && px < width) {
+                        uint32_t* dst = &g_window_content[id][py * WINDOW_CONTENT_MAX_WIDTH + px];
+                        uint32_t bg = *dst;
+                        *dst = (blend_channel(fr, (bg >> 16) & 0xFF, alpha) << 16)
+                            | (blend_channel(fgc, (bg >> 8) & 0xFF, alpha) << 8)
+                            | blend_channel(fb, bg & 0xFF, alpha);
+                    }
+                    col = col + 1;
+                }
+                row = row + 1;
+            }
+        }
+        pen = pen + (((int64_t) ttf_advance_width(font, glyph) * pixel_size) << 16) / font->units_per_em;
     }
     g_windows[id].has_content = true;
     return true;
