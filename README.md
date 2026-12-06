@@ -120,11 +120,13 @@ a real bootloader in front of the same `kernel.elf`. Since the kernel is
 already multiboot1-compliant, GRUB2 chainloads it directly, no
 kernel-side changes needed.
 
-`./build.sh iso` needs `grub-mkrescue`/`xorriso`/`mtools`
+`./build.sh disk` needs `mkfs.vfat`/`mtools`/`mke2fs` (`sudo apt install
+dosfstools mtools e2fsprogs`). `./build.sh iso` needs `grub-mkrescue`/`xorriso`/`mtools`
 (`sudo apt install grub-pc-bin grub-common xorriso mtools`). For
 VirtualBox: create a VM (type "Other", 64-bit, no EFI), enable PAE/NX in
 Processor settings, attach `minic-os.iso` as the optical drive and
-(optionally) `disk.img`/`fat32.img` as plain IDE disks, and boot -
+(optionally) `disk.img`/`fat32.img`/`ext2.img` as plain IDE disks (`ext2.img`
+on the secondary channel), and boot -
 verified working. Real hardware boots the same ISO from a USB stick;
 `scripts/hw-info.sh`/`.ps1` help debug anything that looks
 hardware-specific (a real VBE/DISPI false-positive-on-real-GPU bug was

@@ -373,21 +373,45 @@ fat32.img:
 	mmd -i fat32.img ::testdir
 	mcopy -i fat32.img $(FAT32_SEED_DIR)/hello.txt ::hello.txt
 
-.PHONY: disk fat32disk
+# Faza I point 6: a real ext2 volume for kernel/fs/ext2 (ATA drive 2 =
+# secondary master), made and seeded by the host's own mke2fs (e2fsprogs)
+# - the kernel's hand-written driver reads a filesystem it didn't create,
+# and `e2fsck -fn ext2.img` afterwards checks what it wrote.
+#   16MB, 1K blocks = 2 block groups; big.txt (25000 x 12-byte
+#   "line NNNNNN" lines = 300000 bytes) needs double-indirect blocks.
+EXT2_SEED_DIR := $(BUILD_DIR)/ext2_seed
+
+ext2.img:
+	rm -rf $(EXT2_SEED_DIR)
+	@mkdir -p $(EXT2_SEED_DIR)/docs
+	printf 'hello from a real ext2 volume, created by mke2fs' > $(EXT2_SEED_DIR)/hello.txt
+	printf 'nested file in docs/' > $(EXT2_SEED_DIR)/docs/readme.txt
+	seq -f 'line %06g' 1 25000 > $(EXT2_SEED_DIR)/big.txt
+	printf 'long name' > $(EXT2_SEED_DIR)/a-rather-long-file-name.txt
+	rm -f ext2.img
+	mke2fs -q -t ext2 -b 1024 -L MINICEXT2 -E root_owner=0:0 -d $(EXT2_SEED_DIR) ext2.img 16M
+
+.PHONY: disk fat32disk ext2disk
 disk:
-	rm -f disk.img fat32.img
-	$(MAKE) disk.img fat32.img
-	@echo "built disk.img and fat32.img"
+	rm -f disk.img fat32.img ext2.img
+	$(MAKE) disk.img fat32.img ext2.img
+	@echo "built disk.img, fat32.img and ext2.img"
+
+ext2disk:
+	rm -f ext2.img
+	$(MAKE) ext2.img
+	@echo "built ext2.img"
 
 fat32disk:
 	rm -f fat32.img
 	$(MAKE) fat32.img
 	@echo "built fat32.img"
 
-run: kernel.elf disk.img fat32.img
+run: kernel.elf disk.img fat32.img ext2.img
 	qemu-system-x86_64 -kernel kernel.elf -display curses \
-		-drive file=disk.img,format=raw,if=ide \
-		-drive file=fat32.img,format=raw,if=ide
+		-drive file=disk.img,format=raw,if=ide,index=0 \
+		-drive file=fat32.img,format=raw,if=ide,index=1 \
+		-drive file=ext2.img,format=raw,if=ide,index=2
 
 iso: kernel.elf
 	cp kernel.elf iso/boot/kernel.elf

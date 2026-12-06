@@ -28,9 +28,18 @@ for the `ld -m elf_i386 ... -o kernel.elf` line and make sure it lists the
 ```bash
 rm -f serial.log qemu-mon.sock
 qemu-system-x86_64 -kernel kernel.elf -display none -serial file:serial.log \
-  -monitor unix:qemu-mon.sock,server,nowait -drive file=disk.img,format=raw,if=ide \
+  -monitor unix:qemu-mon.sock,server,nowait \
+  -drive file=disk.img,format=raw,if=ide,index=0 \
+  -drive file=fat32.img,format=raw,if=ide,index=1 \
+  -drive file=ext2.img,format=raw,if=ide,index=2 \
   -no-reboot -daemonize
 ```
+
+`fat32.img` backs `/fat32` (primary slave) and `ext2.img` backs `/ext2`
+(secondary master); both come from `make disk`. `/ext2` is only mounted
+if the image is attached (serial prints `ext2: mounted /ext2 read-write`
+or `ext2: no volume`). `ext2check` writes to `ext2.img`; check it from
+the host afterwards with `e2fsck -fn ext2.img` (exit 0 = clean).
 
 **`-drive file=disk.img,format=raw,if=ide` is required for almost everything.**
 MiniFS (`kernel/fs/minifs/minifs.c`) is backed by real ATA PIO sectors

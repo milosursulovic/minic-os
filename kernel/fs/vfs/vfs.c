@@ -7,6 +7,7 @@
 #include "../procfs/procfs.h"
 #include "../tmpfs/tmpfs.h"
 #include "../fat32/fat32.h"
+#include "../ext2/ext2.h"
 #include "../../lib/strings.h"
 
 const uint32_t BACKEND_MINIFS = 1;
@@ -15,6 +16,7 @@ const uint32_t BACKEND_PROCFS = 3;
 const uint32_t BACKEND_TMPFS = 4;
 const uint32_t BACKEND_MOUNTS = 5;
 const uint32_t BACKEND_FAT32 = 6;
+const uint32_t BACKEND_EXT2 = 7;
 
 typedef struct {
     char prefix[16];
@@ -23,9 +25,10 @@ typedef struct {
     bool used;
 } mount;
 
-// 8: system/devices/processes/tmp/volumes/apps/users/fat32 - the real
-// Faza I point 6 mount set.
-static mount g_mounts[8];
+// system/devices/processes/tmp/volumes/apps/users/fat32/ext2 - the real
+// Faza I point 6 mount set, plus headroom.
+#define VFS_MAX_MOUNTS 12
+static mount g_mounts[VFS_MAX_MOUNTS];
 static int g_mount_count;
 
 static void copy_prefix(char* dst, const char* src) {
@@ -41,7 +44,7 @@ static void copy_prefix(char* dst, const char* src) {
 }
 
 bool vfs_mount_at(const char* prefix, uint32_t backend, const char* backend_root) {
-    if (g_mount_count >= 8) {
+    if (g_mount_count >= VFS_MAX_MOUNTS) {
         return false;
     }
     copy_prefix(g_mounts[g_mount_count].prefix, prefix);
@@ -134,6 +137,9 @@ int vfs_read(const char* path, uint8_t* buf, uint32_t max_len, uint8_t caller_ui
     if (g_mounts[m].backend == BACKEND_FAT32) {
         return fat32_read_file(rest, buf, max_len);
     }
+    if (g_mounts[m].backend == BACKEND_EXT2) {
+        return ext2_read_file(rest, buf, max_len);
+    }
     return -1;
 }
 
@@ -162,6 +168,9 @@ bool vfs_write(const char* path, uint8_t* data, uint32_t len, uint8_t caller_uid
     }
     if (g_mounts[m].backend == BACKEND_FAT32) {
         return fat32_write_file(rest, data, len);
+    }
+    if (g_mounts[m].backend == BACKEND_EXT2) {
+        return ext2_write_file(rest, data, len);
     }
     return false;
 }
@@ -219,6 +228,9 @@ bool vfs_list_entry(const char* dir_path, int index, char* name_out, uint32_t* s
     if (g_mounts[m].backend == BACKEND_FAT32) {
         return fat32_list_entry(rest, index, name_out, size_out, is_dir_out);
     }
+    if (g_mounts[m].backend == BACKEND_EXT2) {
+        return ext2_list_entry(rest, index, name_out, size_out, is_dir_out);
+    }
     return false;
 }
 
@@ -247,6 +259,13 @@ bool vfs_stat(const char* path, uint32_t* size_out, bool* is_dir_out, uint8_t* o
         *mode_out = 0;
         return fat32_stat_file(rest, size_out, is_dir_out);
     }
+    if (g_mounts[m].backend == BACKEND_EXT2) {
+        uint16_t uid;
+        uint16_t mode;
+        *owner_uid_out = 0;
+        *mode_out = 0;
+        return ext2_stat_file(rest, size_out, is_dir_out, &uid, &mode);
+    }
     return false;
 }
 
@@ -274,6 +293,9 @@ bool vfs_delete(const char* path, uint8_t caller_uid) {
     if (g_mounts[m].backend == BACKEND_FAT32) {
         return fat32_delete_file(rest);
     }
+    if (g_mounts[m].backend == BACKEND_EXT2) {
+        return ext2_delete_file(rest);
+    }
     return false;
 }
 
@@ -291,6 +313,9 @@ bool vfs_mkdir(const char* path) {
     if (g_mounts[m].backend == BACKEND_FAT32) {
         return fat32_create_dir(rest);
     }
+    if (g_mounts[m].backend == BACKEND_EXT2) {
+        return ext2_create_dir(rest);
+    }
     return false;
 }
 
@@ -300,7 +325,8 @@ bool vfs_is_writable(const char* path) {
         return false;
     }
     return g_mounts[m].backend == BACKEND_MINIFS || g_mounts[m].backend == BACKEND_TMPFS
-        || g_mounts[m].backend == BACKEND_FAT32;
+        || g_mounts[m].backend == BACKEND_FAT32
+        || (g_mounts[m].backend == BACKEND_EXT2 && ext2_writable());
 }
 
 bool vfs_resolve_minifs_path(const char* path, char* out) {

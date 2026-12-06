@@ -29,6 +29,7 @@
 #include "kernel/fs/vfs/vfs.h"
 #include "kernel/fs/minifs/minifs.h"
 #include "kernel/fs/fat32/fat32.h"
+#include "kernel/fs/ext2/ext2.h"
 #include "kernel/fs/blockdev/blockdev.h"
 #include "proc/ipc/object/object.h"
 #include "kernel/drivers/io_port_range/io_port_range.h"
@@ -194,6 +195,17 @@ void _start(void) {
     // hardcoded to MiniFS.
     fat32_init();
     vfs_mount("/fat32", BACKEND_FAT32);
+
+    // Faza I point 6: a hand-written ext2 driver (kernel/fs/ext2) on the
+    // third logical block device (BLOCKDEV_EXT2 - ATA secondary master,
+    // or NVMe namespace 3). Mounted only if a real ext2 volume is there:
+    // unlike the always-present system disk, it's optional.
+    if (ext2_init()) {
+        vfs_mount("/ext2", BACKEND_EXT2);
+        serial_print(ext2_writable() ? "ext2: mounted /ext2 read-write\n" : "ext2: mounted /ext2 read-only\n");
+    } else {
+        serial_print("ext2: no volume\n");
+    }
 
     // Faza I point 11: the system services. Registered here (the images
     // are compiled in), started by init - the first userspace process -

@@ -1,5 +1,5 @@
 // Real block-device dispatch layer: minifs.c/fat32.c address logical
-// devices (BLOCKDEV_SYSTEM/BLOCKDEV_FAT32), not a specific controller.
+// devices (BLOCKDEV_SYSTEM/BLOCKDEV_FAT32/BLOCKDEV_EXT2), not a specific controller.
 // blockdev_init() decides once, at boot, whether NVMe or legacy ATA is
 // the real backend - the same plain if/else-on-a-tag idiom vfs.c's own
 // BACKEND_MINIFS/BACKEND_DEVICE/etc dispatch already uses (this
@@ -15,20 +15,32 @@ void blockdev_init(void) {
     g_use_nvme = nvme_init();
 }
 
+// Logical device -> NVMe namespace (1-based) or legacy ATA drive index
+// (0/1 primary master/slave, 2 secondary master).
+static uint8_t nvme_nsid(uint8_t dev) {
+    return (uint8_t) (dev + 1);
+}
+
+static uint8_t ata_drive(uint8_t dev) {
+    return dev;
+}
+
 bool blockdev_read_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
-    if (g_use_nvme) {
-        uint8_t nsid = (dev == BLOCKDEV_SYSTEM) ? 1 : 2;
-        return nvme_read_sector(nsid, lba, buffer);
+    if (dev > BLOCKDEV_EXT2) {
+        return false;
     }
-    uint8_t drive = (dev == BLOCKDEV_SYSTEM) ? 0 : 1;
-    return ata_read_sector_drive(drive, lba, buffer);
+    if (g_use_nvme) {
+        return nvme_read_sector(nvme_nsid(dev), lba, buffer);
+    }
+    return ata_read_sector_drive(ata_drive(dev), lba, buffer);
 }
 
 bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
-    if (g_use_nvme) {
-        uint8_t nsid = (dev == BLOCKDEV_SYSTEM) ? 1 : 2;
-        return nvme_write_sector(nsid, lba, buffer);
+    if (dev > BLOCKDEV_EXT2) {
+        return false;
     }
-    uint8_t drive = (dev == BLOCKDEV_SYSTEM) ? 0 : 1;
-    return ata_write_sector_drive(drive, lba, buffer);
+    if (g_use_nvme) {
+        return nvme_write_sector(nvme_nsid(dev), lba, buffer);
+    }
+    return ata_write_sector_drive(ata_drive(dev), lba, buffer);
 }

@@ -12,6 +12,7 @@
 // maps to, so minifs.c/fat32.c never need to know or care which.
 #define BLOCKDEV_SYSTEM 0  // MiniFS's own backing store (/system, /apps, /users)
 #define BLOCKDEV_FAT32  1  // the FAT32-mounted backing store (/fat32)
+#define BLOCKDEV_EXT2   2  // the ext2-mounted backing store (/ext2)
 
 // Real probe: uses kernel/fs/nvme's nvme_init() if a real NVMe
 // controller is found (this laptop's real hardware - no legacy IDE

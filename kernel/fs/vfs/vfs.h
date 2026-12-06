@@ -23,6 +23,15 @@ extern const uint32_t BACKEND_MOUNTS;
 // checks never apply to it - not a gap, an honest reflection of the
 // format.
 extern const uint32_t BACKEND_FAT32;
+// Faza I point 6: a hand-written ext2 driver (kernel/fs/ext2) - the third
+// real on-disk format behind the same VFS. Real POSIX owner/mode bits
+// exist on disk (ext2_stat_file reports them), but they aren't mapped
+// onto MiniFS's owner-only flags, so vfs_stat reports 0/0 like FAT32.
+extern const uint32_t BACKEND_EXT2;
+
+// Size of the name_out buffer every vfs_list_entry() caller passes
+// (NUL included). A backend with longer names truncates them.
+#define VFS_LIST_NAME_MAX 20
 
 bool vfs_mount(const char* prefix, uint32_t backend);
 // Same as vfs_mount, but backend_root is a subdirectory *within* the
