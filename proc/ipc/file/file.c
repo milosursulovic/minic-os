@@ -10,13 +10,13 @@ open_file g_open_files[FILE_OBJECT_SLOTS];
 // bug class ([[project_mouse_keyboard_race_bug]]): find_free_slot()-then-
 // mutate with no atomicity - two processes' posix_open()/file_write()
 // syscalls, one preempted mid-claim, could both land on the same slot.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -54,14 +54,14 @@ static int find_free_slot(void) {
     return -1;
 }
 
-int file_object_open(const char* path, int access, u8 caller_uid) {
+int file_object_open(const char* path, int access, uint8_t caller_uid) {
     bool wants_read = access != FILE_ACCESS_WRONLY;
     bool wants_write = access != FILE_ACCESS_RDONLY;
     if (in_system_mount(path)) {
         char stripped[128];
         strip_system_prefix(stripped, path);
-        u8 owner_uid;
-        u8 mode;
+        uint8_t owner_uid;
+        uint8_t mode;
         if (fs_get_owner_mode(stripped, &owner_uid, &mode)) {
             bool read_blocked = wants_read && (mode & MODE_OWNER_ONLY_READ) != 0;
             bool write_blocked = wants_write && (mode & MODE_OWNER_ONLY_WRITE) != 0;
@@ -79,7 +79,7 @@ int file_object_open(const char* path, int access, u8 caller_uid) {
     // in below with interrupts enabled - vfs_read() can be a real,
     // possibly slow disk operation, and holding cli across that would
     // block every other interrupt (timer/keyboard) for its duration.
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int slot = find_free_slot();
     if (slot >= 0) {
         g_open_files[slot].used = true;
@@ -111,18 +111,18 @@ int file_object_open(const char* path, int access, u8 caller_uid) {
                 return -1;
             }
         } else {
-            f->length = (u32) n;
+            f->length = (uint32_t) n;
         }
     }
     f->used = true;
     return slot;
 }
 
-int file_object_read(int slot, u8* out, u32 max_len) {
+int file_object_read(int slot, uint8_t* out, uint32_t max_len) {
     open_file* f = &g_open_files[slot];
-    u32 remaining = f->length - f->cursor;
-    u32 n = max_len < remaining ? max_len : remaining;
-    u32 i = 0;
+    uint32_t remaining = f->length - f->cursor;
+    uint32_t n = max_len < remaining ? max_len : remaining;
+    uint32_t i = 0;
     while (i < n) {
         out[i] = f->buffer[f->cursor + i];
         i = i + 1;
@@ -131,11 +131,11 @@ int file_object_read(int slot, u8* out, u32 max_len) {
     return (int) n;
 }
 
-int file_object_write(int slot, const u8* data, u32 len) {
+int file_object_write(int slot, const uint8_t* data, uint32_t len) {
     open_file* f = &g_open_files[slot];
-    u32 space = FILE_MAX_SIZE - f->cursor;
-    u32 n = len < space ? len : space;
-    u32 i = 0;
+    uint32_t space = FILE_MAX_SIZE - f->cursor;
+    uint32_t n = len < space ? len : space;
+    uint32_t i = 0;
     while (i < n) {
         f->buffer[f->cursor + i] = data[i];
         i = i + 1;
@@ -147,26 +147,26 @@ int file_object_write(int slot, const u8* data, u32 len) {
     return (int) n;
 }
 
-i64 file_object_seek(int slot, i64 offset, int whence) {
+int64_t file_object_seek(int slot, int64_t offset, int whence) {
     open_file* f = &g_open_files[slot];
     if (f->access == FILE_ACCESS_WRONLY) {
         return -1;
     }
-    i64 base;
+    int64_t base;
     if (whence == 0) {
         base = 0;
     } else if (whence == 1) {
-        base = (i64) f->cursor;
+        base = (int64_t) f->cursor;
     } else if (whence == 2) {
-        base = (i64) f->length;
+        base = (int64_t) f->length;
     } else {
         return -1;
     }
-    i64 new_pos = base + offset;
-    if (new_pos < 0 || new_pos > (i64) f->length) {
+    int64_t new_pos = base + offset;
+    if (new_pos < 0 || new_pos > (int64_t) f->length) {
         return -1;
     }
-    f->cursor = (u32) new_pos;
+    f->cursor = (uint32_t) new_pos;
     return new_pos;
 }
 

@@ -8,13 +8,13 @@
 // header, matching that file's own precedent) - protects the write to
 // `done`, the flag wifi_request_wait()'s blocked/waiting_on pair
 // watches.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -42,7 +42,7 @@ int alloc_wifi_scan_request(void) {
     return slot;
 }
 
-int alloc_wifi_connect_request(const char* ssid, const char* passphrase, u32 passphrase_len) {
+int alloc_wifi_connect_request(const char* ssid, const char* passphrase, uint32_t passphrase_len) {
     int slot = alloc_wifi_request_slot();
     if (slot < 0) {
         return -1;
@@ -84,7 +84,7 @@ void wifi_worker_entry(void) {
                         &g_wifi_requests[i].ssid[0], &g_wifi_requests[i].passphrase[0],
                         g_wifi_requests[i].passphrase_len);
                 }
-                u64 saved_flags = disable_interrupts();
+                uint64_t saved_flags = disable_interrupts();
                 g_wifi_requests[i].done = true;
                 restore_interrupts(saved_flags);
             }

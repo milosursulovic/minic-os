@@ -10,7 +10,9 @@
 // is called exactly once, in ring3prog.c's own _start() prologue, and
 // trigger 27 (ring3prog_ipc.c) reads back what it wrote, so those two stay
 // real externs defined once in ring3prog.c, not per-file statics.
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../gui_toolkit.h"
 #include "../../posix/posix.h"
 #include "ring3prog_layout.h"
@@ -48,53 +50,53 @@ typedef struct {
 } window;
 
 typedef struct __attribute__((packed)) {
-    i32 x;
-    i32 y;
-    u32 width;
-    u32 height;
-    u32 body_color;
-    u32 title_color;
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint32_t body_color;
+    uint32_t title_color;
 } window_create_args;
 
 typedef struct __attribute__((packed)) {
     int id;
-    u32 x;
-    u32 y;
-    u32 width;
-    u32 height;
-    u32 color;
+    uint32_t x;
+    uint32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint32_t color;
 } window_fill_rect_args;
 
 typedef struct __attribute__((packed)) {
     int id;
-    u32 x;
-    u32 y;
-    u32 fg_color;
-    u32 bg_color;
+    uint32_t x;
+    uint32_t y;
+    uint32_t fg_color;
+    uint32_t bg_color;
     char* text;
 } window_draw_text_args;
 
 typedef struct {
-    i32 x;
-    i32 y;
-    u8 buttons;
+    int32_t x;
+    int32_t y;
+    uint8_t buttons;
 } mouse_state;
 
 typedef struct {
     bool used;
     bool for_writing;
     char* path;
-    u64 position;
-    u64 length;
-    u8 buffer[256];
+    uint64_t position;
+    uint64_t length;
+    uint8_t buffer[256];
 } file_descriptor;
 
-static __attribute__((unused)) u64 do_syscall(u64 num, u64 arg1, u64 arg2, u64 arg3) {
-    u64 result;
-    register u64 r_num __asm__("rax") = num;
-    register u64 r_arg1 __asm__("rdi") = arg1;
-    register u64 r_arg2 __asm__("rsi") = arg2;
-    register u64 r_arg3 __asm__("rdx") = arg3;
+static __attribute__((unused)) uint64_t do_syscall(uint64_t num, uint64_t arg1, uint64_t arg2, uint64_t arg3) {
+    uint64_t result;
+    register uint64_t r_num __asm__("rax") = num;
+    register uint64_t r_arg1 __asm__("rdi") = arg1;
+    register uint64_t r_arg2 __asm__("rsi") = arg2;
+    register uint64_t r_arg3 __asm__("rdx") = arg3;
     __asm__ volatile("int $0x80"
                       : "+r"(r_num)
                       : "r"(r_arg1), "r"(r_arg2), "r"(r_arg3)
@@ -103,16 +105,16 @@ static __attribute__((unused)) u64 do_syscall(u64 num, u64 arg1, u64 arg2, u64 a
     return result;
 }
 
-static __attribute__((unused)) u64 file_write(file* self, char* buf, u64 len) {
-    return do_syscall(5, (u64) self->path, (u64) buf, len);
+static __attribute__((unused)) uint64_t file_write(file* self, char* buf, uint64_t len) {
+    return do_syscall(5, (uint64_t) self->path, (uint64_t) buf, len);
 }
 
-static __attribute__((unused)) u64 file_read(file* self, char* buf, u64 max_len) {
-    return do_syscall(4, (u64) self->path, (u64) buf, max_len);
+static __attribute__((unused)) uint64_t file_read(file* self, char* buf, uint64_t max_len) {
+    return do_syscall(4, (uint64_t) self->path, (uint64_t) buf, max_len);
 }
 
-static __attribute__((unused)) u8 g_read_buf[64];
-static __attribute__((unused)) u8 g_async_buf[64];
+static __attribute__((unused)) uint8_t g_read_buf[64];
+static __attribute__((unused)) uint8_t g_async_buf[64];
 
 // Real Thread object demo (trigger 23, Faza I point 3) - a real shared
 // global both the main thread and a spawned thread touch, proving genuine
@@ -122,7 +124,7 @@ static __attribute__((unused)) u8 g_async_buf[64];
 // create (racy/low, expected), and after join (must be exactly the
 // target) - three real, checkable snapshots.
 #define THREAD_COUNTER_TARGET 1000
-static __attribute__((unused)) volatile u64 g_thread_counter;
+static __attribute__((unused)) volatile uint64_t g_thread_counter;
 
 static __attribute__((unused)) void thread_counter_entry(void) {
     int i = 0;
@@ -138,8 +140,8 @@ static __attribute__((unused)) void thread_counter_entry(void) {
 // unlock prevent lost updates under real preemption) while also
 // incrementing an unprotected twin with no locking at all, for contrast.
 #define SYNC_COUNTER_TARGET_PER_THREAD 5000
-static __attribute__((unused)) volatile u64 g_protected_counter;
-static __attribute__((unused)) volatile u64 g_unprotected_counter;
+static __attribute__((unused)) volatile uint64_t g_protected_counter;
+static __attribute__((unused)) volatile uint64_t g_unprotected_counter;
 static __attribute__((unused)) int g_sync_mutex_handle;
 
 static __attribute__((unused)) void sync_counter_entry(void) {
@@ -178,66 +180,66 @@ static __attribute__((unused)) void event_signal_entry(void) {
 #define SHM_SYNC_VADDR 0x80500000
 
 static __attribute__((unused)) bool channel_open(channel* self, int channel_index) {
-    u64 result = do_syscall(9, (u64) channel_index, 0, 0);
-    if (result == (u64) -1) {
+    uint64_t result = do_syscall(9, (uint64_t) channel_index, 0, 0);
+    if (result == (uint64_t) -1) {
         return false;
     }
     self->handle = (int) result;
     return true;
 }
 
-static __attribute__((unused)) bool channel_send(channel* self, u64 value) {
-    u64 result = do_syscall(7, (u64) self->handle, value, 0);
-    return result != (u64) -1;
+static __attribute__((unused)) bool channel_send(channel* self, uint64_t value) {
+    uint64_t result = do_syscall(7, (uint64_t) self->handle, value, 0);
+    return result != (uint64_t) -1;
 }
 
 // Faza I point 8 item 4: real structured Channel payload, beyond one raw
-// u64 (syscall 86 / gt_channel_receive_msg). A channel is a single-slot
+// uint64_t (syscall 86 / gt_channel_receive_msg). A channel is a single-slot
 // mailbox, so a trigger's own value and any extra structured data for it
 // must travel together as ONE message rather than two separate sends
 // (two sends would race/fail - the second one hits "full" before this
 // process has drained the first, a real bug found while building
 // trigger 27 below). First 8 bytes are always the trigger value (every
 // existing trigger only ever sends exactly 8 bytes via channel_send(),
-// so this replaces the old u64-only channel_receive()/syscall 8 at the
+// so this replaces the old uint64_t-only channel_receive()/syscall 8 at the
 // top of _start()'s dispatch outright) - anything beyond that is the
 // trigger-specific extra payload, left in g_msg_buf/g_msg_extra_len for
 // whichever branch needs it.
 #define RING3_MSG_BUF_MAX 128  // matches CHANNEL_MSG_MAX (proc/ipc/channel/channel.h)
-extern u8 g_msg_buf[RING3_MSG_BUF_MAX];  // defined in ring3prog.c, populated once by channel_receive_full() in _start()'s own prologue
-extern u32 g_msg_extra_len;
+extern uint8_t g_msg_buf[RING3_MSG_BUF_MAX];  // defined in ring3prog.c, populated once by channel_receive_full() in _start()'s own prologue
+extern uint32_t g_msg_extra_len;
 
-static __attribute__((unused)) u64 channel_receive_full(channel* self) {
-    u32 total = gt_channel_receive_msg(self->handle, &g_msg_buf[0], RING3_MSG_BUF_MAX);
-    u64 value = 0;
+static __attribute__((unused)) uint64_t channel_receive_full(channel* self) {
+    uint32_t total = gt_channel_receive_msg(self->handle, &g_msg_buf[0], RING3_MSG_BUF_MAX);
+    uint64_t value = 0;
     if (total >= sizeof(value)) {
-        value = *(u64*) &g_msg_buf[0];
-        g_msg_extra_len = total - (u32) sizeof(value);
+        value = *(uint64_t*) &g_msg_buf[0];
+        g_msg_extra_len = total - (uint32_t) sizeof(value);
     } else {
         g_msg_extra_len = 0;
     }
     return value;
 }
 
-static __attribute__((unused)) u64 process_spawn(process* self, u64 load_vaddr, u64 stack_vaddr) {
-    return do_syscall(6, (u64) self->path, load_vaddr, stack_vaddr);
+static __attribute__((unused)) uint64_t process_spawn(process* self, uint64_t load_vaddr, uint64_t stack_vaddr) {
+    return do_syscall(6, (uint64_t) self->path, load_vaddr, stack_vaddr);
 }
 
 static __attribute__((unused)) bool process_handle_open(process_handle* self, int task_index, int requested_rights) {
-    u64 result = do_syscall(10, (u64) task_index, (u64) requested_rights, 0);
-    if (result == (u64) -1) {
+    uint64_t result = do_syscall(10, (uint64_t) task_index, (uint64_t) requested_rights, 0);
+    if (result == (uint64_t) -1) {
         return false;
     }
     self->handle = (int) result;
     return true;
 }
 
-static __attribute__((unused)) u64 process_handle_query(process_handle* self) {
-    return do_syscall(3, (u64) self->handle, 0, 0);
+static __attribute__((unused)) uint64_t process_handle_query(process_handle* self) {
+    return do_syscall(3, (uint64_t) self->handle, 0, 0);
 }
 
-static __attribute__((unused)) bool window_create(window* self, i32 x, i32 y, u32 width, u32 height,
-                           u32 body_color, u32 title_color) {
+static __attribute__((unused)) bool window_create(window* self, int32_t x, int32_t y, uint32_t width, uint32_t height,
+                           uint32_t body_color, uint32_t title_color) {
     window_create_args args;
     args.x = x;
     args.y = y;
@@ -245,30 +247,30 @@ static __attribute__((unused)) bool window_create(window* self, i32 x, i32 y, u3
     args.height = height;
     args.body_color = body_color;
     args.title_color = title_color;
-    u64 result = do_syscall(26, (u64) &args, 0, 0);
-    if (result == (u64) -1) {
+    uint64_t result = do_syscall(26, (uint64_t) &args, 0, 0);
+    if (result == (uint64_t) -1) {
         return false;
     }
     self->id = (int) result;
     return true;
 }
 
-static __attribute__((unused)) bool window_move(window* self, i32 x, i32 y) {
-    u64 result = do_syscall(27, (u64) self->id, (u64) x, (u64) y);
-    return result != (u64) -1;
+static __attribute__((unused)) bool window_move(window* self, int32_t x, int32_t y) {
+    uint64_t result = do_syscall(27, (uint64_t) self->id, (uint64_t) x, (uint64_t) y);
+    return result != (uint64_t) -1;
 }
 
 static __attribute__((unused)) bool window_raise(window* self) {
-    u64 result = do_syscall(28, (u64) self->id, 0, 0);
-    return result != (u64) -1;
+    uint64_t result = do_syscall(28, (uint64_t) self->id, 0, 0);
+    return result != (uint64_t) -1;
 }
 
 static __attribute__((unused)) bool window_close(window* self) {
-    u64 result = do_syscall(29, (u64) self->id, 0, 0);
-    return result != (u64) -1;
+    uint64_t result = do_syscall(29, (uint64_t) self->id, 0, 0);
+    return result != (uint64_t) -1;
 }
 
-static __attribute__((unused)) bool window_fill_rect(window* self, u32 x, u32 y, u32 width, u32 height, u32 color) {
+static __attribute__((unused)) bool window_fill_rect(window* self, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color) {
     window_fill_rect_args args;
     args.id = self->id;
     args.x = x;
@@ -276,11 +278,11 @@ static __attribute__((unused)) bool window_fill_rect(window* self, u32 x, u32 y,
     args.width = width;
     args.height = height;
     args.color = color;
-    u64 result = do_syscall(30, (u64) &args, 0, 0);
-    return result != (u64) -1;
+    uint64_t result = do_syscall(30, (uint64_t) &args, 0, 0);
+    return result != (uint64_t) -1;
 }
 
-static __attribute__((unused)) bool window_draw_text(window* self, u32 x, u32 y, char* text, u32 fg_color, u32 bg_color) {
+static __attribute__((unused)) bool window_draw_text(window* self, uint32_t x, uint32_t y, char* text, uint32_t fg_color, uint32_t bg_color) {
     window_draw_text_args args;
     args.id = self->id;
     args.x = x;
@@ -288,15 +290,15 @@ static __attribute__((unused)) bool window_draw_text(window* self, u32 x, u32 y,
     args.fg_color = fg_color;
     args.bg_color = bg_color;
     args.text = text;
-    u64 result = do_syscall(32, (u64) &args, 0, 0);
-    return result != (u64) -1;
+    uint64_t result = do_syscall(32, (uint64_t) &args, 0, 0);
+    return result != (uint64_t) -1;
 }
 
 static __attribute__((unused)) void mouse_query(mouse_state* self) {
-    u64 packed = do_syscall(31, 0, 0, 0);
-    self->x = (i32) (packed & 0xFFFF);
-    self->y = (i32) ((packed >> 16) & 0xFFFF);
-    self->buttons = (u8) ((packed >> 32) & 0xFF);
+    uint64_t packed = do_syscall(31, 0, 0, 0);
+    self->x = (int32_t) (packed & 0xFFFF);
+    self->y = (int32_t) ((packed >> 16) & 0xFFFF);
+    self->buttons = (uint8_t) ((packed >> 32) & 0xFF);
 }
 
 // mode 0 = read, mode 1 = write (flushed as a new file on close).
@@ -324,8 +326,8 @@ static __attribute__((unused)) int posix_open(char* path, int mode) {
     } else {
         file f;
         f.path = path;
-        u64 n = file_read(&f, (char*) &g_fd_table[fd].buffer[0], 255);
-        if (n == (u64) -1) {
+        uint64_t n = file_read(&f, (char*) &g_fd_table[fd].buffer[0], 255);
+        if (n == (uint64_t) -1) {
             g_fd_table[fd].used = false;
             return -1;
         }
@@ -338,12 +340,12 @@ static __attribute__((unused)) int posix_read(int fd, char* buf, int len) {
     if (fd < 0 || fd >= 4 || !g_fd_table[fd].used) {
         return -1;
     }
-    u64 remaining = g_fd_table[fd].length - g_fd_table[fd].position;
-    u64 n = (u64) len;
+    uint64_t remaining = g_fd_table[fd].length - g_fd_table[fd].position;
+    uint64_t n = (uint64_t) len;
     if (n > remaining) {
         n = remaining;
     }
-    u64 i = 0;
+    uint64_t i = 0;
     while (i < n) {
         buf[i] = (char) g_fd_table[fd].buffer[g_fd_table[fd].position + i];
         i = i + 1;
@@ -358,7 +360,7 @@ static __attribute__((unused)) int posix_write(int fd, char* buf, int len) {
     }
     int i = 0;
     while (i < len && g_fd_table[fd].length < 256) {
-        g_fd_table[fd].buffer[g_fd_table[fd].length] = (u8) buf[i];
+        g_fd_table[fd].buffer[g_fd_table[fd].length] = (uint8_t) buf[i];
         g_fd_table[fd].length = g_fd_table[fd].length + 1;
         i = i + 1;
     }
@@ -373,8 +375,8 @@ static __attribute__((unused)) int posix_close(int fd) {
     if (g_fd_table[fd].for_writing) {
         file f;
         f.path = g_fd_table[fd].path;
-        u64 written = file_write(&f, (char*) &g_fd_table[fd].buffer[0], g_fd_table[fd].length);
-        if (written == (u64) -1) {
+        uint64_t written = file_write(&f, (char*) &g_fd_table[fd].buffer[0], g_fd_table[fd].length);
+        if (written == (uint64_t) -1) {
             result = -1;
         }
     }

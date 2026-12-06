@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -23,9 +25,9 @@
 
 typedef struct {
     bool used;
-    u64 base;
-    u32 pages;
-    u8 prot;  // MEM_PROT_* bits
+    uint64_t base;
+    uint32_t pages;
+    uint8_t prot;  // MEM_PROT_* bits
 } mem_region;
 
 // Region table lifecycle, called from spawn_process() / fork().
@@ -34,10 +36,10 @@ void mem_regions_copy(int child_process, int parent_process);
 
 // Returns the region's base address, or 0 on failure (bad length/prot,
 // no free slot or address range, out of frames - nothing is left mapped).
-u64 mem_map(int process_index, u64 length, u64 prot);
+uint64_t mem_map(int process_index, uint64_t length, uint64_t prot);
 // base/length must name exactly one whole existing region.
-bool mem_unmap(int process_index, u64 base, u64 length);
-bool mem_protect(int process_index, u64 base, u64 length, u64 prot);
+bool mem_unmap(int process_index, uint64_t base, uint64_t length);
+bool mem_protect(int process_index, uint64_t base, uint64_t length, uint64_t prot);
 
 // For the copy-on-write write-fault path: the PTE flags a private copy of
 // the page at vaddr must get. Outside any region: user + writable, keeping
@@ -46,6 +48,6 @@ bool mem_protect(int process_index, u64 base, u64 length, u64 prot);
 // Inside a region it follows the region's own protection, and
 // *write_allowed is false for a region without MEM_PROT_WRITE (that write
 // must fault, not be "repaired").
-u64 mem_cow_flags(int process_index, u64 vaddr, u64 old_pte_flags, bool* write_allowed);
+uint64_t mem_cow_flags(int process_index, uint64_t vaddr, uint64_t old_pte_flags, bool* write_allowed);
 
 #pragma GCC visibility pop

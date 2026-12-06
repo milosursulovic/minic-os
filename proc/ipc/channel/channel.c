@@ -12,13 +12,13 @@
 // task.c's channel_receive()/channel_receive_msg() sets its own
 // blocked/waiting_on pair under this same protection - a sender/taker
 // racing the `full` flag without it could interleave with that.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -40,21 +40,21 @@ bool channel_has_message(int channel_index) {
     return g_channels[channel_index].full;
 }
 
-bool channel_send(int channel_index, u64 value) {
+bool channel_send(int channel_index, uint64_t value) {
     return channel_send_msg(channel_index, &value, sizeof(value));
 }
 
-bool channel_send_msg(int channel_index, const void* data, u32 len) {
+bool channel_send_msg(int channel_index, const void* data, uint32_t len) {
     if (len > CHANNEL_MSG_MAX) {
         return false;
     }
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     if (g_channels[channel_index].full) {
         restore_interrupts(saved_flags);
         return false;
     }
-    u8* src = (u8*) data;
-    u32 i = 0;
+    uint8_t* src = (uint8_t*) data;
+    uint32_t i = 0;
     while (i < len) {
         g_channels[channel_index].msg_data[i] = src[i];
         i = i + 1;
@@ -65,12 +65,12 @@ bool channel_send_msg(int channel_index, const void* data, u32 len) {
     return true;
 }
 
-u32 channel_take_msg(int channel_index, void* buf, u32 max_len) {
-    u64 saved_flags = disable_interrupts();
-    u32 real_len = g_channels[channel_index].msg_len;
-    u32 copy_len = real_len < max_len ? real_len : max_len;
-    u8* dst = (u8*) buf;
-    u32 i = 0;
+uint32_t channel_take_msg(int channel_index, void* buf, uint32_t max_len) {
+    uint64_t saved_flags = disable_interrupts();
+    uint32_t real_len = g_channels[channel_index].msg_len;
+    uint32_t copy_len = real_len < max_len ? real_len : max_len;
+    uint8_t* dst = (uint8_t*) buf;
+    uint32_t i = 0;
     while (i < copy_len) {
         dst[i] = g_channels[channel_index].msg_data[i];
         i = i + 1;

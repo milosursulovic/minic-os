@@ -5,7 +5,7 @@
 # privilege-level transition is program structure, not a value a MiniC
 # statement could carry.
 #
-# void run_ring3_test(u64 entry, u64 user_stack)
+# void run_ring3_test(uint64_t entry, uint64_t user_stack)
 #   rdi = ring3 entry point
 #   rsi = ring3 stack pointer (top of a page already mapped present +
 #         writable + *user*, or this faults immediately on the first push)

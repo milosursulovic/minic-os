@@ -15,16 +15,16 @@
 
 typedef struct {
     int window_id;
-    u32 x, y, width, row_height;
+    uint32_t x, y, width, row_height;
     int row_count;
     char* labels[LIST_VIEW_MAX_ROWS];  // caller-owned strings, not copied - same convention label already uses
     int selected_index;  // -1 = none
-    u32 row_color, selected_color, label_color, bg_color;
+    uint32_t row_color, selected_color, label_color, bg_color;
     bool was_down;  // click-edge-detection state, same field every other widget here carries
 } list_view;
 
 static __attribute__((unused)) void list_view_draw_row(list_view* self, int row) {
-    u32 y = self->y + (u32) (row * (int) self->row_height);
+    uint32_t y = self->y + (uint32_t) (row * (int) self->row_height);
     gt_window_fill_rect_args bg;
     bg.id = self->window_id;
     bg.x = self->x;
@@ -34,7 +34,7 @@ static __attribute__((unused)) void list_view_draw_row(list_view* self, int row)
     bg.color = (row < self->row_count)
         ? (row == self->selected_index ? self->selected_color : self->row_color)
         : self->bg_color;
-    gt_syscall(30, (u64) &bg, 0, 0);
+    gt_syscall(30, (uint64_t) &bg, 0, 0);
 
     if (row < self->row_count) {
         gt_window_draw_text_args text_args;
@@ -44,13 +44,13 @@ static __attribute__((unused)) void list_view_draw_row(list_view* self, int row)
         text_args.fg_color = self->label_color;
         text_args.bg_color = bg.color;
         text_args.text = self->labels[row];
-        gt_syscall(32, (u64) &text_args, 0, 0);
+        gt_syscall(32, (uint64_t) &text_args, 0, 0);
     }
 }
 
-static __attribute__((unused)) void list_view_init(list_view* self, int window_id, u32 x, u32 y,
-                             u32 width, u32 row_height, u32 row_color,
-                             u32 selected_color, u32 label_color, u32 bg_color) {
+static __attribute__((unused)) void list_view_init(list_view* self, int window_id, uint32_t x, uint32_t y,
+                             uint32_t width, uint32_t row_height, uint32_t row_color,
+                             uint32_t selected_color, uint32_t label_color, uint32_t bg_color) {
     self->window_id = window_id;
     self->x = x;
     self->y = y;
@@ -85,17 +85,17 @@ static __attribute__((unused)) void list_view_set_rows(list_view* self, char** l
 }
 
 static __attribute__((unused)) int list_view_poll(list_view* self) {
-    if ((u64) self < 0x80000000 || (u64) self > 0x80220000) {
-        gt_debug_print("list_view_poll: BAD self ptr 0x", (u64) self);
+    if ((uint64_t) self < 0x80000000 || (uint64_t) self > 0x80220000) {
+        gt_debug_print("list_view_poll: BAD self ptr 0x", (uint64_t) self);
         return -1;
     }
-    i32 win_x, win_y;
-    u32 win_width, win_height;
+    int32_t win_x, win_y;
+    uint32_t win_width, win_height;
     if (!gt_window_query(self->window_id, &win_x, &win_y, &win_width, &win_height)) {
         return -1;
     }
-    i32 mouse_x, mouse_y;
-    u8 buttons;
+    int32_t mouse_x, mouse_y;
+    uint8_t buttons;
     gt_mouse_query(&mouse_x, &mouse_y, &buttons);
     bool left_down = (buttons & 1) != 0;
     bool clicked_edge = left_down && !self->was_down;
@@ -104,15 +104,15 @@ static __attribute__((unused)) int list_view_poll(list_view* self) {
         return -1;
     }
 
-    u32 screen_x = (u32) win_x + self->x;
-    u32 screen_y = (u32) win_y + self->y;
-    if ((u32) mouse_x < screen_x || (u32) mouse_x >= screen_x + self->width) {
+    uint32_t screen_x = (uint32_t) win_x + self->x;
+    uint32_t screen_y = (uint32_t) win_y + self->y;
+    if ((uint32_t) mouse_x < screen_x || (uint32_t) mouse_x >= screen_x + self->width) {
         return -1;
     }
     int row = 0;
     while (row < self->row_count) {
-        u32 row_y = screen_y + (u32) (row * (int) self->row_height);
-        if ((u32) mouse_y >= row_y && (u32) mouse_y < row_y + self->row_height) {
+        uint32_t row_y = screen_y + (uint32_t) (row * (int) self->row_height);
+        if ((uint32_t) mouse_y >= row_y && (uint32_t) mouse_y < row_y + self->row_height) {
             int old_selected = self->selected_index;
             self->selected_index = row;
             if (old_selected >= 0 && old_selected != row) {

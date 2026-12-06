@@ -24,8 +24,8 @@
 #include "dot11.h"
 
 #pragma GCC visibility push(hidden)
-extern u8 g_rtw89_fw_start;
-extern u8 g_rtw89_fw_end;
+extern uint8_t g_rtw89_fw_start;
+extern uint8_t g_rtw89_fw_end;
 #pragma GCC visibility pop
 
 // ---- Confirmed real register offsets (drivers/net/wireless/realtek/rtw89/reg.h) ----
@@ -85,30 +85,30 @@ extern u8 g_rtw89_fw_end;
 #define FW_HDR_SIZE 32          // 8 little-endian dwords
 #define FW_SECTION_HDR_SIZE 16  // 4 little-endian dwords
 
-static u64 g_mmio_base;
+static uint64_t g_mmio_base;
 static bool g_chip_ready;
 
-u8 g_rtw89_fwdl_status;
-u8 g_rtw89_our_mac[6];
+uint8_t g_rtw89_fwdl_status;
+uint8_t g_rtw89_our_mac[6];
 
 // ---- Phase 2 - generalized TX BD ring (CH12/CH8/ACH0 all share this
 // real shape: an 8-byte-per-entry BD array + a NUM/DESA_L/DESA_H/IDX
 // register quartet - the exact register family Phase 1's CH12 already
 // used, confirmed the same for CH8/ACH0 by this session's research).
 typedef struct {
-    u64 reg_num;
-    u64 reg_desa_l;
-    u64 reg_desa_h;
-    u64 reg_idx;
-    u8* bd;
-    u16 depth;
-    u16 write_idx;
+    uint64_t reg_num;
+    uint64_t reg_desa_l;
+    uint64_t reg_desa_h;
+    uint64_t reg_idx;
+    uint8_t* bd;
+    uint16_t depth;
+    uint16_t write_idx;
 } tx_ring;
 
 #define TX_RING_DEPTH 8
-static u8 g_ch12_bd[TX_RING_DEPTH * 8] __attribute__((aligned(16)));
-static u8 g_ch8_bd[TX_RING_DEPTH * 8] __attribute__((aligned(16)));
-static u8 g_ach0_bd[TX_RING_DEPTH * 8] __attribute__((aligned(16)));
+static uint8_t g_ch12_bd[TX_RING_DEPTH * 8] __attribute__((aligned(16)));
+static uint8_t g_ch8_bd[TX_RING_DEPTH * 8] __attribute__((aligned(16)));
+static uint8_t g_ach0_bd[TX_RING_DEPTH * 8] __attribute__((aligned(16)));
 static tx_ring g_ch12_ring;
 static tx_ring g_ch8_ring;
 static tx_ring g_ach0_ring;
@@ -135,40 +135,40 @@ static tx_ring g_ach0_ring;
 #define R_AX_RXQ_RXBD_IDX 0x1050
 #define RX_RING_DEPTH 32
 #define RX_BUF_SIZE 11498
-static u8 g_rxq_bd[RX_RING_DEPTH * 8] __attribute__((aligned(16)));
-static u8 g_rxq_bufs[RX_RING_DEPTH][RX_BUF_SIZE] __attribute__((aligned(4096)));
-static u16 g_rxq_wp;
+static uint8_t g_rxq_bd[RX_RING_DEPTH * 8] __attribute__((aligned(16)));
+static uint8_t g_rxq_bufs[RX_RING_DEPTH][RX_BUF_SIZE] __attribute__((aligned(4096)));
+static uint16_t g_rxq_wp;
 
-static u32 reg_read32(u64 addr) {
-    return *(volatile u32*) addr;
+static uint32_t reg_read32(uint64_t addr) {
+    return *(volatile uint32_t*) addr;
 }
 
-static void reg_write32(u64 addr, u32 value) {
-    *(volatile u32*) addr = value;
+static void reg_write32(uint64_t addr, uint32_t value) {
+    *(volatile uint32_t*) addr = value;
 }
 
-static u8 reg_read8(u64 addr) {
-    return *(volatile u8*) addr;
+static uint8_t reg_read8(uint64_t addr) {
+    return *(volatile uint8_t*) addr;
 }
 
-static void reg_write8(u64 addr, u8 value) {
-    *(volatile u8*) addr = value;
+static void reg_write8(uint64_t addr, uint8_t value) {
+    *(volatile uint8_t*) addr = value;
 }
 
-static void reg_write16(u64 addr, u16 value) {
-    *(volatile u16*) addr = value;
+static void reg_write16(uint64_t addr, uint16_t value) {
+    *(volatile uint16_t*) addr = value;
 }
 
-static u16 reg_read16(u64 addr) {
-    return *(volatile u16*) addr;
+static uint16_t reg_read16(uint64_t addr) {
+    return *(volatile uint16_t*) addr;
 }
 
-static u32 read_le32(const u8* p) {
-    return (u32) p[0] | ((u32) p[1] << 8) | ((u32) p[2] << 16) | ((u32) p[3] << 24);
+static uint32_t read_le32(const uint8_t* p) {
+    return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
 }
 
-static bool bounded_wait_bits32(u64 addr, u32 mask, bool want_set) {
-    u32 spins = 0;
+static bool bounded_wait_bits32(uint64_t addr, uint32_t mask, bool want_set) {
+    uint32_t spins = 0;
     while (spins < 2000000) {
         bool set = (reg_read32(addr) & mask) != 0;
         if (set == want_set) {
@@ -179,11 +179,11 @@ static bool bounded_wait_bits32(u64 addr, u32 mask, bool want_set) {
     return false;
 }
 
-static u64 phys_of(void* p) {
-    return (u64) p;
+static uint64_t phys_of(void* p) {
+    return (uint64_t) p;
 }
 
-static bool find_rtw89(u8* bus_out, u8* device_out, u8* function_out) {
+static bool find_rtw89(uint8_t* bus_out, uint8_t* device_out, uint8_t* function_out) {
     pci_enumerate();
     int i = 0;
     while (i < g_pci_device_count) {
@@ -206,7 +206,7 @@ static bool find_rtw89(u8* bus_out, u8* device_out, u8* function_out) {
 // hardware testing shows the chip never reaches RDY_SYSPWR/self-clears
 // below, not silently assumed unnecessary.
 static bool power_on_sequence(void) {
-    u32 v = reg_read32(g_mmio_base + R_AX_SYS_PW_CTRL);
+    uint32_t v = reg_read32(g_mmio_base + R_AX_SYS_PW_CTRL);
     v = v & ~(B_AX_AFSM_WLSUS_EN | B_AX_AFSM_PCIE_SUS_EN);
     reg_write32(g_mmio_base + R_AX_SYS_PW_CTRL, v);
     v = reg_read32(g_mmio_base + R_AX_SYS_PW_CTRL);
@@ -279,19 +279,19 @@ static void wcpu_arm(void) {
     reg_write32(g_mmio_base + R_AX_HALT_H2C, 0);
     reg_write32(g_mmio_base + R_AX_HALT_C2H, 0);
 
-    u32 clk = reg_read32(g_mmio_base + R_AX_SYS_CLK_CTRL);
+    uint32_t clk = reg_read32(g_mmio_base + R_AX_SYS_CLK_CTRL);
     reg_write32(g_mmio_base + R_AX_SYS_CLK_CTRL, clk | B_AX_CPU_CLK_EN);
 
     reg_write8(g_mmio_base + R_AX_WCPU_FW_CTRL, 0);
     reg_write8(g_mmio_base + R_AX_WCPU_FW_CTRL, B_AX_WCPU_FWDL_EN);
     reg_write16(g_mmio_base + R_AX_BOOT_REASON, 0);
 
-    u8 plat = reg_read8(g_mmio_base + R_AX_PLATFORM_ENABLE);
+    uint8_t plat = reg_read8(g_mmio_base + R_AX_PLATFORM_ENABLE);
     reg_write8(g_mmio_base + R_AX_PLATFORM_ENABLE, plat | B_AX_WCPU_EN);
 }
 
-static void tx_ring_setup(tx_ring* r, u64 reg_num, u64 reg_desa_l, u64 reg_desa_h,
-                           u64 reg_idx, u8* bd, u16 depth) {
+static void tx_ring_setup(tx_ring* r, uint64_t reg_num, uint64_t reg_desa_l, uint64_t reg_desa_h,
+                           uint64_t reg_idx, uint8_t* bd, uint16_t depth) {
     r->reg_num = reg_num;
     r->reg_desa_l = reg_desa_l;
     r->reg_desa_h = reg_desa_h;
@@ -299,14 +299,14 @@ static void tx_ring_setup(tx_ring* r, u64 reg_num, u64 reg_desa_l, u64 reg_desa_
     r->bd = bd;
     r->depth = depth;
     r->write_idx = 0;
-    u32 i = 0;
-    while (i < (u32) depth * 8) {
+    uint32_t i = 0;
+    while (i < (uint32_t) depth * 8) {
         bd[i] = 0;
         i = i + 1;
     }
     reg_write16(g_mmio_base + reg_num, depth);
-    reg_write32(g_mmio_base + reg_desa_l, (u32) phys_of(bd));
-    reg_write32(g_mmio_base + reg_desa_h, (u32) (phys_of(bd) >> 32));
+    reg_write32(g_mmio_base + reg_desa_l, (uint32_t) phys_of(bd));
+    reg_write32(g_mmio_base + reg_desa_h, (uint32_t) (phys_of(bd) >> 32));
 }
 
 // Sends one real packet on `r` and gives the chip real time to drain
@@ -314,25 +314,25 @@ static void tx_ring_setup(tx_ring* r, u64 reg_num, u64 reg_desa_l, u64 reg_desa_
 // packet in flight per ring at a time (same fully-synchronous style
 // as every other driver in this project), so no per-packet completion
 // event is consumed here. Real, confirmed BD entry shape (8 bytes):
-// length(u16) | option(u16, bit14=last-segment) | dma(u32 low addr) -
+// length(uint16_t) | option(uint16_t, bit14=last-segment) | dma(uint32_t low addr) -
 // the exact shape Phase 1's CH12 already used, now shared by CH8/ACH0.
-static void tx_ring_send(tx_ring* r, const u8* buf, u32 len) {
-    u32 slot = (u32) (r->write_idx % r->depth) * 8;
-    u16 opt = (u16) (len & 0x3FFF) | (1u << 14);
-    r->bd[slot + 0] = (u8) (len & 0xFF);
-    r->bd[slot + 1] = (u8) ((len >> 8) & 0xFF);
-    r->bd[slot + 2] = (u8) (opt & 0xFF);
-    r->bd[slot + 3] = (u8) ((opt >> 8) & 0xFF);
-    u32 dma_lo = (u32) phys_of((void*) buf);
-    r->bd[slot + 4] = (u8) (dma_lo & 0xFF);
-    r->bd[slot + 5] = (u8) ((dma_lo >> 8) & 0xFF);
-    r->bd[slot + 6] = (u8) ((dma_lo >> 16) & 0xFF);
-    r->bd[slot + 7] = (u8) ((dma_lo >> 24) & 0xFF);
+static void tx_ring_send(tx_ring* r, const uint8_t* buf, uint32_t len) {
+    uint32_t slot = (uint32_t) (r->write_idx % r->depth) * 8;
+    uint16_t opt = (uint16_t) (len & 0x3FFF) | (1u << 14);
+    r->bd[slot + 0] = (uint8_t) (len & 0xFF);
+    r->bd[slot + 1] = (uint8_t) ((len >> 8) & 0xFF);
+    r->bd[slot + 2] = (uint8_t) (opt & 0xFF);
+    r->bd[slot + 3] = (uint8_t) ((opt >> 8) & 0xFF);
+    uint32_t dma_lo = (uint32_t) phys_of((void*) buf);
+    r->bd[slot + 4] = (uint8_t) (dma_lo & 0xFF);
+    r->bd[slot + 5] = (uint8_t) ((dma_lo >> 8) & 0xFF);
+    r->bd[slot + 6] = (uint8_t) ((dma_lo >> 16) & 0xFF);
+    r->bd[slot + 7] = (uint8_t) ((dma_lo >> 24) & 0xFF);
 
-    r->write_idx = (u16) (r->write_idx + 1);
+    r->write_idx = (uint16_t) (r->write_idx + 1);
     reg_write16(g_mmio_base + r->reg_idx, r->write_idx);
 
-    u32 spins = 0;
+    uint32_t spins = 0;
     while (spins < 500000) {
         spins = spins + 1;
     }
@@ -349,7 +349,7 @@ static void ch12_ring_setup(void) {
 // h2c_info() never sets en_wd_info, unlike the real mgmt/data path
 // below which always does) - FWCMD packets go straight from the H2C
 // header into the descriptor, matching Phase 1's own original design.
-static void ch12_send(u8* buf, u32 len) {
+static void ch12_send(uint8_t* buf, uint32_t len) {
     tx_ring_send(&g_ch12_ring, buf, len);
 }
 
@@ -363,27 +363,27 @@ static void ch12_send(u8* buf, u32 len) {
 // - frames reaching this function are already fully encrypted where
 // encryption applies, this header never asks the chip to encrypt).
 #define TX_WD_LEN 48
-static void build_tx_wd(u8* out, u32 frame_len, u32 qsel, u32 channel_dma) {
-    u32 i = 0;
+static void build_tx_wd(uint8_t* out, uint32_t frame_len, uint32_t qsel, uint32_t channel_dma) {
+    uint32_t i = 0;
     while (i < TX_WD_LEN) {
         out[i] = 0;
         i = i + 1;
     }
-    u32 body0 = (1u << 22) | ((channel_dma & 0xF) << 16);  // WD_INFO_EN=1, CHANNEL_DMA
-    out[0] = (u8) (body0 & 0xFF);
-    out[1] = (u8) ((body0 >> 8) & 0xFF);
-    out[2] = (u8) ((body0 >> 16) & 0xFF);
-    out[3] = (u8) ((body0 >> 24) & 0xFF);
-    u32 body1 = 1u << 26;  // ADDR_INFO_NUM = 1 (single contiguous buffer)
-    out[4] = (u8) (body1 & 0xFF);
-    out[5] = (u8) ((body1 >> 8) & 0xFF);
-    out[6] = (u8) ((body1 >> 16) & 0xFF);
-    out[7] = (u8) ((body1 >> 24) & 0xFF);
-    u32 body2 = ((qsel & 0x3F) << 17) | (frame_len & 0x3FFF);  // QSEL, TXPKT_SIZE
-    out[8] = (u8) (body2 & 0xFF);
-    out[9] = (u8) ((body2 >> 8) & 0xFF);
-    out[10] = (u8) ((body2 >> 16) & 0xFF);
-    out[11] = (u8) ((body2 >> 24) & 0xFF);
+    uint32_t body0 = (1u << 22) | ((channel_dma & 0xF) << 16);  // WD_INFO_EN=1, CHANNEL_DMA
+    out[0] = (uint8_t) (body0 & 0xFF);
+    out[1] = (uint8_t) ((body0 >> 8) & 0xFF);
+    out[2] = (uint8_t) ((body0 >> 16) & 0xFF);
+    out[3] = (uint8_t) ((body0 >> 24) & 0xFF);
+    uint32_t body1 = 1u << 26;  // ADDR_INFO_NUM = 1 (single contiguous buffer)
+    out[4] = (uint8_t) (body1 & 0xFF);
+    out[5] = (uint8_t) ((body1 >> 8) & 0xFF);
+    out[6] = (uint8_t) ((body1 >> 16) & 0xFF);
+    out[7] = (uint8_t) ((body1 >> 24) & 0xFF);
+    uint32_t body2 = ((qsel & 0x3F) << 17) | (frame_len & 0x3FFF);  // QSEL, TXPKT_SIZE
+    out[8] = (uint8_t) (body2 & 0xFF);
+    out[9] = (uint8_t) ((body2 >> 8) & 0xFF);
+    out[10] = (uint8_t) ((body2 >> 16) & 0xFF);
+    out[11] = (uint8_t) ((body2 >> 24) & 0xFF);
     // body dword3 (AGG_EN/SW_SEQ) stays 0 - no aggregation, sequence
     // number left to the chip's own real per-TID assignment.
     // Info dwords (offset 24..) all stay 0 - USE_RATE=0 lets the chip
@@ -398,18 +398,18 @@ static void build_tx_wd(u8* out, u32 frame_len, u32 qsel, u32 channel_dma) {
 // itself into a buffer this function's returned address entry can
 // point at (kept as a separate buffer rather than appended in-place,
 // since callers already build frames in their own static buffers).
-static void build_tx_wd_and_addr(u8* out, const u8* frame, u32 frame_len, u32 qsel, u32 channel_dma) {
+static void build_tx_wd_and_addr(uint8_t* out, const uint8_t* frame, uint32_t frame_len, uint32_t qsel, uint32_t channel_dma) {
     build_tx_wd(out, frame_len, qsel, channel_dma);
-    u16 opt = (u16) (frame_len & 0x3FFF) | (1u << 14);
-    out[TX_WD_LEN + 0] = (u8) (frame_len & 0xFF);
-    out[TX_WD_LEN + 1] = (u8) ((frame_len >> 8) & 0xFF);
-    out[TX_WD_LEN + 2] = (u8) (opt & 0xFF);
-    out[TX_WD_LEN + 3] = (u8) ((opt >> 8) & 0xFF);
-    u32 dma_lo = (u32) phys_of((void*) frame);
-    out[TX_WD_LEN + 4] = (u8) (dma_lo & 0xFF);
-    out[TX_WD_LEN + 5] = (u8) ((dma_lo >> 8) & 0xFF);
-    out[TX_WD_LEN + 6] = (u8) ((dma_lo >> 16) & 0xFF);
-    out[TX_WD_LEN + 7] = (u8) ((dma_lo >> 24) & 0xFF);
+    uint16_t opt = (uint16_t) (frame_len & 0x3FFF) | (1u << 14);
+    out[TX_WD_LEN + 0] = (uint8_t) (frame_len & 0xFF);
+    out[TX_WD_LEN + 1] = (uint8_t) ((frame_len >> 8) & 0xFF);
+    out[TX_WD_LEN + 2] = (uint8_t) (opt & 0xFF);
+    out[TX_WD_LEN + 3] = (uint8_t) ((opt >> 8) & 0xFF);
+    uint32_t dma_lo = (uint32_t) phys_of((void*) frame);
+    out[TX_WD_LEN + 4] = (uint8_t) (dma_lo & 0xFF);
+    out[TX_WD_LEN + 5] = (uint8_t) ((dma_lo >> 8) & 0xFF);
+    out[TX_WD_LEN + 6] = (uint8_t) ((dma_lo >> 16) & 0xFF);
+    out[TX_WD_LEN + 7] = (uint8_t) ((dma_lo >> 24) & 0xFF);
 }
 
 // Real qsel/channel_dma values (confirmed this session): CH8 = real
@@ -420,16 +420,16 @@ static void build_tx_wd_and_addr(u8* out, const u8* frame, u32 frame_len, u32 qs
 #define QSEL_DATA_BE 0x00
 #define CHDMA_DATA_BE 0
 
-bool rtw89_mgmt_send(const u8* frame, u32 len) {
+bool rtw89_mgmt_send(const uint8_t* frame, uint32_t len) {
     if (!g_chip_ready) {
         return false;
     }
-    static u8 wd_buf[TX_WD_LEN + 8];
-    static u8 frame_buf[2400];
+    static uint8_t wd_buf[TX_WD_LEN + 8];
+    static uint8_t frame_buf[2400];
     if (len > sizeof(frame_buf)) {
         return false;
     }
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < len) {
         frame_buf[i] = frame[i];
         i = i + 1;
@@ -439,16 +439,16 @@ bool rtw89_mgmt_send(const u8* frame, u32 len) {
     return true;
 }
 
-bool rtw89_data_send(const u8* frame, u32 len) {
+bool rtw89_data_send(const uint8_t* frame, uint32_t len) {
     if (!g_chip_ready) {
         return false;
     }
-    static u8 wd_buf[TX_WD_LEN + 8];
-    static u8 frame_buf[2400];
+    static uint8_t wd_buf[TX_WD_LEN + 8];
+    static uint8_t frame_buf[2400];
     if (len > sizeof(frame_buf)) {
         return false;
     }
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < len) {
         frame_buf[i] = frame[i];
         i = i + 1;
@@ -464,29 +464,29 @@ bool rtw89_data_send(const u8* frame, u32 len) {
 // pre-allocated buffers is reused in place forever, confirmed real
 // allocation model).
 static void rxq_ring_setup(void) {
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < RX_RING_DEPTH * 8) {
         g_rxq_bd[i] = 0;
         i = i + 1;
     }
-    u32 slot = 0;
+    uint32_t slot = 0;
     while (slot < RX_RING_DEPTH) {
-        u32 off = slot * 8;
-        u16 opt = 0;
-        g_rxq_bd[off + 0] = (u8) (RX_BUF_SIZE & 0xFF);
-        g_rxq_bd[off + 1] = (u8) ((RX_BUF_SIZE >> 8) & 0xFF);
-        g_rxq_bd[off + 2] = (u8) (opt & 0xFF);
-        g_rxq_bd[off + 3] = (u8) ((opt >> 8) & 0xFF);
-        u32 dma_lo = (u32) phys_of(&g_rxq_bufs[slot][0]);
-        g_rxq_bd[off + 4] = (u8) (dma_lo & 0xFF);
-        g_rxq_bd[off + 5] = (u8) ((dma_lo >> 8) & 0xFF);
-        g_rxq_bd[off + 6] = (u8) ((dma_lo >> 16) & 0xFF);
-        g_rxq_bd[off + 7] = (u8) ((dma_lo >> 24) & 0xFF);
+        uint32_t off = slot * 8;
+        uint16_t opt = 0;
+        g_rxq_bd[off + 0] = (uint8_t) (RX_BUF_SIZE & 0xFF);
+        g_rxq_bd[off + 1] = (uint8_t) ((RX_BUF_SIZE >> 8) & 0xFF);
+        g_rxq_bd[off + 2] = (uint8_t) (opt & 0xFF);
+        g_rxq_bd[off + 3] = (uint8_t) ((opt >> 8) & 0xFF);
+        uint32_t dma_lo = (uint32_t) phys_of(&g_rxq_bufs[slot][0]);
+        g_rxq_bd[off + 4] = (uint8_t) (dma_lo & 0xFF);
+        g_rxq_bd[off + 5] = (uint8_t) ((dma_lo >> 8) & 0xFF);
+        g_rxq_bd[off + 6] = (uint8_t) ((dma_lo >> 16) & 0xFF);
+        g_rxq_bd[off + 7] = (uint8_t) ((dma_lo >> 24) & 0xFF);
         slot = slot + 1;
     }
     reg_write16(g_mmio_base + R_AX_RXQ_RXBD_NUM, RX_RING_DEPTH);
-    reg_write32(g_mmio_base + R_AX_RXQ_RXBD_DESA_L, (u32) phys_of(&g_rxq_bd[0]));
-    reg_write32(g_mmio_base + R_AX_RXQ_RXBD_DESA_H, (u32) (phys_of(&g_rxq_bd[0]) >> 32));
+    reg_write32(g_mmio_base + R_AX_RXQ_RXBD_DESA_L, (uint32_t) phys_of(&g_rxq_bd[0]));
+    reg_write32(g_mmio_base + R_AX_RXQ_RXBD_DESA_H, (uint32_t) (phys_of(&g_rxq_bd[0]) >> 32));
     g_rxq_wp = 0;
 }
 
@@ -500,34 +500,34 @@ static void rxq_ring_setup(void) {
 // returned - every other real RPKT_TYPE (C2H/PPDU-stat/etc) is
 // silently skipped (consumed, but not handed to the caller) since
 // this driver has no use for them.
-u32 rtw89_rx_poll(u8* buf, u32 max_len) {
+uint32_t rtw89_rx_poll(uint8_t* buf, uint32_t max_len) {
     if (!g_chip_ready) {
         return 0;
     }
-    u16 idx = reg_read16(g_mmio_base + R_AX_RXQ_RXBD_IDX);
-    u16 cnt = (u16) ((idx - g_rxq_wp) % RX_RING_DEPTH);
+    uint16_t idx = reg_read16(g_mmio_base + R_AX_RXQ_RXBD_IDX);
+    uint16_t cnt = (uint16_t) ((idx - g_rxq_wp) % RX_RING_DEPTH);
     if (cnt == 0) {
         return 0;
     }
 
-    u32 result_len = 0;
-    u16 slot = (u16) (g_rxq_wp % RX_RING_DEPTH);
-    const u8* pkt = &g_rxq_bufs[slot][0];
-    u32 meta = read_le32(pkt);
-    u32 write_size = meta & 0x3FFF;
+    uint32_t result_len = 0;
+    uint16_t slot = (uint16_t) (g_rxq_wp % RX_RING_DEPTH);
+    const uint8_t* pkt = &g_rxq_bufs[slot][0];
+    uint32_t meta = read_le32(pkt);
+    uint32_t write_size = meta & 0x3FFF;
     if (write_size >= 4) {
-        const u8* desc = pkt + 4;
-        u32 desc0 = read_le32(desc);
-        u32 rpkt_type = (desc0 >> 24) & 0xF;
-        u32 rpkt_len = desc0 & 0x3FFF;
-        u32 shift = (desc0 >> 14) & 0x3;
-        u32 long_rxd = (desc0 >> 31) & 0x1;
-        u32 drv_info_size = (desc0 >> 28) & 0x7;
-        u32 desc_len = long_rxd ? 24 : 16;
-        u32 payload_off = 4 + desc_len + shift * 2 + drv_info_size * 8;
+        const uint8_t* desc = pkt + 4;
+        uint32_t desc0 = read_le32(desc);
+        uint32_t rpkt_type = (desc0 >> 24) & 0xF;
+        uint32_t rpkt_len = desc0 & 0x3FFF;
+        uint32_t shift = (desc0 >> 14) & 0x3;
+        uint32_t long_rxd = (desc0 >> 31) & 0x1;
+        uint32_t drv_info_size = (desc0 >> 28) & 0x7;
+        uint32_t desc_len = long_rxd ? 24 : 16;
+        uint32_t payload_off = 4 + desc_len + shift * 2 + drv_info_size * 8;
         if (rpkt_type == RTW89_RPKT_TYPE_WIFI && payload_off + rpkt_len <= write_size + 4
             && rpkt_len <= max_len) {
-            u32 i = 0;
+            uint32_t i = 0;
             while (i < rpkt_len) {
                 buf[i] = pkt[payload_off + i];
                 i = i + 1;
@@ -536,7 +536,7 @@ u32 rtw89_rx_poll(u8* buf, u32 max_len) {
         }
     }
 
-    g_rxq_wp = (u16) (g_rxq_wp + 1);
+    g_rxq_wp = (uint16_t) (g_rxq_wp + 1);
     reg_write16(g_mmio_base + R_AX_RXQ_RXBD_IDX, g_rxq_wp);
     return result_len;
 }
@@ -544,11 +544,11 @@ u32 rtw89_rx_poll(u8* buf, u32 max_len) {
 // Chunks and sends one firmware section's payload, real H2C header
 // (type=H2C, class=MAC_FWDL, func=FWHDR_DL for the header packet,
 // headerless for section payload chunks) prepended to each packet.
-static void download_section(const u8* data, u32 len) {
-    static u8 pkt_buf[8 + FWDL_SECTION_PER_PKT_LEN];
-    u32 offset = 0;
+static void download_section(const uint8_t* data, uint32_t len) {
+    static uint8_t pkt_buf[8 + FWDL_SECTION_PER_PKT_LEN];
+    uint32_t offset = 0;
     while (offset < len) {
-        u32 chunk = len - offset;
+        uint32_t chunk = len - offset;
         if (chunk > FWDL_SECTION_PER_PKT_LEN) {
             chunk = FWDL_SECTION_PER_PKT_LEN;
         }
@@ -558,7 +558,7 @@ static void download_section(const u8* data, u32 len) {
         // build minimal/zeroed beyond that, matching this phase's own
         // scope (only the download path is needed, not the general
         // H2C command dispatch this real chip's full driver also has).
-        u32 i = 0;
+        uint32_t i = 0;
         while (i < 8) {
             pkt_buf[i] = 0;
             i = i + 1;
@@ -574,8 +574,8 @@ static void download_section(const u8* data, u32 len) {
 }
 
 static bool fw_download(void) {
-    const u8* fw = (const u8*) &g_rtw89_fw_start;
-    u32 fw_len = (u32) ((u64) &g_rtw89_fw_end - (u64) &g_rtw89_fw_start);
+    const uint8_t* fw = (const uint8_t*) &g_rtw89_fw_start;
+    uint32_t fw_len = (uint32_t) ((uint64_t) &g_rtw89_fw_end - (uint64_t) &g_rtw89_fw_start);
     if (fw_len < FW_HDR_SIZE) {
         return false;
     }
@@ -583,15 +583,15 @@ static bool fw_download(void) {
     // Send the 32-byte firmware header itself as its own H2C packet first.
     download_section(fw, FW_HDR_SIZE);
 
-    u32 w6 = read_le32(&fw[6 * 4]);
-    u32 section_count = (w6 >> 8) & 0xFF;
+    uint32_t w6 = read_le32(&fw[6 * 4]);
+    uint32_t section_count = (w6 >> 8) & 0xFF;
 
-    u32 pos = FW_HDR_SIZE;
-    u32 s = 0;
+    uint32_t pos = FW_HDR_SIZE;
+    uint32_t s = 0;
     while (s < section_count && pos + FW_SECTION_HDR_SIZE <= fw_len) {
-        u32 sec_w1 = read_le32(&fw[pos + 4]);
-        u32 sec_size = sec_w1 & 0xFFFFFF;
-        u32 sec_data_off = pos + FW_SECTION_HDR_SIZE;
+        uint32_t sec_w1 = read_le32(&fw[pos + 4]);
+        uint32_t sec_size = sec_w1 & 0xFFFFFF;
+        uint32_t sec_data_off = pos + FW_SECTION_HDR_SIZE;
         if (sec_data_off + sec_size > fw_len) {
             return false;
         }
@@ -600,9 +600,9 @@ static bool fw_download(void) {
         s = s + 1;
     }
 
-    u32 spins = 0;
+    uint32_t spins = 0;
     while (spins < 5000000) {
-        u8 status = (u8) ((reg_read8(g_mmio_base + R_AX_WCPU_FW_CTRL) >> B_WCPU_FWDL_STS_SHIFT) & B_WCPU_FWDL_STS_MASK);
+        uint8_t status = (uint8_t) ((reg_read8(g_mmio_base + R_AX_WCPU_FW_CTRL) >> B_WCPU_FWDL_STS_SHIFT) & B_WCPU_FWDL_STS_MASK);
         g_rtw89_fwdl_status = status;
         if (status == RTW89_FWDL_WCPU_FW_INIT_RDY) {
             return true;
@@ -648,29 +648,29 @@ static bool fw_download(void) {
 // e.g. Phase 1's bounded_wait_bits32 - uses an iteration-count spin,
 // not a calibrated timer) - a short fixed spin count is used instead,
 // generously exceeding the real microsecond budgets on any real CPU.
-static void small_delay(u32 iterations) {
-    volatile u32 dummy = 0;
-    u32 i = 0;
+static void small_delay(uint32_t iterations) {
+    volatile uint32_t dummy = 0;
+    uint32_t i = 0;
     while (i < iterations) {
         dummy = dummy + 1;
         i = i + 1;
     }
 }
 
-static bool swsi_write_rf(u32 path, u32 addr, u32 val) {
+static bool swsi_write_rf(uint32_t path, uint32_t addr, uint32_t val) {
     if (!bounded_wait_bits32(g_mmio_base + R_SWSI_V1, B_SWSI_BUSY_MASK_V1, false)) {
         return false;
     }
-    u32 v = ((path & 0x7u) << 28) | ((addr & 0xFFu) << 20) | (val & 0xFFFFFu);
+    uint32_t v = ((path & 0x7u) << 28) | ((addr & 0xFFu) << 20) | (val & 0xFFFFFu);
     reg_write32(g_mmio_base + R_SWSI_DATA_V1, v);
     return true;
 }
 
-static bool swsi_read_rf(u32 path, u32 addr, u32* out) {
+static bool swsi_read_rf(uint32_t path, uint32_t addr, uint32_t* out) {
     if (!bounded_wait_bits32(g_mmio_base + R_SWSI_V1, B_SWSI_BUSY_MASK_V1, false)) {
         return false;
     }
-    u32 req = ((path & 0x7u) << 8) | (addr & 0xFFu);
+    uint32_t req = ((path & 0x7u) << 8) | (addr & 0xFFu);
     reg_write32(g_mmio_base + R_SWSI_READ_ADDR_V1, req);
     small_delay(2000);  // real fixed 2us settle delay
     if (!bounded_wait_bits32(g_mmio_base + R_SWSI_V1, B_SWSI_R_DATA_DONE_V1, true)) {
@@ -690,7 +690,7 @@ static bool swsi_read_rf(u32 path, u32 addr, u32* out) {
 // no formula) into RR_CFGCH with BW2(bit12) forced set, poll RR_LPF's
 // BUSY bit clear (PLL settle, bounded), restore RR_LDO, toggle
 // RR_LCKST bit0 0->1 to confirm lock.
-bool rtw89_set_channel(u8 channel) {
+bool rtw89_set_channel(uint8_t channel) {
     if (!g_chip_ready) {
         return false;
     }
@@ -698,24 +698,24 @@ bool rtw89_set_channel(u8 channel) {
         return false;
     }
 
-    u32 ldo;
+    uint32_t ldo;
     if (!swsi_read_rf(RF_PATH_A, RR_LDO, &ldo)) {
         return false;
     }
-    u32 ldo_sel_set = (ldo & ~(0x7u << 6)) | (0x1u << 6);
+    uint32_t ldo_sel_set = (ldo & ~(0x7u << 6)) | (0x1u << 6);
     if (!swsi_write_rf(RF_PATH_A, RR_LDO, ldo_sel_set)) {
         return false;
     }
 
-    u32 cfgch = ((u32) channel & 0xFFu) | (1u << 12);  // BAND0/1=0 (2.4GHz), BW2 forced
+    uint32_t cfgch = ((uint32_t) channel & 0xFFu) | (1u << 12);  // BAND0/1=0 (2.4GHz), BW2 forced
     if (!swsi_write_rf(RF_PATH_A, RR_CFGCH, cfgch)) {
         return false;
     }
 
     bool locked = false;
-    u32 spins = 0;
+    uint32_t spins = 0;
     while (spins < 2000) {
-        u32 lpf;
+        uint32_t lpf;
         if (!swsi_read_rf(RF_PATH_A, RR_LPF, &lpf)) {
             return false;
         }
@@ -733,7 +733,7 @@ bool rtw89_set_channel(u8 channel) {
         return false;
     }
 
-    u32 lckst;
+    uint32_t lckst;
     if (!swsi_read_rf(RF_PATH_A, RR_LCKST, &lckst)) {
         return false;
     }
@@ -753,13 +753,13 @@ bool rtw89_set_channel(u8 channel) {
 // table is still per-TID (8 entries) since a real AP may legitimately
 // use other TIDs, even though this driver's own sends never do.
 bool g_rtw89_ccmp_installed;
-static u8 g_ccmp_bssid[6];
-static u8 g_ccmp_tk_round_keys[AES128_ROUND_KEY_BYTES];
-static u8 g_tx_pn[6];  // PN0..PN5, real 48-bit monotonic counter
-static u8 g_rx_pn_per_tid[8][6];
+static uint8_t g_ccmp_bssid[6];
+static uint8_t g_ccmp_tk_round_keys[AES128_ROUND_KEY_BYTES];
+static uint8_t g_tx_pn[6];  // PN0..PN5, real 48-bit monotonic counter
+static uint8_t g_rx_pn_per_tid[8][6];
 static bool g_rx_pn_valid[8];
 
-void rtw89_set_bssid(const u8 bssid[6]) {
+void rtw89_set_bssid(const uint8_t bssid[6]) {
     int i = 0;
     while (i < 6) {
         g_ccmp_bssid[i] = bssid[i];
@@ -767,7 +767,7 @@ void rtw89_set_bssid(const u8 bssid[6]) {
     }
 }
 
-void rtw89_install_ccmp_key(const u8 bssid[6], const u8 tk[16]) {
+void rtw89_install_ccmp_key(const uint8_t bssid[6], const uint8_t tk[16]) {
     rtw89_set_bssid(bssid);
     aes128_key_expand(tk, g_ccmp_tk_round_keys);
     int i = 0;
@@ -783,10 +783,10 @@ void rtw89_install_ccmp_key(const u8 bssid[6], const u8 tk[16]) {
     g_rtw89_ccmp_installed = true;
 }
 
-static void pn_increment(u8 pn[6]) {
+static void pn_increment(uint8_t pn[6]) {
     int i = 0;
     while (i < 6) {
-        pn[i] = (u8) (pn[i] + 1);
+        pn[i] = (uint8_t) (pn[i] + 1);
         if (pn[i] != 0) {
             break;
         }
@@ -796,7 +796,7 @@ static void pn_increment(u8 pn[6]) {
 
 // pn_a is strictly greater than pn_b (both little-endian byte arrays,
 // PN0=LSB..PN5=MSB, real 48-bit unsigned comparison).
-static bool pn_greater(const u8 pn_a[6], const u8 pn_b[6]) {
+static bool pn_greater(const uint8_t pn_a[6], const uint8_t pn_b[6]) {
     int i = 5;
     while (i >= 0) {
         if (pn_a[i] != pn_b[i]) {
@@ -809,10 +809,10 @@ static bool pn_greater(const u8 pn_a[6], const u8 pn_b[6]) {
 
 // Real 802.11i CCMP AAD (12.5.3.3.3) for a QoS-Data, non-4-address,
 // non-HT frame: masked FC || A1 || A2 || A3 || masked SC || masked QC.
-static u32 build_ccmp_aad(const u8* dot11_header_and_qos, u16 frame_control, u8* aad_out) {
-    u16 fc_masked = (u16) (frame_control & ~((1u << 11) | (1u << 12) | (1u << 13)));
-    aad_out[0] = (u8) fc_masked;
-    aad_out[1] = (u8) (fc_masked >> 8);
+static uint32_t build_ccmp_aad(const uint8_t* dot11_header_and_qos, uint16_t frame_control, uint8_t* aad_out) {
+    uint16_t fc_masked = (uint16_t) (frame_control & ~((1u << 11) | (1u << 12) | (1u << 13)));
+    aad_out[0] = (uint8_t) fc_masked;
+    aad_out[1] = (uint8_t) (fc_masked >> 8);
     int i = 0;
     while (i < 18) {  // addr1+addr2+addr3, 6 bytes each, at header offset 4
         aad_out[2 + i] = dot11_header_and_qos[4 + i];
@@ -825,8 +825,8 @@ static u32 build_ccmp_aad(const u8* dot11_header_and_qos, u16 frame_control, u8*
     return 24;
 }
 
-static void build_ccmp_nonce(const u8 a2[6], const u8 pn[6], u8 tid, u8 nonce_out[13]) {
-    nonce_out[0] = (u8) (tid & 0x0F);
+static void build_ccmp_nonce(const uint8_t a2[6], const uint8_t pn[6], uint8_t tid, uint8_t nonce_out[13]) {
+    nonce_out[0] = (uint8_t) (tid & 0x0F);
     int i = 0;
     while (i < 6) {
         nonce_out[1 + i] = a2[i];
@@ -841,18 +841,18 @@ static void build_ccmp_nonce(const u8 a2[6], const u8 pn[6], u8 tid, u8 nonce_ou
     }
 }
 
-bool rtw89_send_data_frame(const u8 dst_mac[6], const u8* payload, u32 len) {
+bool rtw89_send_data_frame(const uint8_t dst_mac[6], const uint8_t* payload, uint32_t len) {
     if (!g_chip_ready) {
         return false;
     }
-    static u8 frame[2400];
+    static uint8_t frame[2400];
     if (24 + 2 + 8 + len + AES_CCM_MIC_LEN > sizeof(frame)) {
         return false;
     }
 
-    static u16 g_data_seq;
+    static uint16_t g_data_seq;
     dot11_hdr* hdr0 = (dot11_hdr*) frame;
-    hdr0->frame_control = (u16) ((8 << 4) | (2 << 2) | (1 << 8));  // QoS Data, toDS=1
+    hdr0->frame_control = (uint16_t) ((8 << 4) | (2 << 2) | (1 << 8));  // QoS Data, toDS=1
     hdr0->duration = 0;
     int mi = 0;
     while (mi < 6) {
@@ -861,14 +861,14 @@ bool rtw89_send_data_frame(const u8 dst_mac[6], const u8* payload, u32 len) {
         hdr0->addr3[mi] = dst_mac[mi];
         mi = mi + 1;
     }
-    hdr0->seq_ctrl = (u16) (g_data_seq << 4);
-    g_data_seq = (u16) (g_data_seq + 1);
+    hdr0->seq_ctrl = (uint16_t) (g_data_seq << 4);
+    g_data_seq = (uint16_t) (g_data_seq + 1);
     frame[24] = 0;  // QoS control - TID 0
     frame[25] = 0;
 
-    u32 body_off = 26;  // 24-byte header + 2-byte QoS control
+    uint32_t body_off = 26;  // 24-byte header + 2-byte QoS control
     if (!g_rtw89_ccmp_installed) {
-        u32 i = 0;
+        uint32_t i = 0;
         while (i < len) {
             frame[body_off + i] = payload[i];
             i = i + 1;
@@ -887,16 +887,16 @@ bool rtw89_send_data_frame(const u8 dst_mac[6], const u8* payload, u32 len) {
     frame[body_off + 7] = g_tx_pn[5];
 
     dot11_hdr* h = (dot11_hdr*) frame;
-    u16 fc_protected = (u16) (h->frame_control | (1u << 14));
+    uint16_t fc_protected = (uint16_t) (h->frame_control | (1u << 14));
     h->frame_control = fc_protected;
-    u8 aad[24];
+    uint8_t aad[24];
     build_ccmp_aad(frame, fc_protected, aad);
-    u8 nonce[13];
+    uint8_t nonce[13];
     build_ccmp_nonce(h->addr2, g_tx_pn, 0, nonce);
 
-    u8 mic[AES_CCM_MIC_LEN];
+    uint8_t mic[AES_CCM_MIC_LEN];
     aes_ccm_encrypt(g_ccmp_tk_round_keys, nonce, aad, 24, payload, len, &frame[body_off + 8], mic);
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < AES_CCM_MIC_LEN) {
         frame[body_off + 8 + len + i] = mic[i];
         i = i + 1;
@@ -904,29 +904,29 @@ bool rtw89_send_data_frame(const u8 dst_mac[6], const u8* payload, u32 len) {
     return rtw89_data_send(frame, body_off + 8 + len + AES_CCM_MIC_LEN);
 }
 
-u32 rtw89_recv_data_frame(u8 src_mac_out[6], u8* payload_out, u32 max_len) {
+uint32_t rtw89_recv_data_frame(uint8_t src_mac_out[6], uint8_t* payload_out, uint32_t max_len) {
     if (!g_chip_ready) {
         return 0;
     }
-    static u8 frame[2400];
-    u32 len = rtw89_rx_poll(frame, sizeof(frame));
+    static uint8_t frame[2400];
+    uint32_t len = rtw89_rx_poll(frame, sizeof(frame));
     if (len < 24) {
         return 0;
     }
     dot11_hdr* h = (dot11_hdr*) frame;
-    u16 fc = h->frame_control;
-    u16 type = (u16) ((fc >> 2) & 0x3);
+    uint16_t fc = h->frame_control;
+    uint16_t type = (uint16_t) ((fc >> 2) & 0x3);
     if (type != 2) {  // Data
         return 0;
     }
-    u16 subtype = (u16) ((fc >> 4) & 0xF);
-    u32 hdr_len = 24;
-    u8 tid = 0;
+    uint16_t subtype = (uint16_t) ((fc >> 4) & 0xF);
+    uint32_t hdr_len = 24;
+    uint8_t tid = 0;
     if ((subtype & 0x8) != 0) {
         if (len < 26) {
             return 0;
         }
-        tid = (u8) (frame[24] & 0x0F);
+        tid = (uint8_t) (frame[24] & 0x0F);
         hdr_len = 26;
     }
     // Real fromDS=1/toDS=0 address semantics (AP -> STA): addr1=DA
@@ -941,7 +941,7 @@ u32 rtw89_recv_data_frame(u8 src_mac_out[6], u8* payload_out, u32 max_len) {
 
     bool protected_frame = (fc & (1u << 14)) != 0;
     if (!protected_frame || !g_rtw89_ccmp_installed) {
-        u32 body_len = len - hdr_len;
+        uint32_t body_len = len - hdr_len;
         if (body_len > max_len) {
             body_len = max_len;
         }
@@ -956,7 +956,7 @@ u32 rtw89_recv_data_frame(u8 src_mac_out[6], u8* payload_out, u32 max_len) {
     if (len < hdr_len + 8 + AES_CCM_MIC_LEN) {
         return 0;
     }
-    u8 pn[6];
+    uint8_t pn[6];
     pn[0] = frame[hdr_len + 0];
     pn[1] = frame[hdr_len + 1];
     pn[2] = frame[hdr_len + 4];
@@ -970,15 +970,15 @@ u32 rtw89_recv_data_frame(u8 src_mac_out[6], u8* payload_out, u32 max_len) {
         return 0;  // real replay-protection rejection, not decorative
     }
 
-    u32 cipher_len = len - hdr_len - 8 - AES_CCM_MIC_LEN;
+    uint32_t cipher_len = len - hdr_len - 8 - AES_CCM_MIC_LEN;
     if (cipher_len > max_len) {
         return 0;
     }
-    u8 aad[24];
+    uint8_t aad[24];
     build_ccmp_aad(frame, fc, aad);
-    u8 nonce[13];
+    uint8_t nonce[13];
     build_ccmp_nonce(h->addr2, pn, tid, nonce);
-    const u8* mic = &frame[hdr_len + 8 + cipher_len];
+    const uint8_t* mic = &frame[hdr_len + 8 + cipher_len];
     if (!aes_ccm_decrypt(g_ccmp_tk_round_keys, nonce, aad, 24, &frame[hdr_len + 8], cipher_len, mic,
                           payload_out)) {
         return 0;  // real MIC failure - tampered or wrong key, not returned as valid
@@ -993,27 +993,27 @@ u32 rtw89_recv_data_frame(u8 src_mac_out[6], u8* payload_out, u32 max_len) {
     return cipher_len;
 }
 
-static const u64 RTW89_MMIO_VADDR = 0x67000000;
-static const u64 RTW89_MMIO_PAGES = 256;  // real confirmed BAR0 size: 1MB (lspci -nnvs) = 256 * 4KB
+static const uint64_t RTW89_MMIO_VADDR = 0x67000000;
+static const uint64_t RTW89_MMIO_PAGES = 256;  // real confirmed BAR0 size: 1MB (lspci -nnvs) = 256 * 4KB
 
 bool rtw89_init(void) {
-    u8 bus, device, function;
+    uint8_t bus, device, function;
     if (!find_rtw89(&bus, &device, &function)) {
         return false;
     }
 
-    u32 command = pci_config_read_dword(bus, device, function, 0x04);
+    uint32_t command = pci_config_read_dword(bus, device, function, 0x04);
     command = command | 0x2 | 0x4;
     pci_config_write_dword(bus, device, function, 0x04, command);
 
-    u32 bar0_lo = pci_config_read_dword(bus, device, function, 0x10) & ~((u32) 0xF);
-    u32 bar0_hi = pci_config_read_dword(bus, device, function, 0x14);
-    u64 mmio_phys = (((u64) bar0_hi) << 32) | (u64) bar0_lo;
+    uint32_t bar0_lo = pci_config_read_dword(bus, device, function, 0x10) & ~((uint32_t) 0xF);
+    uint32_t bar0_hi = pci_config_read_dword(bus, device, function, 0x14);
+    uint64_t mmio_phys = (((uint64_t) bar0_hi) << 32) | (uint64_t) bar0_lo;
     if (mmio_phys == 0) {
         return false;
     }
 
-    u64 page = 0;
+    uint64_t page = 0;
     while (page < RTW89_MMIO_PAGES) {
         if (!map_page(RTW89_MMIO_VADDR + page * 4096, mmio_phys + page * 4096, 0x02 | PAGE_NX)) {
             return false;
@@ -1047,14 +1047,14 @@ bool rtw89_init(void) {
     // session's research (see rtw89.h's own comment) - a random
     // locally-administered MAC is generated instead, sufficient for
     // real association (no real AP validates STA vendor OUIs).
-    u32 r1 = rand_next();
-    u32 r2 = rand_next();
-    g_rtw89_our_mac[0] = (u8) ((r1 & 0xFC) | 0x02);  // locally-administered, unicast
-    g_rtw89_our_mac[1] = (u8) (r1 >> 8);
-    g_rtw89_our_mac[2] = (u8) (r1 >> 16);
-    g_rtw89_our_mac[3] = (u8) (r1 >> 24);
-    g_rtw89_our_mac[4] = (u8) r2;
-    g_rtw89_our_mac[5] = (u8) (r2 >> 8);
+    uint32_t r1 = rand_next();
+    uint32_t r2 = rand_next();
+    g_rtw89_our_mac[0] = (uint8_t) ((r1 & 0xFC) | 0x02);  // locally-administered, unicast
+    g_rtw89_our_mac[1] = (uint8_t) (r1 >> 8);
+    g_rtw89_our_mac[2] = (uint8_t) (r1 >> 16);
+    g_rtw89_our_mac[3] = (uint8_t) (r1 >> 24);
+    g_rtw89_our_mac[4] = (uint8_t) r2;
+    g_rtw89_our_mac[5] = (uint8_t) (r2 >> 8);
 
     g_chip_ready = true;
     device_manager_register("Realtek RTL8852BE WiFi", DEVICE_CATEGORY_PCI, 0x10ECB852);

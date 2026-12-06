@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 // Neighbor Discovery Protocol (RFC 4861) - IPv6's ARP-equivalent (Neighbor
 // Solicitation/Advertisement) plus Router Solicitation/Advertisement for
@@ -14,7 +16,7 @@
 // exchange (cached afterward, same fixed-size-cache shape as
 // kernel/net/arp/arp.c's arp_resolve()). Brings the NIC up itself if
 // needed (kernel/net/arp/arp.c's own arp_init(), reused as-is).
-bool ndp_resolve(u8* target_ip6, u8* mac_out);
+bool ndp_resolve(uint8_t* target_ip6, uint8_t* mac_out);
 
 // Best-effort, one-shot SLAAC (RFC 4862): sends a Router Solicitation,
 // waits (tick-bounded) for a real Router Advertisement, and if one

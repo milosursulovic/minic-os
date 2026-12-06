@@ -23,6 +23,6 @@
 // IMAGE_TRANSPARENT, any other alpha becomes fully opaque - binary
 // transparency only, matching this codebase's existing all-or-nothing
 // compositing (no partial alpha blending exists anywhere else either).
-bool png_decode(const u8* data, u32 size, image* out);
+bool png_decode(const uint8_t* data, uint32_t size, image* out);
 
 #pragma GCC visibility pop

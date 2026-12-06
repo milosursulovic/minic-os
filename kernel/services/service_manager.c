@@ -12,7 +12,7 @@ service_entry g_services[SERVICE_SLOTS];
 // program uses (kernel/syscall/syscall.c's BUILTIN_LOAD_BASE, kmain.c's
 // own spawn calls, etc), but load_vaddr is randomized per spawn/respawn,
 // not the same fixed address every time.
-static const u64 SERVICE_LOAD_BASE = 0x80000000;
+static const uint64_t SERVICE_LOAD_BASE = 0x80000000;
 
 static void copy_bounded(char* dst, const char* src, int cap) {
     int i = 0;
@@ -34,7 +34,7 @@ static int find_service(const char* name) {
     return -1;
 }
 
-int service_register(const char* name, u8* image_start, u8* image_end, bool auto_restart) {
+int service_register(const char* name, uint8_t* image_start, uint8_t* image_end, bool auto_restart) {
     int existing = find_service(name);
     if (existing >= 0) {
         return existing;
@@ -59,13 +59,13 @@ int service_register(const char* name, u8* image_start, u8* image_end, bool auto
     return -1;
 }
 
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -78,8 +78,8 @@ static bool service_alive(int slot) {
 // any device grant is in place, so the service can't run its first
 // instruction without the handle it was promised.
 static int service_spawn(int slot) {
-    u64 load_vaddr = randomize_load_vaddr(SERVICE_LOAD_BASE);
-    u64 flags = disable_interrupts();
+    uint64_t load_vaddr = randomize_load_vaddr(SERVICE_LOAD_BASE);
+    uint64_t flags = disable_interrupts();
     int proc_index = spawn_process(g_services[slot].image_start, g_services[slot].image_end,
                                     load_vaddr, load_vaddr + 0x20000, false, NULL);
     if (proc_index >= 0 && g_services[slot].io_port_lo != 0) {
@@ -98,7 +98,7 @@ static int service_spawn(int slot) {
     return proc_index;
 }
 
-bool service_set_io_ports(const char* name, u16 lo, u16 hi) {
+bool service_set_io_ports(const char* name, uint16_t lo, uint16_t hi) {
     int slot = find_service(name);
     if (slot < 0 || lo == 0 || hi < lo) {
         return false;
@@ -165,7 +165,7 @@ bool service_restart(const char* name) {
     return service_start(name);
 }
 
-bool service_get_status(const char* name, bool* running_out, u32* restart_count_out, int* process_index_out) {
+bool service_get_status(const char* name, bool* running_out, uint32_t* restart_count_out, int* process_index_out) {
     int slot = find_service(name);
     if (slot < 0) {
         return false;
@@ -183,13 +183,13 @@ bool service_get_status(const char* name, bool* running_out, u32* restart_count_
     return true;
 }
 
-bool service_list_entry(int index, char* name_out, u32* flags_out, u32* restart_count_out) {
+bool service_list_entry(int index, char* name_out, uint32_t* flags_out, uint32_t* restart_count_out) {
     if (index < 0 || index >= SERVICE_SLOTS || !g_services[index].used) {
         return false;
     }
     copy_bounded(name_out, g_services[index].name, 32);
     bool actually_alive = service_alive(index);
-    u32 flags = 1;  // used
+    uint32_t flags = 1;  // used
     if (actually_alive) {
         flags = flags | 2;
     }

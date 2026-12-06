@@ -49,7 +49,7 @@ static void editor_clear_screen(bool keep_row0) {
 
 static void editor_save_and_exit(void) {
     fs_delete_file(g_editor_path);  // ok if it didn't exist yet - same delete-then-write overwrite pattern as cp/mv/settings
-    fs_write_file(g_editor_path, (u8*) &g_editor_buffer[0], (u32) g_editor_len);
+    fs_write_file(g_editor_path, (uint8_t*) &g_editor_buffer[0], (uint32_t) g_editor_len);
 
     g_editor_active = false;
     editor_clear_screen(true);
@@ -62,7 +62,7 @@ static void editor_save_and_exit(void) {
     serial_print(g_editor_path);
     vga_print(" (0x");
     serial_print(" (0x");
-    print_hex((u64) g_editor_len);
+    print_hex((uint64_t) g_editor_len);
     vga_print(" bytes)");
     serial_print(" bytes)");
     new_line();
@@ -70,7 +70,7 @@ static void editor_save_and_exit(void) {
 }
 
 void editor_start(const char* path) {
-    u8 temp[EDITOR_MAX_SIZE];
+    uint8_t temp[EDITOR_MAX_SIZE];
     int n = fs_read_file(path, temp, EDITOR_MAX_SIZE);
     if (n == -2) {
         vga_print("edit: file too large");
@@ -115,7 +115,7 @@ void editor_start(const char* path) {
     g_editor_active = true;
 }
 
-void editor_handle_scancode(u8 scancode) {
+void editor_handle_scancode(uint8_t scancode) {
     if (scancode == 0x01) {  // Esc - never mapped by init_scancode_table(), free to special-case
         editor_save_and_exit();
         return;

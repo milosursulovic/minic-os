@@ -6,20 +6,20 @@
 
 // Layout shared with proc/gui_toolkit/aio.h's gt_aio_submit_args.
 typedef struct __attribute__((packed)) {
-    u32 op;             // AIO_OP_*
-    i32 target_handle;  // a File handle (file ops) or Pipe handle (pipe read)
-    u64 buf;
-    u32 len;
-    u64 tag;
+    uint32_t op;             // AIO_OP_*
+    int32_t target_handle;  // a File handle (file ops) or Pipe handle (pipe read)
+    uint64_t buf;
+    uint32_t len;
+    uint64_t tag;
 } aio_submit_args;
 
-bool syscall_aio(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
+bool syscall_aio(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     (void) a3;
     int caller_process = g_tasks[g_current_task].process_index;
     if (num < 114 || num > 118) {
         return false;
     }
-    *result = (u64) -1;
+    *result = (uint64_t) -1;
     if (caller_process < 0) {
         return true;
     }
@@ -40,7 +40,7 @@ bool syscall_aio(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
             cq_destroy(cq);
             return true;
         }
-        *result = (u64) h;
+        *result = (uint64_t) h;
         return true;
     }
     if (num == 115) {
@@ -62,7 +62,7 @@ bool syscall_aio(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
             return true;
         }
         int ok = aio_submit(caller_process, cq, (int) args->op, target, args->buf, args->len, args->tag);
-        *result = (u64) (i64) ok;
+        *result = (uint64_t) (int64_t) ok;
         return true;
     }
     if (num == 116 || num == 117) {
@@ -74,7 +74,7 @@ bool syscall_aio(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
             return true;
         }
         int r = num == 116 ? cq_poll(caller_process, cq, out) : cq_wait(caller_process, cq, out);
-        *result = (u64) (i64) r;
+        *result = (uint64_t) (int64_t) r;
         return true;
     }
     // 118: pipe_read_wait(pipe_handle, buf, len) - the synchronous form of
@@ -83,10 +83,10 @@ bool syscall_aio(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
     if (pipe_index < 0 || a3 == 0) {
         return true;
     }
-    u32 n = 0;
+    uint32_t n = 0;
     while (n == 0) {
         wait_until_true(&g_pipes[pipe_index].nonempty);
-        n = pipe_read(pipe_index, (u8*) a2, (u32) a3);  // another reader may have won the race: loop
+        n = pipe_read(pipe_index, (uint8_t*) a2, (uint32_t) a3);  // another reader may have won the race: loop
     }
     *result = n;
     return true;

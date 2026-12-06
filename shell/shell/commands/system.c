@@ -71,7 +71,7 @@ void cmd_shutdown(void) {
 void cmd_reboot(void) {
     vga_print("rebooting...");
     serial_print("rebooting...");
-    u8 status;
+    uint8_t status;
     do {
         status = inb(0x64);
         if (status & 1) {
@@ -89,16 +89,16 @@ void cmd_reboot(void) {
 // actually in sync, not just "vga_update_cursor() got called somewhere".
 void cmd_cursor(void) {
     outb(0x3D4, 0x0E);
-    u8 hi = inb(0x3D5);
+    uint8_t hi = inb(0x3D5);
     outb(0x3D4, 0x0F);
-    u8 lo = inb(0x3D5);
+    uint8_t lo = inb(0x3D5);
     int hw_pos = ((int) hi << 8) | (int) lo;
     int sw_pos = g_vga_cursor;  // captured before any printing below moves it
 
     vga_print("cursor hw=0x");
     serial_print("cursor hw=0x");
-    print_hex((u64) hw_pos);
+    print_hex((uint64_t) hw_pos);
     vga_print(" sw=0x");
     serial_print(" sw=0x");
-    print_hex((u64) sw_pos);
+    print_hex((uint64_t) sw_pos);
 }

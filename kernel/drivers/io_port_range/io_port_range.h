@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -15,15 +17,15 @@
 
 typedef struct {
     bool used;
-    u16 port_start;
-    u16 port_end;  // inclusive
+    uint16_t port_start;
+    uint16_t port_end;  // inclusive
 } io_port_range;
 
 extern io_port_range g_io_port_ranges[IO_PORT_RANGE_SLOTS];
 
 // Returns the new range's slot index (the object's data_index), or -1
 // if every slot is taken.
-int io_port_range_create(u16 port_start, u16 port_end);
-bool io_port_range_contains(int slot, u16 port);
+int io_port_range_create(uint16_t port_start, uint16_t port_end);
+bool io_port_range_contains(int slot, uint16_t port);
 
 #pragma GCC visibility pop

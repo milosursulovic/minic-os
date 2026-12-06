@@ -13,8 +13,8 @@
 
 typedef struct {
     int window_id;
-    u32 x, y, size;  // square box, body-local rect
-    u32 box_color, check_color, bg_color;
+    uint32_t x, y, size;  // square box, body-local rect
+    uint32_t box_color, check_color, bg_color;
     bool checked;
     bool was_down;
 } checkbox;
@@ -27,11 +27,11 @@ static __attribute__((unused)) void checkbox_draw(checkbox* self) {
     outer.width = self->size;
     outer.height = self->size;
     outer.color = self->box_color;
-    gt_syscall(30, (u64) &outer, 0, 0);
+    gt_syscall(30, (uint64_t) &outer, 0, 0);
 
     // Inset by 2px on every side - an outline when unchecked (bg_color
     // inset over the box_color border), a solid fill when checked.
-    u32 inset = self->size > 4 ? 2 : 0;
+    uint32_t inset = self->size > 4 ? 2 : 0;
     gt_window_fill_rect_args inner;
     inner.id = self->window_id;
     inner.x = self->x + inset;
@@ -39,11 +39,11 @@ static __attribute__((unused)) void checkbox_draw(checkbox* self) {
     inner.width = self->size - (inset * 2);
     inner.height = self->size - (inset * 2);
     inner.color = self->checked ? self->check_color : self->bg_color;
-    gt_syscall(30, (u64) &inner, 0, 0);
+    gt_syscall(30, (uint64_t) &inner, 0, 0);
 }
 
-static __attribute__((unused)) void checkbox_init(checkbox* self, int window_id, u32 x, u32 y, u32 size,
-                            u32 box_color, u32 check_color, u32 bg_color, bool initial_checked) {
+static __attribute__((unused)) void checkbox_init(checkbox* self, int window_id, uint32_t x, uint32_t y, uint32_t size,
+                            uint32_t box_color, uint32_t check_color, uint32_t bg_color, bool initial_checked) {
     self->window_id = window_id;
     self->x = x;
     self->y = y;
@@ -62,23 +62,23 @@ static __attribute__((unused)) void checkbox_init(checkbox* self, int window_id,
 // click, since (unlike a Button) the visual state genuinely changed and
 // must persist, not just reflect "currently held down."
 static __attribute__((unused)) bool checkbox_poll(checkbox* self) {
-    if ((u64) self < 0x80000000 || (u64) self > 0x80220000) {
-        gt_debug_print("checkbox_poll: BAD self ptr 0x", (u64) self);
+    if ((uint64_t) self < 0x80000000 || (uint64_t) self > 0x80220000) {
+        gt_debug_print("checkbox_poll: BAD self ptr 0x", (uint64_t) self);
         return false;
     }
-    i32 win_x, win_y;
-    u32 win_width, win_height;
+    int32_t win_x, win_y;
+    uint32_t win_width, win_height;
     if (!gt_window_query(self->window_id, &win_x, &win_y, &win_width, &win_height)) {
         return false;
     }
-    i32 mouse_x, mouse_y;
-    u8 buttons;
+    int32_t mouse_x, mouse_y;
+    uint8_t buttons;
     gt_mouse_query(&mouse_x, &mouse_y, &buttons);
 
-    u32 screen_x = (u32) win_x + self->x;
-    u32 screen_y = (u32) win_y + self->y;
-    bool inside = (u32) mouse_x >= screen_x && (u32) mouse_x < screen_x + self->size
-        && (u32) mouse_y >= screen_y && (u32) mouse_y < screen_y + self->size;
+    uint32_t screen_x = (uint32_t) win_x + self->x;
+    uint32_t screen_y = (uint32_t) win_y + self->y;
+    bool inside = (uint32_t) mouse_x >= screen_x && (uint32_t) mouse_x < screen_x + self->size
+        && (uint32_t) mouse_y >= screen_y && (uint32_t) mouse_y < screen_y + self->size;
     bool left_down = (buttons & 1) != 0;
     bool clicked = inside && left_down && !self->was_down;
     self->was_down = left_down;

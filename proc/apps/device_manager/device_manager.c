@@ -21,7 +21,9 @@
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../gui_toolkit.h"
 #include "../../../kernel/drivers/device_manager/device_manager.h"
 
@@ -82,7 +84,7 @@ static void redraw_list(list_view* lst) {
     while (index < MAX_DEVICES) {
         char raw_name[32];
         int category;
-        u32 info;
+        uint32_t info;
         if (gt_device_list(index, raw_name, &category, &info)) {
             char* line = g_lines[row_count];
             int i = 0;
@@ -121,10 +123,10 @@ void _start(void) {
                    BODY_COLOR, BODY_COLOR, TEXT_COLOR, BODY_COLOR);
     redraw_list(&lst);
 
-    u64 last_rendered_ticks = gt_get_ticks();
+    uint64_t last_rendered_ticks = gt_get_ticks();
 
     for (;;) {
-        u64 current_ticks = gt_get_ticks();
+        uint64_t current_ticks = gt_get_ticks();
         if (current_ticks - last_rendered_ticks >= LIST_REDRAW_TICK_INTERVAL) {
             redraw_list(&lst);
             last_rendered_ticks = current_ticks;

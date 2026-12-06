@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -13,13 +15,13 @@
 // the real CMOS RTC time) so two closely-spaced boots don't reseed
 // identically just because the tick count resets to a similar small
 // value on its own.
-u32 rand_next(void);
+uint32_t rand_next(void);
 
 // base + a random page-aligned offset within ASLR_SLOTS pages - see
 // kernel/services/service_manager.c/kernel/syscall/syscall.c/kmain.c for
 // real call sites (every place THIS kernel decides where to load a
 // process, as opposed to a ring3-controlled address like syscall 6).
 #define ASLR_SLOTS 512  // 512 * 4096 = 2MB window
-u64 randomize_load_vaddr(u64 base);
+uint64_t randomize_load_vaddr(uint64_t base);
 
 #pragma GCC visibility pop

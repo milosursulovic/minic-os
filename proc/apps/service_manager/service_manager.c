@@ -28,7 +28,9 @@
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../gui_toolkit.h"
 #include "../../../kernel/services/service_manager.h"
 
@@ -131,8 +133,8 @@ static void redraw_rows(int window_id) {
     int index = 0;
     while (index < SERVICE_SLOTS) {
         char raw_name[32];
-        u32 flags;
-        u32 restart_count;
+        uint32_t flags;
+        uint32_t restart_count;
         if (gt_service_list(index, raw_name, &flags, &restart_count)) {
             copy_str(g_row_names[g_row_count], raw_name, 32);
 
@@ -187,7 +189,7 @@ void _start(void) {
                    ROW_COLOR, ROW_SELECTED_COLOR, TEXT_COLOR, BODY_COLOR);
     redraw_rows(window_id);
 
-    u64 last_rendered_ticks = gt_get_ticks();
+    uint64_t last_rendered_ticks = gt_get_ticks();
 
     for (;;) {
         if (button_poll(&g_start_btn)) {
@@ -217,7 +219,7 @@ void _start(void) {
             copy_str(g_selected_name, g_row_names[clicked_row], 32);
         }
 
-        u64 current_ticks = gt_get_ticks();
+        uint64_t current_ticks = gt_get_ticks();
         if (current_ticks - last_rendered_ticks >= LIST_REDRAW_TICK_INTERVAL) {
             redraw_rows(window_id);
             last_rendered_ticks = current_ticks;

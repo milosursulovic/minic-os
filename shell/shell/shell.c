@@ -87,7 +87,7 @@ static void shell_history_redraw(void) {
             g_line_buffer[g_line_len] = c;
             g_line_len = g_line_len + 1;
             vga_putc(c);
-            serial_putc((u8) c);
+            serial_putc((uint8_t) c);
             i = i + 1;
         }
     }
@@ -251,7 +251,7 @@ static void tab_replace_word(int count, const char* text) {
         g_line_buffer[g_line_len] = c;
         g_line_len = g_line_len + 1;
         vga_putc(c);
-        serial_putc((u8) c);
+        serial_putc((uint8_t) c);
         i = i + 1;
     }
 }
@@ -322,7 +322,7 @@ void shell_tab_complete(void) {
         int idx = 0;
         while (idx < MINIFS_MAX_FILES) {
             char name[20];
-            u32 size;
+            uint32_t size;
             bool is_dir;
             if (vfs_list_entry(g_shell_cwd, idx, name, &size, &is_dir)) {
                 if (starts_with(name, word)) {
@@ -398,7 +398,7 @@ void shell_tab_complete(void) {
     int p = 0;
     while (p < g_line_len) {
         vga_putc(g_line_buffer[p]);
-        serial_putc((u8) g_line_buffer[p]);
+        serial_putc((uint8_t) g_line_buffer[p]);
         p = p + 1;
     }
     g_line_cursor = g_line_len;

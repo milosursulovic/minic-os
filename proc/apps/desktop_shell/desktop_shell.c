@@ -8,7 +8,9 @@
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../gui_toolkit.h"
 
 #define SCREEN_WIDTH 800
@@ -58,14 +60,14 @@
 
 // Zero-padded 2-digit decimal ("09", not "9") - gt_format_hex/print_decimal
 // don't zero-pad, needed for a real HH:MM:SS clock read-out.
-static void format_2digit(u8 value, char* out) {
+static void format_2digit(uint8_t value, char* out) {
     out[0] = (char) ('0' + (value / 10) % 10);
     out[1] = (char) ('0' + value % 10);
 }
 
 // Zero-padded 4-digit decimal, for a year (2000-2099 - see rtc.h on why
 // it's always exactly 4 digits, no wider range to worry about here).
-static void format_4digit(u16 value, char* out) {
+static void format_4digit(uint16_t value, char* out) {
     out[0] = (char) ('0' + (value / 1000) % 10);
     out[1] = (char) ('0' + (value / 100) % 10);
     out[2] = (char) ('0' + (value / 10) % 10);
@@ -80,10 +82,10 @@ void _start(void) {
     // every other setting this kernel has. No settings.cfg (every disk
     // image predating Settings, or one that's never had a color chosen)
     // falls back to today's hardcoded default - fully backward-compatible.
-    u32 wallpaper_color = WALLPAPER_COLOR;
+    uint32_t wallpaper_color = WALLPAPER_COLOR;
     bool has_saved_color = false;
-    u32 saved_color;
-    if (gt_vfs_read("/system/settings.cfg", (u8*) &saved_color, sizeof(saved_color)) == (int) sizeof(saved_color)) {
+    uint32_t saved_color;
+    if (gt_vfs_read("/system/settings.cfg", (uint8_t*) &saved_color, sizeof(saved_color)) == (int) sizeof(saved_color)) {
         wallpaper_color = saved_color;
         has_saved_color = true;
     }
@@ -112,7 +114,7 @@ void _start(void) {
     bg_args.width = SCREEN_WIDTH;
     bg_args.height = TASKBAR_HEIGHT;
     bg_args.color = TASKBAR_COLOR;
-    gt_syscall(30, (u64) &bg_args, 0, 0);
+    gt_syscall(30, (uint64_t) &bg_args, 0, 0);
 
     button launcher;
     button_init(&launcher, taskbar_id, 4, 2, 60, 16, "MENU",  // font is uppercase-only
@@ -132,7 +134,7 @@ void _start(void) {
 
     // Sentinel: no real tick count is ever this value on a fresh boot, so
     // the first loop iteration always draws the label once.
-    u64 last_rendered_ticks = (u64) -1;
+    uint64_t last_rendered_ticks = (uint64_t) -1;
 
     for (;;) {
         if (button_poll(&launcher)) {
@@ -149,7 +151,7 @@ void _start(void) {
                 popup_bg.width = POPUP_WIDTH;
                 popup_bg.height = POPUP_HEIGHT;
                 popup_bg.color = POPUP_BG_COLOR;
-                gt_syscall(30, (u64) &popup_bg, 0, 0);
+                gt_syscall(30, (uint64_t) &popup_bg, 0, 0);
 
                 button_init(&popup_terminal, popup_id, 4, 0 * POPUP_ITEM_HEIGHT + 1,
                             POPUP_WIDTH - 8, POPUP_ITEM_HEIGHT - 2, "TERMINAL",
@@ -236,8 +238,8 @@ void _start(void) {
         // real wall-clock progress, so the terminal window's mirrored
         // text never visibly updated in interactive use even though the
         // underlying pipeline worked.
-        u64 current_ticks = gt_get_ticks();
-        if (last_rendered_ticks == (u64) -1
+        uint64_t current_ticks = gt_get_ticks();
+        if (last_rendered_ticks == (uint64_t) -1
             || current_ticks - last_rendered_ticks >= UPTIME_REDRAW_TICK_INTERVAL) {
             char uptime_text[24];
             int i = 0;
@@ -255,18 +257,18 @@ void _start(void) {
             label_args.fg_color = LABEL_COLOR;
             label_args.bg_color = TASKBAR_COLOR;
             label_args.text = &uptime_text[0];
-            gt_syscall(32, (u64) &label_args, 0, 0);
+            gt_syscall(32, (uint64_t) &label_args, 0, 0);
 
             // Real wall-clock time (the "time" service's own CMOS reads,
             // proc/services/time/time_service.c) - redrawn on the exact
             // same throttled cadence as uptime above, not a second
             // unthrottled poll path. While the service is down (crashed,
             // restarting) the call fails and the old text stays up.
-            u8 hour = 0;
-            u8 minute = 0;
-            u8 second = 0;
+            uint8_t hour = 0;
+            uint8_t minute = 0;
+            uint8_t second = 0;
             bool have_time = gt_get_time(&hour, &minute, &second);
-            hour = (u8) ((hour + BELGRADE_UTC_OFFSET_HOURS) % 24);
+            hour = (uint8_t) ((hour + BELGRADE_UTC_OFFSET_HOURS) % 24);
             char clock_text[9];
             format_2digit(hour, &clock_text[0]);
             clock_text[2] = ':';
@@ -283,7 +285,7 @@ void _start(void) {
             clock_args.bg_color = TASKBAR_COLOR;
             clock_args.text = &clock_text[0];
             if (have_time) {
-                gt_syscall(32, (u64) &clock_args, 0, 0);
+                gt_syscall(32, (uint64_t) &clock_args, 0, 0);
             }
 
             // Real date (same time service) - DD.MM.YYYY,
@@ -292,9 +294,9 @@ void _start(void) {
             // carrying the day/month/year forward, real calendar-math
             // complexity not worth it for this small a feature - a known,
             // deliberate simplification).
-            u8 day = 0;
-            u8 month = 0;
-            u16 year = 0;
+            uint8_t day = 0;
+            uint8_t month = 0;
+            uint16_t year = 0;
             bool have_date = gt_get_date(&day, &month, &year);
             char date_text[11];
             format_2digit(day, &date_text[0]);
@@ -312,7 +314,7 @@ void _start(void) {
             date_args.bg_color = TASKBAR_COLOR;
             date_args.text = &date_text[0];
             if (have_date) {
-                gt_syscall(32, (u64) &date_args, 0, 0);
+                gt_syscall(32, (uint64_t) &date_args, 0, 0);
             }
 
             last_rendered_ticks = current_ticks;

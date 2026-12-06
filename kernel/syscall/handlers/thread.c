@@ -17,21 +17,21 @@
 // TSS.RSP0 pointed at whichever task was running before. The new task's
 // own first ring3->ring0 transition then pushes its trapframe onto THAT
 // other (unrelated, still-live) task's kernel stack - corrupting it.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
 // Resolves a thread handle in the calling process's own table to its task
 // index, requiring `right` on that handle. THREAD_SELF (-1) means the
 // calling thread itself, which needs no handle. -1 on any failure.
-#define THREAD_SELF ((u64) -1)
-static int resolve_thread_handle(u64 handle_arg, u8 right) {
+#define THREAD_SELF ((uint64_t) -1)
+static int resolve_thread_handle(uint64_t handle_arg, uint8_t right) {
     if (handle_arg == THREAD_SELF) {
         return g_current_task;
     }
@@ -58,40 +58,40 @@ static int resolve_thread_handle(u64 handle_arg, u8 right) {
 // arbitrary cr3 - no scheduler changes needed), given its own private
 // stack page since that can't be shared. See object.h's OBJ_THREAD
 // and proc/process.h's main_stack_vaddr/next_thread_stack_vaddr.
-bool syscall_thread(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
+bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     (void) a2;
     (void) a3;
     if (num == 71) {
         int caller_process = g_tasks[g_current_task].process_index;
         if (caller_process < 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         process* p = &g_processes[caller_process];
 
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
 
         int task_index = create_task_with_cr3(&process_entry_trampoline, p->cr3);
         if (task_index < 0) {
             restore_interrupts(saved_flags);
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         void* frame = alloc_frame();
         if (frame == NULL) {
             g_tasks[task_index].used = false;
             restore_interrupts(saved_flags);
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
-        u64 stack_vaddr = p->next_thread_stack_vaddr;
+        uint64_t stack_vaddr = p->next_thread_stack_vaddr;
         // Writable + user + NX, same flags spawn_process() already uses
         // for the main thread's own stack - never executable.
-        if (!map_page_in(p->cr3, stack_vaddr, (u64) frame, 0x06 | PAGE_NX)) {
+        if (!map_page_in(p->cr3, stack_vaddr, (uint64_t) frame, 0x06 | PAGE_NX)) {
             free_frame(frame);
             g_tasks[task_index].used = false;
             restore_interrupts(saved_flags);
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         p->next_thread_stack_vaddr = p->next_thread_stack_vaddr + 0x10000;
@@ -102,7 +102,7 @@ bool syscall_thread(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         if (obj < 0) {
             g_tasks[task_index].used = false;
             restore_interrupts(saved_flags);
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         // RIGHT_WRITE = may change this thread's scheduling priority (syscall 106).
@@ -111,32 +111,32 @@ bool syscall_thread(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
             free_object(obj);
             g_tasks[task_index].used = false;
             restore_interrupts(saved_flags);
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         restore_interrupts(saved_flags);
-        *result = (u64) h;
+        *result = (uint64_t) h;
         return true;
     }
     if (num == 72) {
         int caller_process = g_tasks[g_current_task].process_index;
         if (caller_process < 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         int handle_idx = (int) a1;
         if (handle_idx < 0 || handle_idx >= HANDLES_PER_PROCESS) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         handle* h = &g_handle_tables[caller_process][handle_idx];
         if (!h->used) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         kernel_object* obj = &g_objects[h->object_index];
         if (obj->type != OBJ_THREAD) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         thread_join(obj->data_index);
@@ -153,7 +153,7 @@ bool syscall_thread(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         // Same disable_interrupts() protection as the block above (and
         // syscall 12's own exit path) - used=false is shared scheduler
         // state yield()'s round-robin scan reads.
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         g_tasks[g_current_task].used = false;
         restore_interrupts(saved_flags);
         yield();
@@ -163,7 +163,7 @@ bool syscall_thread(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
     if (num == 106) {
         // thread_set_priority(handle or THREAD_SELF, priority 1-8)
         int task_index = resolve_thread_handle(a1, RIGHT_WRITE);
-        *result = (task_index >= 0 && task_set_priority(task_index, a2)) ? 0 : (u64) -1;
+        *result = (task_index >= 0 && task_set_priority(task_index, a2)) ? 0 : (uint64_t) -1;
         return true;
     }
     if (num == 107) {
@@ -172,7 +172,7 @@ bool syscall_thread(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         // (0 runnable, 1 blocked, 2 exited).
         int task_index = resolve_thread_handle(a1, RIGHT_QUERY);
         if (task_index < 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         task* t = &g_tasks[task_index];
@@ -183,7 +183,7 @@ bool syscall_thread(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         } else if (a2 == 2) {
             *result = !t->used ? 2 : (t->blocked ? 1 : 0);
         } else {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
         }
         return true;
     }

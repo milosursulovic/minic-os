@@ -18,7 +18,7 @@
 #include "../syscall/handlers/system.h"
 #include "../../proc/process.h"
 
-u64 g_tick_count;
+uint64_t g_tick_count;
 
 // Scancode set 1 sends an extended key (arrows, etc) as two separate IRQ1
 // bytes: a 0xE0 prefix, then the actual code. Set on the prefix byte,
@@ -47,7 +47,7 @@ static bool g_hotkey_f11_fired;
 // own compositor_handle_mouse() tracks its own separate edge state for
 // window-drag purposes; this is a second, independent edge detector
 // feeding the focused window's event queue instead.
-static u8 g_prev_mouse_buttons;
+static uint8_t g_prev_mouse_buttons;
 
 // Drives the mouse cursor's on-screen redraw (kernel/gfx/window.c's draw_cursor(),
 // composited last in every compositor_redraw() call) independent of
@@ -61,19 +61,19 @@ static u8 g_prev_mouse_buttons;
 // than the nominal 100Hz - see CLAUDE.md) would reintroduce the same
 // redraw-storm bug class already hit twice this session.
 #define CURSOR_REDRAW_TICK_INTERVAL 3
-static i32 g_cursor_last_drawn_x = -1;
-static i32 g_cursor_last_drawn_y = -1;
-static u64 g_cursor_last_redraw_tick;
+static int32_t g_cursor_last_drawn_x = -1;
+static int32_t g_cursor_last_drawn_y = -1;
+static uint64_t g_cursor_last_redraw_tick;
 
-u64 read_cr2(void) {
-    u64 value;
+uint64_t read_cr2(void) {
+    uint64_t value;
     __asm__ volatile("mov %%cr2, %0" : "=r"(value));
     return value;
 }
 
-static bool kill_faulting_process(u64 saved_cs);
+static bool kill_faulting_process(uint64_t saved_cs);
 
-void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) {
+void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
     if (vector == 32) {
         g_tick_count = g_tick_count + 1;
         if (g_tick_count % 100 == 0) {
@@ -100,8 +100,8 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
             // already uses - an unfocused desktop has nothing to deliver
             // these to.
             if (g_focused_window_id >= 0) {
-                u8 buttons_now = g_mouse_buttons;
-                u8 changed_buttons = (u8) (buttons_now ^ g_prev_mouse_buttons);
+                uint8_t buttons_now = g_mouse_buttons;
+                uint8_t changed_buttons = (uint8_t) (buttons_now ^ g_prev_mouse_buttons);
                 int bit = 0;
                 while (bit < 3) {
                     if ((changed_buttons & (1 << bit)) != 0) {
@@ -110,7 +110,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
                         evt.ascii = 0;
                         evt.scancode = 0;
                         evt.modifiers = 0;
-                        evt.button = (u8) bit;
+                        evt.button = (uint8_t) bit;
                         evt.pressed = (buttons_now & (1 << bit)) != 0;
                         evt.wheel_delta = 0;
                         window_push_event(evt);
@@ -119,7 +119,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
                 }
                 g_prev_mouse_buttons = buttons_now;
 
-                i32 wheel = mouse_take_wheel_delta();
+                int32_t wheel = mouse_take_wheel_delta();
                 if (wheel != 0) {
                     input_event_t evt;
                     evt.type = INPUT_EVENT_MOUSE_WHEEL;
@@ -161,7 +161,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
     }
 
     if (vector == 33) {
-        u8 scancode = inb(0x60);
+        uint8_t scancode = inb(0x60);
 
         if (scancode == 0xE0) {  // extended-key prefix - the real code follows on the next IRQ1
             g_extended_prefix = true;
@@ -176,7 +176,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
         // unlike every scancode below which only ever looks at the
         // press. Must run before anything discards release codes, and
         // regardless of focus - modifier state is global, like a real OS.
-        u8 base_scancode = (u8) (scancode & 0x7F);
+        uint8_t base_scancode = (uint8_t) (scancode & 0x7F);
         bool is_release = (scancode & 0x80) != 0;
         if (base_scancode == 0x2A || base_scancode == 0x36) {  // Shift (left/right)
             g_shift_down = !is_release;
@@ -258,7 +258,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
                 input_event_t evt;
                 evt.type = INPUT_EVENT_KEY_DOWN;
                 evt.scancode = scancode;
-                evt.modifiers = (u8) ((g_shift_down ? INPUT_MODIFIER_SHIFT : 0)
+                evt.modifiers = (uint8_t) ((g_shift_down ? INPUT_MODIFIER_SHIFT : 0)
                     | (g_ctrl_down ? INPUT_MODIFIER_CTRL : 0)
                     | (g_alt_down ? INPUT_MODIFIER_ALT : 0));
                 evt.button = 0;
@@ -312,7 +312,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
                         int j = g_line_cursor;
                         while (j < g_line_len) {
                             vga_putc(g_line_buffer[j]);
-                            serial_putc((u8) g_line_buffer[j]);
+                            serial_putc((uint8_t) g_line_buffer[j]);
                             j = j + 1;
                         }
                         // The vacated trailing cell must go through vga_putc
@@ -366,7 +366,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
                     int j = g_line_cursor;
                     while (j < g_line_len) {
                         vga_putc(g_line_buffer[j]);
-                        serial_putc((u8) g_line_buffer[j]);
+                        serial_putc((uint8_t) g_line_buffer[j]);
                         j = j + 1;
                     }
                     // The vacated trailing cell must go through vga_putc too
@@ -422,7 +422,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
                     int j = g_line_cursor;
                     while (j < g_line_len) {
                         vga_putc(g_line_buffer[j]);
-                        serial_putc((u8) g_line_buffer[j]);
+                        serial_putc((uint8_t) g_line_buffer[j]);
                         j = j + 1;
                     }
                     g_line_cursor = g_line_cursor + 1;
@@ -466,7 +466,7 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
         }
         serial_print(", halting\n");
     } else if (vector == 14) {
-        u64 fault_addr = read_cr2();
+        uint64_t fault_addr = read_cr2();
         // Real copy-on-write fork() write-fault repair (Faza I point 4,
         // item 8) - a write (error_code bit 1) to a page that's present
         // (bit 0) but read-only because it's COW-shared gets a fresh
@@ -475,27 +475,27 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
         // to a present-but-NOT-cow page) falls through to the existing
         // halt below, completely unchanged.
         if ((error_code & 0x3) == 0x3) {
-            u64 page_vaddr = fault_addr & ~((u64) 0xFFF);
-            u64 cr3 = g_tasks[g_current_task].cr3;
-            u64 old_paddr = translate_in(cr3, page_vaddr);
-            void* old_frame = (void*) (old_paddr & ~((u64) 0xFFF));
+            uint64_t page_vaddr = fault_addr & ~((uint64_t) 0xFFF);
+            uint64_t cr3 = g_tasks[g_current_task].cr3;
+            uint64_t old_paddr = translate_in(cr3, page_vaddr);
+            void* old_frame = (void*) (old_paddr & ~((uint64_t) 0xFFF));
             // A Memory.map region without MEM_PROT_WRITE must keep
             // faulting on writes even when its page is COW-shared, and a
             // writable region's private copy keeps that region's own
             // protection (NX included) - see mem_cow_flags().
             bool write_allowed;
-            u64 copy_flags = mem_cow_flags(g_tasks[g_current_task].process_index, page_vaddr, pte_flags_in(cr3, page_vaddr), &write_allowed);
+            uint64_t copy_flags = mem_cow_flags(g_tasks[g_current_task].process_index, page_vaddr, pte_flags_in(cr3, page_vaddr), &write_allowed);
             if (old_paddr != 0 && write_allowed && cow_is_shared(old_frame)) {
                 void* new_frame = alloc_frame();
                 if (new_frame != NULL) {
-                    u8* src = (u8*) old_frame;
-                    u8* dst = (u8*) new_frame;
-                    u32 i = 0;
+                    uint8_t* src = (uint8_t*) old_frame;
+                    uint8_t* dst = (uint8_t*) new_frame;
+                    uint32_t i = 0;
                     while (i < 4096) {
                         dst[i] = src[i];
                         i = i + 1;
                     }
-                    if (map_page_in(cr3, page_vaddr, (u64) new_frame, copy_flags)) {
+                    if (map_page_in(cr3, page_vaddr, (uint64_t) new_frame, copy_flags)) {
                         if (cow_should_free(old_frame)) {
                             free_frame(old_frame);
                         }
@@ -529,13 +529,13 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) 
 // took the OS down with it and the service manager's restart could
 // never happen. Kernel-mode faults (CPL 0) still halt - there the
 // kernel's own state is what's broken.
-static bool kill_faulting_process(u64 saved_cs) {
+static bool kill_faulting_process(uint64_t saved_cs) {
     int process_index = g_tasks[g_current_task].process_index;
     if ((saved_cs & 3) != 3 || process_index < 0) {
         return false;
     }
     serial_print(", killing process 0x");
-    print_hex((u64) process_index);
+    print_hex((uint64_t) process_index);
     serial_print("\n");
     process_terminate(process_index);
     yield();  // never returns: this task is no longer schedulable

@@ -9,19 +9,19 @@
 // shared header, see task.c's own comment) - protects tcp_worker_entry()'s
 // write to the same `done` flag net_tcp_request_wait()'s blocked/
 // waiting_on pair watches.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
 net_tcp_request g_net_tcp_requests[TCP_REQUEST_SLOTS];
 
-int alloc_net_tcp_request(u8* target_ip, u16 target_port, const char* payload, u16 payload_len) {
+int alloc_net_tcp_request(uint8_t* target_ip, uint16_t target_port, const char* payload, uint16_t payload_len) {
     int i = 0;
     while (i < TCP_REQUEST_SLOTS) {
         if (!g_net_tcp_requests[i].used) {
@@ -31,7 +31,7 @@ int alloc_net_tcp_request(u8* target_ip, u16 target_port, const char* payload, u
                 j = j + 1;
             }
             g_net_tcp_requests[i].target_port = target_port;
-            u16 n = payload_len;
+            uint16_t n = payload_len;
             if (n > TCP_REQUEST_PAYLOAD_SIZE) {
                 n = TCP_REQUEST_PAYLOAD_SIZE;
             }
@@ -60,13 +60,13 @@ void tcp_worker_entry(void) {
         int i = 0;
         while (i < TCP_REQUEST_SLOTS) {
             if (g_net_tcp_requests[i].used && !g_net_tcp_requests[i].done) {
-                u32 response_len = 0;
+                uint32_t response_len = 0;
                 bool ok = tcp_fetch(&g_net_tcp_requests[i].target_ip[0], g_net_tcp_requests[i].target_port,
                                      &g_net_tcp_requests[i].payload[0], g_net_tcp_requests[i].payload_len,
                                      &g_net_tcp_requests[i].response[0], TCP_REQUEST_RESPONSE_SIZE, &response_len);
                 g_net_tcp_requests[i].response_len = response_len;
                 g_net_tcp_requests[i].ok = ok;
-                u64 saved_flags = disable_interrupts();
+                uint64_t saved_flags = disable_interrupts();
                 g_net_tcp_requests[i].done = true;
                 restore_interrupts(saved_flags);
             }

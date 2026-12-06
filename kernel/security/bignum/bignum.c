@@ -13,7 +13,7 @@ void bignum_zero(bignum_t* n) {
     }
 }
 
-void bignum_set_u32(bignum_t* n, u32 value) {
+void bignum_set_u32(bignum_t* n, uint32_t value) {
     bignum_zero(n);
     n->limb[0] = value;
 }
@@ -26,34 +26,34 @@ void bignum_copy(bignum_t* dst, const bignum_t* src) {
     }
 }
 
-void bignum_from_bytes_be(bignum_t* out, const u8* bytes, int len) {
+void bignum_from_bytes_be(bignum_t* out, const uint8_t* bytes, int len) {
     bignum_zero(out);
     // bytes[len-1] is the least significant byte; walk from the end.
     int i = 0;
     while (i < len) {
         int byte_index = len - 1 - i;   // 0 = least significant byte
-        u8 b = bytes[byte_index];
+        uint8_t b = bytes[byte_index];
         int limb_index = i / 4;
         int shift = (i % 4) * 8;
-        out->limb[limb_index] = out->limb[limb_index] | (((u32) b) << shift);
+        out->limb[limb_index] = out->limb[limb_index] | (((uint32_t) b) << shift);
         i = i + 1;
     }
 }
 
-void bignum_to_bytes_be(const bignum_t* n, u8* out, int len) {
+void bignum_to_bytes_be(const bignum_t* n, uint8_t* out, int len) {
     int i = 0;
     while (i < len) {
         int byte_index = len - 1 - i;  // 0 = least significant byte
         int limb_index = i / 4;
         int shift = (i % 4) * 8;
-        out[byte_index] = (u8) ((n->limb[limb_index] >> shift) & 0xFF);
+        out[byte_index] = (uint8_t) ((n->limb[limb_index] >> shift) & 0xFF);
         i = i + 1;
     }
 }
 
-// --- generic limb-array helpers (operate on raw u32 arrays of length n) ---
+// --- generic limb-array helpers (operate on raw uint32_t arrays of length n) ---
 
-static int cmp_limbs(const u32* a, const u32* b, int n) {
+static int cmp_limbs(const uint32_t* a, const uint32_t* b, int n) {
     int i = n - 1;
     while (i >= 0) {
         if (a[i] != b[i]) {
@@ -65,28 +65,28 @@ static int cmp_limbs(const u32* a, const u32* b, int n) {
 }
 
 // r = a - b, assumes a >= b. r may alias a.
-static void sub_limbs(u32* r, const u32* a, const u32* b, int n) {
-    i64 borrow = 0;
+static void sub_limbs(uint32_t* r, const uint32_t* a, const uint32_t* b, int n) {
+    int64_t borrow = 0;
     int i = 0;
     while (i < n) {
-        i64 diff = (i64) a[i] - (i64) b[i] - borrow;
+        int64_t diff = (int64_t) a[i] - (int64_t) b[i] - borrow;
         if (diff < 0) {
-            diff = diff + (((i64) 1) << 32);
+            diff = diff + (((int64_t) 1) << 32);
             borrow = 1;
         } else {
             borrow = 0;
         }
-        r[i] = (u32) diff;
+        r[i] = (uint32_t) diff;
         i = i + 1;
     }
 }
 
 // Shift the n-limb array right by exactly 1 bit, in place.
-static void shr1_limbs(u32* a, int n) {
-    u32 carry = 0;
+static void shr1_limbs(uint32_t* a, int n) {
+    uint32_t carry = 0;
     int i = n - 1;
     while (i >= 0) {
-        u32 new_carry = a[i] & 1;
+        uint32_t new_carry = a[i] & 1;
         a[i] = (a[i] >> 1) | (carry << 31);
         carry = new_carry;
         i = i - 1;
@@ -94,7 +94,7 @@ static void shr1_limbs(u32* a, int n) {
 }
 
 // Shift the n-limb array left by `bits` (0 <= bits < n*32), in place.
-static void shl_limbs(u32* a, int n, int bits) {
+static void shl_limbs(uint32_t* a, int n, int bits) {
     int limb_shift = bits / 32;
     int bit_shift = bits % 32;
     if (limb_shift > 0) {
@@ -110,10 +110,10 @@ static void shl_limbs(u32* a, int n, int bits) {
         }
     }
     if (bit_shift > 0) {
-        u32 carry = 0;
+        uint32_t carry = 0;
         int i = 0;
         while (i < n) {
-            u32 new_carry = a[i] >> (32 - bit_shift);
+            uint32_t new_carry = a[i] >> (32 - bit_shift);
             a[i] = (a[i] << bit_shift) | carry;
             carry = new_carry;
             i = i + 1;
@@ -122,11 +122,11 @@ static void shl_limbs(u32* a, int n, int bits) {
 }
 
 // Returns the index of the highest set bit (0-based), or -1 if all zero.
-static int highest_bit_index(const u32* a, int n) {
+static int highest_bit_index(const uint32_t* a, int n) {
     int i = n - 1;
     while (i >= 0) {
         if (a[i] != 0) {
-            u32 v = a[i];
+            uint32_t v = a[i];
             int bit = 31;
             while (((v >> bit) & 1) == 0) {
                 bit = bit - 1;
@@ -140,7 +140,7 @@ static int highest_bit_index(const u32* a, int n) {
 
 // out[0..an+bn) = a[0..an) * b[0..bn), full schoolbook multiply with carry
 // propagation. out must be zeroed by the caller (or exactly an+bn wide).
-static void mul_limbs(u32* out, const u32* a, int an, const u32* b, int bn) {
+static void mul_limbs(uint32_t* out, const uint32_t* a, int an, const uint32_t* b, int bn) {
     int k = 0;
     while (k < an + bn) {
         out[k] = 0;
@@ -148,18 +148,18 @@ static void mul_limbs(u32* out, const u32* a, int an, const u32* b, int bn) {
     }
     int i = 0;
     while (i < an) {
-        u64 carry = 0;
+        uint64_t carry = 0;
         int j = 0;
         while (j < bn) {
-            u64 prod = ((u64) a[i]) * ((u64) b[j]) + (u64) out[i + j] + carry;
-            out[i + j] = (u32) (prod & 0xFFFFFFFFu);
+            uint64_t prod = ((uint64_t) a[i]) * ((uint64_t) b[j]) + (uint64_t) out[i + j] + carry;
+            out[i + j] = (uint32_t) (prod & 0xFFFFFFFFu);
             carry = prod >> 32;
             j = j + 1;
         }
         int idx = i + bn;
         while (carry != 0) {
-            u64 sum = (u64) out[idx] + carry;
-            out[idx] = (u32) (sum & 0xFFFFFFFFu);
+            uint64_t sum = (uint64_t) out[idx] + carry;
+            out[idx] = (uint32_t) (sum & 0xFFFFFFFFu);
             carry = sum >> 32;
             idx = idx + 1;
         }
@@ -169,7 +169,7 @@ static void mul_limbs(u32* out, const u32* a, int an, const u32* b, int bn) {
 
 // wide[0..wide_n) mod mod[0..mod_n) -> out[0..mod_n), via bit-serial
 // (restoring) long division. Mutates `wide` as scratch space.
-static void mod_reduce_wide(u32* wide, int wide_n, const u32* mod, int mod_n, u32* out) {
+static void mod_reduce_wide(uint32_t* wide, int wide_n, const uint32_t* mod, int mod_n, uint32_t* out) {
     int top_rem = highest_bit_index(wide, wide_n);
     int top_mod = highest_bit_index(mod, mod_n);
 
@@ -183,7 +183,7 @@ static void mod_reduce_wide(u32* wide, int wide_n, const u32* mod, int mod_n, u3
         return;
     }
 
-    u32 shifted_mod[WIDE_LIMBS];
+    uint32_t shifted_mod[WIDE_LIMBS];
     int i = 0;
     while (i < mod_n) {
         shifted_mod[i] = mod[i];
@@ -232,9 +232,9 @@ void bignum_sub(bignum_t* result, const bignum_t* a, const bignum_t* b) {
 }
 
 void bignum_mulmod(bignum_t* result, const bignum_t* a, const bignum_t* b, const bignum_t* mod) {
-    u32 wide[WIDE_LIMBS];
+    uint32_t wide[WIDE_LIMBS];
     mul_limbs(wide, a->limb, BIGNUM_LIMBS, b->limb, BIGNUM_LIMBS);
-    u32 reduced[BIGNUM_LIMBS];
+    uint32_t reduced[BIGNUM_LIMBS];
     mod_reduce_wide(wide, WIDE_LIMBS, mod->limb, BIGNUM_LIMBS, reduced);
     int i = 0;
     while (i < BIGNUM_LIMBS) {

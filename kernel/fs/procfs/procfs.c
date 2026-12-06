@@ -15,7 +15,7 @@ static void write_name(char* out, int index) {
     out[5] = '\0';
 }
 
-bool procfs_list_entry(int index, char* name_out, u32* size_out, bool* is_dir_out) {
+bool procfs_list_entry(int index, char* name_out, uint32_t* size_out, bool* is_dir_out) {
     if (index < 0 || index >= MAX_PROCESSES || !g_processes[index].used) {
         return false;
     }
@@ -25,7 +25,7 @@ bool procfs_list_entry(int index, char* name_out, u32* size_out, bool* is_dir_ou
     return true;
 }
 
-int procfs_read(const char* name, u8* buf, u32 max_len) {
+int procfs_read(const char* name, uint8_t* buf, uint32_t max_len) {
     if (!starts_with(name, "proc")) {
         return -1;
     }
@@ -37,29 +37,29 @@ int procfs_read(const char* name, u8* buf, u32 max_len) {
     const char* prefix = "task=0x";
     int i = 0;
     while (prefix[i] != '\0') {
-        if ((u32) i >= max_len) {
+        if ((uint32_t) i >= max_len) {
             return -1;
         }
-        buf[i] = (u8) prefix[i];
+        buf[i] = (uint8_t) prefix[i];
         i = i + 1;
     }
-    int len = format_hex((u64) g_processes[index].task_index, &buf[i]);
+    int len = format_hex((uint64_t) g_processes[index].task_index, &buf[i]);
     i = i + len;
 
     const char* mid = " cr3=0x";
     int j = 0;
     while (mid[j] != '\0') {
-        if ((u32) i >= max_len) {
+        if ((uint32_t) i >= max_len) {
             return -1;
         }
-        buf[i] = (u8) mid[j];
+        buf[i] = (uint8_t) mid[j];
         i = i + 1;
         j = j + 1;
     }
     len = format_hex(g_processes[index].cr3, &buf[i]);
     i = i + len;
 
-    if ((u32) i >= max_len) {
+    if ((uint32_t) i >= max_len) {
         return -1;
     }
     buf[i] = 0;

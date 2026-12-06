@@ -15,9 +15,9 @@
 #include "../kernel/lib/strings.h"
 
 #pragma GCC visibility push(hidden)
-extern void run_ring3_test(u64 entry, u64 user_stack);
-extern u8 g_test_prog_start;
-extern u8 g_test_prog_end;
+extern void run_ring3_test(uint64_t entry, uint64_t user_stack);
+extern uint8_t g_test_prog_start;
+extern uint8_t g_test_prog_end;
 #pragma GCC visibility pop
 
 process g_processes[MAX_PROCESSES];
@@ -38,13 +38,13 @@ int g_process_count;
 // the task - orphaning the process record as used=true forever, since
 // no task would ever call exit for that proc_index again. Disabling
 // interrupts across the whole registration sequence closes the window.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -58,7 +58,7 @@ void process_entry_trampoline(void) {
 // user stack, schedules a task entering ring3 at load_vaddr. Returns
 // the process index, or -1 on failure. Reuses an exited process slot
 // if one exists, else appends (bounded by 4).
-int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vaddr, bool sandboxed,
+int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr, uint64_t stack_vaddr, bool sandboxed,
                   const app_manifest* manifest) {
     int proc_index = -1;
     int p = 0;
@@ -75,32 +75,32 @@ int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vadd
 
     // The image must end below its own stack page - mapping the stack
     // over the image's last pages would silently share them.
-    u64 image_bytes = (u64) image_end - (u64) image_start;
-    if (load_vaddr < stack_vaddr + 4096 && stack_vaddr < load_vaddr + ((image_bytes + 4095) & ~((u64) 4095))) {
+    uint64_t image_bytes = (uint64_t) image_end - (uint64_t) image_start;
+    if (load_vaddr < stack_vaddr + 4096 && stack_vaddr < load_vaddr + ((image_bytes + 4095) & ~((uint64_t) 4095))) {
         return -1;
     }
 
-    u64 cr3 = clone_address_space();
+    uint64_t cr3 = clone_address_space();
     if (cr3 == 0) {
         return -1;
     }
 
-    u64 image_size = (u64) image_end - (u64) image_start;
-    u64 page_count = (image_size + 4095) / 4096;
-    u64 copied = 0;
-    u64 page_index = 0;
+    uint64_t image_size = (uint64_t) image_end - (uint64_t) image_start;
+    uint64_t page_count = (image_size + 4095) / 4096;
+    uint64_t copied = 0;
+    uint64_t page_index = 0;
     while (page_index < page_count) {
         void* frame = alloc_frame();
         if (frame == NULL) {
             return -1;
         }
-        if (!map_page_in(cr3, load_vaddr + (page_index * 4096), (u64) frame, 0x06)) {  // writable + user
+        if (!map_page_in(cr3, load_vaddr + (page_index * 4096), (uint64_t) frame, 0x06)) {  // writable + user
             free_frame(frame);
             return -1;
         }
         // frame's address is identity-mapped, so write straight through it.
-        u8* dst = (u8*) frame;
-        u32 i = 0;
+        uint8_t* dst = (uint8_t*) frame;
+        uint32_t i = 0;
         while (i < 4096 && copied < image_size) {
             dst[i] = image_start[copied];
             copied = copied + 1;
@@ -114,7 +114,7 @@ int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vadd
         return -1;
     }
     // NX on the stack only - the image itself has no code/data split to mark NX.
-    if (!map_page_in(cr3, stack_vaddr, (u64) stack_frame, 0x06 | PAGE_NX)) {
+    if (!map_page_in(cr3, stack_vaddr, (uint64_t) stack_frame, 0x06 | PAGE_NX)) {
         free_frame(stack_frame);
         return -1;
     }
@@ -124,7 +124,7 @@ int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vadd
     // above) until it's fully wired up. Without this, a timer-ISR
     // preemption in the middle could run the brand-new task before its
     // process_index back-link is set.
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
 
     int task_index = create_task_with_cr3(&process_entry_trampoline, cr3);
     if (task_index < 0) {
@@ -202,7 +202,7 @@ int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vadd
 // crash - just spawn_process()-family syscalls silently returning -1.
 // 65536 is real headroom, not another exact-fit.
 #define LOADED_IMAGE_BUF_SIZE (256 * 1024)  // grown again: testprog.bin passed 64KB (~135KB now)
-static u8 g_loaded_image_buf[LOADED_IMAGE_BUF_SIZE];
+static uint8_t g_loaded_image_buf[LOADED_IMAGE_BUF_SIZE];
 
 // Faza I point 14, item 17: this is a real trust boundary - path can
 // point anywhere writable (/system, /apps, /fat32), so unlike every
@@ -211,16 +211,16 @@ static u8 g_loaded_image_buf[LOADED_IMAGE_BUF_SIZE];
 // kernel/security/exec_sign/ signature before a single byte of it runs.
 // A verified spawn is also automatically sandboxed (sandboxed=true) -
 // least-privilege by default for anything loaded from disk, no opt-out.
-int spawn_process_from_path(const char* path, u64 load_vaddr, u64 stack_vaddr) {
+int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stack_vaddr) {
     int n = vfs_read(path, &g_loaded_image_buf[0], LOADED_IMAGE_BUF_SIZE, 0);  // out of item 7's scope - unchanged, fully-permissive spawn read
     if (n < 0) {
         return -1;
     }
-    const u8* payload;
-    u32 payload_len;
-    const u8* manifest_text;
-    u32 manifest_len;
-    if (!exec_sign_verify(&g_loaded_image_buf[0], (u32) n, &payload, &payload_len, &manifest_text, &manifest_len)) {
+    const uint8_t* payload;
+    uint32_t payload_len;
+    const uint8_t* manifest_text;
+    uint32_t manifest_len;
+    if (!exec_sign_verify(&g_loaded_image_buf[0], (uint32_t) n, &payload, &payload_len, &manifest_text, &manifest_len)) {
         return -1;
     }
     // Faza I point 14: a signed manifest replaces the default policy with
@@ -230,16 +230,16 @@ int spawn_process_from_path(const char* path, u64 load_vaddr, u64 stack_vaddr) {
         if (!manifest_parse(manifest_text, manifest_len, &manifest)) {
             return -1;
         }
-        return spawn_process((u8*) payload, (u8*) payload + payload_len, load_vaddr, stack_vaddr, true, &manifest);
+        return spawn_process((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr, stack_vaddr, true, &manifest);
     }
-    return spawn_process((u8*) payload, (u8*) payload + payload_len, load_vaddr, stack_vaddr, true, NULL);
+    return spawn_process((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr, stack_vaddr, true, NULL);
 }
 
 void process_terminate(int process_index) {
     if (process_index < 0 || process_index >= MAX_PROCESSES) {
         return;
     }
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     if (!g_processes[process_index].used) {
         restore_interrupts(saved_flags);
         return;
@@ -291,8 +291,8 @@ void process_release_handles(int process_index) {
 // --- Per-process environment (Faza I point 3) ---
 
 // Bounded copy; false if src (including its NUL) doesn't fit in max.
-static bool env_copy_str(char* dst, const char* src, u32 max) {
-    u32 i = 0;
+static bool env_copy_str(char* dst, const char* src, uint32_t max) {
+    uint32_t i = 0;
     while (i < max) {
         dst[i] = src[i];
         if (src[i] == '\0') {
@@ -334,7 +334,7 @@ static int env_find(int process_index, const char* key) {
     return -1;
 }
 
-int env_get(int process_index, const char* key, char* out, u32 out_len) {
+int env_get(int process_index, const char* key, char* out, uint32_t out_len) {
     if (!env_valid_process(process_index)) {
         return -1;
     }
@@ -388,7 +388,7 @@ bool env_set(int process_index, const char* key, const char* value) {
     return true;
 }
 
-int env_entry(int process_index, int index, char* out, u32 out_len) {
+int env_entry(int process_index, int index, char* out, uint32_t out_len) {
     if (!env_valid_process(process_index) || index < 0) {
         return -1;
     }
@@ -400,7 +400,7 @@ int env_entry(int process_index, int index, char* out, u32 out_len) {
             if (seen == index) {
                 int key_len = strlen_(v->key);
                 int value_len = strlen_(v->value);
-                if ((u32) (key_len + 1 + value_len + 1) > out_len) {
+                if ((uint32_t) (key_len + 1 + value_len + 1) > out_len) {
                     return -1;
                 }
                 env_copy_str(out, v->key, ENV_KEY_MAX);

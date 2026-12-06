@@ -9,14 +9,14 @@
 // replaced it with real ring3 driver isolation (now the "time" service, services.h).
 
 typedef struct __attribute__((packed)) {
-    u64 since_pos;
+    uint64_t since_pos;
     char* out_buf;
-    u32 max_len;
+    uint32_t max_len;
 } gt_term_read_args;
 
 // Raw PIT ticks since boot (isr.c's g_tick_count) - uptime, not wall-clock
 // time.
-static __attribute__((unused)) u64 gt_get_ticks(void) {
+static __attribute__((unused)) uint64_t gt_get_ticks(void) {
     return gt_syscall(35, 0, 0, 0);
 }
 
@@ -30,8 +30,8 @@ static __attribute__((unused)) u64 gt_get_ticks(void) {
 // process index, or -1 on failure (unknown app id, or the process/task
 // table is full).
 static __attribute__((unused)) int gt_spawn_app(int app_id) {
-    u64 result = gt_syscall(41, (u64) app_id, 0, 0);
-    if (result == (u64) -1) {
+    uint64_t result = gt_syscall(41, (uint64_t) app_id, 0, 0);
+    if (result == (uint64_t) -1) {
         return -1;
     }
     return (int) result;
@@ -44,10 +44,10 @@ static __attribute__((unused)) int gt_spawn_app(int app_id) {
 // caller fell more than TERM_SCROLLBACK_SIZE bytes behind, some output
 // is silently lost - not resolved further than that (see syscall 36's
 // comment in kernel/syscall/handlers/system.c).
-static __attribute__((unused)) u32 gt_term_read(u64 since_pos, char* out_buf, u32 max_len) {
+static __attribute__((unused)) uint32_t gt_term_read(uint64_t since_pos, char* out_buf, uint32_t max_len) {
     gt_term_read_args args;
     args.since_pos = since_pos;
     args.out_buf = out_buf;
     args.max_len = max_len;
-    return (u32) gt_syscall(36, (u64) &args, 0, 0);
+    return (uint32_t) gt_syscall(36, (uint64_t) &args, 0, 0);
 }

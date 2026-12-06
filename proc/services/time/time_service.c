@@ -16,7 +16,9 @@
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../gui_toolkit.h"
 
 #define IO_HANDLE 1
@@ -36,13 +38,13 @@
 #define STATUS_B_24_HOUR_MODE 0x02
 #define HOUR_PM_BIT 0x80
 
-static u8 cmos_read(u8 reg) {
+static uint8_t cmos_read(uint8_t reg) {
     gt_port_outb(IO_HANDLE, CMOS_INDEX_PORT, reg);
-    return (u8) gt_port_inb(IO_HANDLE, CMOS_DATA_PORT);
+    return (uint8_t) gt_port_inb(IO_HANDLE, CMOS_DATA_PORT);
 }
 
-static u8 bcd_to_binary(u8 value) {
-    return (u8) (((value >> 4) * 10) + (value & 0x0F));
+static uint8_t bcd_to_binary(uint8_t value) {
+    return (uint8_t) (((value >> 4) * 10) + (value & 0x0F));
 }
 
 static void wait_for_update_complete(void) {
@@ -53,17 +55,17 @@ static void wait_for_update_complete(void) {
     }
 }
 
-static void read_time(u8* hour, u8* minute, u8* second) {
+static void read_time(uint8_t* hour, uint8_t* minute, uint8_t* second) {
     wait_for_update_complete();
-    u8 raw_seconds = cmos_read(CMOS_REG_SECONDS);
-    u8 raw_minutes = cmos_read(CMOS_REG_MINUTES);
-    u8 raw_hours = cmos_read(CMOS_REG_HOURS);
-    u8 status_b = cmos_read(CMOS_REG_STATUS_B);
+    uint8_t raw_seconds = cmos_read(CMOS_REG_SECONDS);
+    uint8_t raw_minutes = cmos_read(CMOS_REG_MINUTES);
+    uint8_t raw_hours = cmos_read(CMOS_REG_HOURS);
+    uint8_t status_b = cmos_read(CMOS_REG_STATUS_B);
 
     bool is_pm = (raw_hours & HOUR_PM_BIT) != 0;
-    u8 hour_value = (u8) (raw_hours & ~HOUR_PM_BIT);
-    u8 minute_value = raw_minutes;
-    u8 second_value = raw_seconds;
+    uint8_t hour_value = (uint8_t) (raw_hours & ~HOUR_PM_BIT);
+    uint8_t minute_value = raw_minutes;
+    uint8_t second_value = raw_seconds;
 
     if ((status_b & STATUS_B_BINARY_MODE) == 0) {
         hour_value = bcd_to_binary(hour_value);
@@ -73,7 +75,7 @@ static void read_time(u8* hour, u8* minute, u8* second) {
 
     if ((status_b & STATUS_B_24_HOUR_MODE) == 0) {
         if (is_pm && hour_value != 12) {
-            hour_value = (u8) (hour_value + 12);
+            hour_value = (uint8_t) (hour_value + 12);
         } else if (!is_pm && hour_value == 12) {
             hour_value = 0;
         }
@@ -84,16 +86,16 @@ static void read_time(u8* hour, u8* minute, u8* second) {
     *second = second_value;
 }
 
-static void read_date(u8* day, u8* month, u16* year) {
+static void read_date(uint8_t* day, uint8_t* month, uint16_t* year) {
     wait_for_update_complete();
-    u8 raw_day = cmos_read(CMOS_REG_DAY);
-    u8 raw_month = cmos_read(CMOS_REG_MONTH);
-    u8 raw_year = cmos_read(CMOS_REG_YEAR);
-    u8 status_b = cmos_read(CMOS_REG_STATUS_B);
+    uint8_t raw_day = cmos_read(CMOS_REG_DAY);
+    uint8_t raw_month = cmos_read(CMOS_REG_MONTH);
+    uint8_t raw_year = cmos_read(CMOS_REG_YEAR);
+    uint8_t status_b = cmos_read(CMOS_REG_STATUS_B);
 
-    u8 day_value = raw_day;
-    u8 month_value = raw_month;
-    u8 year_value = raw_year;
+    uint8_t day_value = raw_day;
+    uint8_t month_value = raw_month;
+    uint8_t year_value = raw_year;
 
     if ((status_b & STATUS_B_BINARY_MODE) == 0) {
         day_value = bcd_to_binary(day_value);
@@ -103,7 +105,7 @@ static void read_date(u8* day, u8* month, u16* year) {
 
     *day = day_value;
     *month = month_value;
-    *year = (u16) (2000 + year_value);
+    *year = (uint16_t) (2000 + year_value);
 }
 
 __attribute__((section(".text.start")))
@@ -113,15 +115,15 @@ void _start(void) {
         gt_syscall(12, 0, 0, 0);  // couldn't claim the name - exit, the service manager decides
     }
     for (;;) {
-        u8 request[GT_PORT_MSG_MAX];
-        u32 call_id;
+        uint8_t request[GT_PORT_MSG_MAX];
+        uint32_t call_id;
         int client;
         int n = gt_port_receive(port, request, sizeof(request), &call_id, &client);
         if (n < 1) {
             continue;
         }
         if (request[0] == TIME_OP_TIME) {
-            u8 hour, minute, second;
+            uint8_t hour, minute, second;
             read_time(&hour, &minute, &second);
             gt_time_reply r;
             r.hour = hour;
@@ -129,8 +131,8 @@ void _start(void) {
             r.second = second;
             gt_port_reply(port, call_id, &r, sizeof(r));
         } else if (request[0] == TIME_OP_DATE) {
-            u8 day, month;
-            u16 year;
+            uint8_t day, month;
+            uint16_t year;
             read_date(&day, &month, &year);
             gt_date_reply r;
             r.day = day;
@@ -138,7 +140,7 @@ void _start(void) {
             r.year = year;
             gt_port_reply(port, call_id, &r, sizeof(r));
         } else if (request[0] == TIME_OP_UPTIME) {
-            u64 ticks = gt_get_ticks();
+            uint64_t ticks = gt_get_ticks();
             gt_port_reply(port, call_id, &ticks, sizeof(ticks));
         } else {
             gt_port_reply(port, call_id, NULL, 0);  // unknown op: empty reply

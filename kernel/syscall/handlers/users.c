@@ -3,17 +3,17 @@
 
 typedef struct __attribute__((packed)) {
     char* name_out;
-    u8* gid_out;
+    uint8_t* gid_out;
 } user_lookup_args;
 
-bool syscall_users(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
+bool syscall_users(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     (void) a3;
     if (num == 93) {
-        u8 uid = (u8) a1;
+        uint8_t uid = (uint8_t) a1;
         user_lookup_args* args = (user_lookup_args*) a2;
         user_account account;
         if (!user_lookup_by_uid(uid, &account)) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         int i = 0;

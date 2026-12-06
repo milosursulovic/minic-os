@@ -34,7 +34,7 @@ static int find_existing(const char* name, int category) {
     return -1;
 }
 
-int device_manager_register(const char* name, int category, u32 info) {
+int device_manager_register(const char* name, int category, uint32_t info) {
     int existing = find_existing(name, category);
     if (existing >= 0) {
         g_devices[existing].info = info;
@@ -55,7 +55,7 @@ int device_manager_register(const char* name, int category, u32 info) {
     return -1;
 }
 
-bool device_manager_get(int index, char* name_out, int* category_out, u32* info_out) {
+bool device_manager_get(int index, char* name_out, int* category_out, uint32_t* info_out) {
     if (index < 0 || index >= MAX_DEVICES || !g_devices[index].used) {
         return false;
     }
@@ -65,7 +65,7 @@ bool device_manager_get(int index, char* name_out, int* category_out, u32* info_
     return true;
 }
 
-bool device_manager_get_in_category(int category, int category_index, char* name_out, u32* info_out) {
+bool device_manager_get_in_category(int category, int category_index, char* name_out, uint32_t* info_out) {
     if (category_index < 0) {
         return false;
     }

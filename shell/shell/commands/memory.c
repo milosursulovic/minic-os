@@ -15,7 +15,7 @@ void cmd_alloc(void) {
         g_last_alloc = p;
         vga_print("allocated 64 bytes at 0x");
         serial_print("allocated 64 bytes at 0x");
-        print_hex((u64) p);
+        print_hex((uint64_t) p);
     }
 }
 
@@ -28,7 +28,7 @@ void cmd_big_alloc(void) {
         g_last_alloc = p;
         vga_print("allocated 65536 bytes at 0x");
         serial_print("allocated 65536 bytes at 0x");
-        print_hex((u64) p);
+        print_hex((uint64_t) p);
     }
 }
 
@@ -40,13 +40,13 @@ void cmd_free(void) {
     }
     vga_print("freed 0x");
     serial_print("freed 0x");
-    print_hex((u64) g_last_alloc);
+    print_hex((uint64_t) g_last_alloc);
     kfree(g_last_alloc);
     g_last_alloc = NULL;
 }
 
 void cmd_free_addr(void) {
-    u64 addr = parse_hex(&g_line_buffer[5]);  // past "free "
+    uint64_t addr = parse_hex(&g_line_buffer[5]);  // past "free "
     kfree((void*) addr);
     vga_print("freed 0x");
     serial_print("freed 0x");
@@ -65,12 +65,12 @@ void cmd_mem(void) {
 void cmd_frames(void) {
     vga_print("free frames: 0x");
     serial_print("free frames: 0x");
-    print_hex((u64) g_free_frame_count);
+    print_hex((uint64_t) g_free_frame_count);
     vga_putc(' ');
     serial_putc(' ');
     vga_print("/ 0x");
     serial_print("/ 0x");
-    print_hex((u64) g_total_frames);
+    print_hex((uint64_t) g_total_frames);
 }
 
 void cmd_frame(void) {
@@ -82,7 +82,7 @@ void cmd_frame(void) {
         g_last_frame = f;
         vga_print("allocated frame at 0x");
         serial_print("allocated frame at 0x");
-        print_hex((u64) f);
+        print_hex((uint64_t) f);
     }
 }
 
@@ -94,7 +94,7 @@ void cmd_unframe(void) {
     }
     vga_print("freed frame 0x");
     serial_print("freed frame 0x");
-    print_hex((u64) g_last_frame);
+    print_hex((uint64_t) g_last_frame);
     free_frame(g_last_frame);
     g_last_frame = NULL;
 }
@@ -106,8 +106,8 @@ void cmd_map(void) {
         serial_print("out of frames");
         return;
     }
-    u64 vaddr = 0x40000000;  // 1GB - just past boot.s's static identity map
-    bool ok = map_page(vaddr, (u64) frame, 0x02 | PAGE_NX);  // writable, non-executable
+    uint64_t vaddr = 0x40000000;  // 1GB - just past boot.s's static identity map
+    bool ok = map_page(vaddr, (uint64_t) frame, 0x02 | PAGE_NX);  // writable, non-executable
     if (!ok) {
         vga_print("map failed");
         serial_print("map failed");
@@ -115,17 +115,17 @@ void cmd_map(void) {
         return;
     }
 
-    u32* p = (u32*) vaddr;
+    uint32_t* p = (uint32_t*) vaddr;
     p[0] = 0xCAFEBABE;
-    u32 read_back = p[0];
+    uint32_t read_back = p[0];
 
     vga_print("mapped 0x");
     serial_print("mapped 0x");
     print_hex(vaddr);
     vga_print(" -> 0x");
     serial_print(" -> 0x");
-    print_hex((u64) frame);
+    print_hex((uint64_t) frame);
     vga_print(", wrote/read 0x");
     serial_print(", wrote/read 0x");
-    print_hex((u64) read_back);
+    print_hex((uint64_t) read_back);
 }

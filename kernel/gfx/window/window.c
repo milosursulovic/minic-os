@@ -18,7 +18,7 @@ int g_focused_window_id = -1;
 window g_windows[WINDOW_SLOTS];
 int g_window_zorder[WINDOW_SLOTS];
 int g_window_zorder_count;
-u32 g_window_content[WINDOW_SLOTS][WINDOW_CONTENT_MAX_WIDTH * WINDOW_CONTENT_MAX_HEIGHT];
+uint32_t g_window_content[WINDOW_SLOTS][WINDOW_CONTENT_MAX_WIDTH * WINDOW_CONTENT_MAX_HEIGHT];
 
 static input_event_t g_window_event_queue[WINDOW_KEY_QUEUE_SIZE];
 static int g_window_key_head;
@@ -84,19 +84,19 @@ int window_pop_key(int window_id) {
 // sampled between redraws by luck.
 #define COMPOSITOR_BACKBUFFER_WIDTH 800
 #define COMPOSITOR_BACKBUFFER_HEIGHT 600
-static u32 g_backbuffer[COMPOSITOR_BACKBUFFER_WIDTH * COMPOSITOR_BACKBUFFER_HEIGHT];
+static uint32_t g_backbuffer[COMPOSITOR_BACKBUFFER_WIDTH * COMPOSITOR_BACKBUFFER_HEIGHT];
 
-void bb_put_pixel(u32 x, u32 y, u32 color) {
+void bb_put_pixel(uint32_t x, uint32_t y, uint32_t color) {
     if (x >= COMPOSITOR_BACKBUFFER_WIDTH || y >= COMPOSITOR_BACKBUFFER_HEIGHT) {
         return;
     }
     g_backbuffer[y * COMPOSITOR_BACKBUFFER_WIDTH + x] = color;
 }
 
-static void bb_fill_rect(u32 x, u32 y, u32 w, u32 h, u32 color) {
-    u32 row = 0;
+static void bb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color) {
+    uint32_t row = 0;
     while (row < h) {
-        u32 col = 0;
+        uint32_t col = 0;
         while (col < w) {
             bb_put_pixel(x + col, y + row, color);
             col = col + 1;
@@ -108,21 +108,21 @@ static void bb_fill_rect(u32 x, u32 y, u32 w, u32 h, u32 color) {
 // Save/restore IF (not a bare cli/sti pair, so this is correct regardless
 // of whether interrupts were already off in the caller) - used to make a
 // critical section atomic with respect to the timer ISR's preemption.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
-static bool fits_on_screen(i32 x, i32 y, u32 width, u32 height) {
+static bool fits_on_screen(int32_t x, int32_t y, uint32_t width, uint32_t height) {
     if (x < 0 || y < 0) {
         return false;
     }
-    if ((u32) x + width > g_fb_width || (u32) y + height > g_fb_height) {
+    if ((uint32_t) x + width > g_fb_width || (uint32_t) y + height > g_fb_height) {
         return false;
     }
     return true;
@@ -134,12 +134,12 @@ static bool fits_on_screen(i32 x, i32 y, u32 width, u32 height) {
 // that used to inline `height - TITLEBAR_HEIGHT` / `y + TITLEBAR_HEIGHT`
 // goes through these two instead, so bordered-window behavior is
 // unchanged and borderless windows fall out of the same code paths.
-static u32 window_body_height(window* w) {
+static uint32_t window_body_height(window* w) {
     return (w->borderless || w->fullscreen) ? w->height : w->height - TITLEBAR_HEIGHT;
 }
 
-static u32 window_body_screen_y(window* w) {
-    return (w->borderless || w->fullscreen) ? (u32) w->y : (u32) w->y + TITLEBAR_HEIGHT;
+static uint32_t window_body_screen_y(window* w) {
+    return (w->borderless || w->fullscreen) ? (uint32_t) w->y : (uint32_t) w->y + TITLEBAR_HEIGHT;
 }
 
 // A freshly created window can land on a REUSED slot (window_close() only
@@ -152,14 +152,14 @@ static u32 window_body_screen_y(window* w) {
 // Terminal into the same freed slot, see the popup's old button labels
 // baked into the new window.
 static void clear_window_content(int id) {
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < WINDOW_CONTENT_MAX_WIDTH * WINDOW_CONTENT_MAX_HEIGHT) {
         g_window_content[id][i] = 0;
         i = i + 1;
     }
 }
 
-int window_create(i32 x, i32 y, u32 width, u32 height, u32 body_color, u32 title_color) {
+int window_create(int32_t x, int32_t y, uint32_t width, uint32_t height, uint32_t body_color, uint32_t title_color) {
     if (height <= TITLEBAR_HEIGHT) {
         return -1;  // no room for a body at all
     }
@@ -178,7 +178,7 @@ int window_create(i32 x, i32 y, u32 width, u32 height, u32 body_color, u32 title
     // window that visually existed but never showed the content its own
     // owning task kept writing - a second task's window_create had
     // stomped the same slot after the fact).
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int id = 0;
     while (id < WINDOW_SLOTS && g_windows[id].used) {
         id = id + 1;
@@ -208,7 +208,7 @@ int window_create(i32 x, i32 y, u32 width, u32 height, u32 body_color, u32 title
     return id;
 }
 
-int window_create_borderless(i32 x, i32 y, u32 width, u32 height, u32 body_color) {
+int window_create_borderless(int32_t x, int32_t y, uint32_t width, uint32_t height, uint32_t body_color) {
     if (width > WINDOW_CONTENT_MAX_WIDTH || height > WINDOW_CONTENT_MAX_HEIGHT) {
         return -1;
     }
@@ -216,7 +216,7 @@ int window_create_borderless(i32 x, i32 y, u32 width, u32 height, u32 body_color
         return -1;
     }
     // Same slot-allocation race as window_create() above - see its comment.
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int id = 0;
     while (id < WINDOW_SLOTS && g_windows[id].used) {
         id = id + 1;
@@ -257,7 +257,7 @@ static int zorder_index_of(int id) {
     return -1;
 }
 
-bool window_move(int id, i32 x, i32 y) {
+bool window_move(int id, int32_t x, int32_t y) {
     if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
         return false;
     }
@@ -269,7 +269,7 @@ bool window_move(int id, i32 x, i32 y) {
     return true;
 }
 
-bool window_resize(int id, u32 width, u32 height) {
+bool window_resize(int id, uint32_t width, uint32_t height) {
     if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
         return false;
     }
@@ -313,7 +313,7 @@ bool window_close(int id) {
     if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
         return false;
     }
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int zi = zorder_index_of(id);
     if (zi < 0) {
         // Not actually in the z-order - g_windows[id].used said otherwise,
@@ -336,7 +336,7 @@ bool window_raise(int id) {
     if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
         return false;
     }
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int zi = zorder_index_of(id);
     if (zi < 0) {
         restore_interrupts(saved_flags);
@@ -351,14 +351,14 @@ bool window_raise(int id) {
     return true;
 }
 
-bool window_fill_content_rect(int id, u32 x, u32 y, u32 w, u32 h, u32 color) {
+bool window_fill_content_rect(int id, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color) {
     if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
         return false;
     }
-    u32 body_height = window_body_height(&g_windows[id]);
-    u32 row = 0;
+    uint32_t body_height = window_body_height(&g_windows[id]);
+    uint32_t row = 0;
     while (row < h && y + row < body_height) {
-        u32 col = 0;
+        uint32_t col = 0;
         while (col < w && x + col < g_windows[id].width) {
             g_window_content[id][(y + row) * WINDOW_CONTENT_MAX_WIDTH + (x + col)] = color;
             col = col + 1;
@@ -377,12 +377,12 @@ bool window_draw_wallpaper(int id) {
     if (g_wallpaper_image.pixels == NULL) {
         return false;
     }
-    u32 body_height = window_body_height(&g_windows[id]);
-    u32 row = 0;
+    uint32_t body_height = window_body_height(&g_windows[id]);
+    uint32_t row = 0;
     while (row < g_wallpaper_image.height && row < body_height) {
-        u32 col = 0;
+        uint32_t col = 0;
         while (col < g_wallpaper_image.width && col < g_windows[id].width) {
-            u32 pixel = g_wallpaper_image.pixels[row * g_wallpaper_image.width + col];
+            uint32_t pixel = g_wallpaper_image.pixels[row * g_wallpaper_image.width + col];
             if (pixel != IMAGE_TRANSPARENT) {
                 g_window_content[id][row * WINDOW_CONTENT_MAX_WIDTH + col] = pixel;
             }
@@ -397,22 +397,22 @@ bool window_draw_wallpaper(int id) {
 // Same clipping shape as window_fill_content_rect - body-local coordinates,
 // clamped to the body size. Single line only, no wrapping (same limitation
 // fb_draw_string has). Unsupported characters (see gfx/font.h) render blank.
-bool window_draw_text(int id, u32 x, u32 y, const char* text, u32 fg, u32 bg) {
+bool window_draw_text(int id, uint32_t x, uint32_t y, const char* text, uint32_t fg, uint32_t bg) {
     if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
         return false;
     }
-    u32 body_height = window_body_height(&g_windows[id]);
-    u32 cursor = x;
+    uint32_t body_height = window_body_height(&g_windows[id]);
+    uint32_t cursor = x;
     int i = 0;
     int len = strlen_(text);
     while (i < len) {
-        u8 rows[FONT_GLYPH_HEIGHT];
+        uint8_t rows[FONT_GLYPH_HEIGHT];
         // Unsupported characters (font_get_glyph returns false) leave the
         // content buffer untouched at this cell - same as fb_draw_char.
         if (font_get_glyph(text[i], rows)) {
-            u32 row = 0;
+            uint32_t row = 0;
             while (row < FONT_GLYPH_HEIGHT && y + row < body_height) {
-                u32 col = 0;
+                uint32_t col = 0;
                 while (col < FONT_GLYPH_WIDTH && cursor + col < g_windows[id].width) {
                     bool on = (rows[row] >> (FONT_GLYPH_WIDTH - 1 - col)) & 1;
                     g_window_content[id][(y + row) * WINDOW_CONTENT_MAX_WIDTH + (cursor + col)] =
@@ -429,26 +429,26 @@ bool window_draw_text(int id, u32 x, u32 y, const char* text, u32 fg, u32 bg) {
     return true;
 }
 
-bool window_query(int id, i32* body_x, i32* body_y, u32* body_width, u32* body_height) {
+bool window_query(int id, int32_t* body_x, int32_t* body_y, uint32_t* body_width, uint32_t* body_height) {
     if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
         return false;
     }
     *body_x = g_windows[id].x;
-    *body_y = (i32) window_body_screen_y(&g_windows[id]);
+    *body_y = (int32_t) window_body_screen_y(&g_windows[id]);
     *body_width = g_windows[id].width;
     *body_height = window_body_height(&g_windows[id]);
     return true;
 }
 
 static void draw_window_content(window* w, int id) {
-    u32 body_height = window_body_height(w);
-    u32 body_y = window_body_screen_y(w);
-    u32 row = 0;
+    uint32_t body_height = window_body_height(w);
+    uint32_t body_y = window_body_screen_y(w);
+    uint32_t row = 0;
     while (row < body_height) {
-        u32 col = 0;
+        uint32_t col = 0;
         while (col < w->width) {
-            u32 color = g_window_content[id][row * WINDOW_CONTENT_MAX_WIDTH + col];
-            bb_put_pixel((u32) w->x + col, body_y + row, color);
+            uint32_t color = g_window_content[id][row * WINDOW_CONTENT_MAX_WIDTH + col];
+            bb_put_pixel((uint32_t) w->x + col, body_y + row, color);
             col = col + 1;
         }
         row = row + 1;
@@ -461,7 +461,7 @@ static void draw_window_content(window* w, int id) {
 // live mouse position.
 static void draw_cursor(void) {
     cursor_image_init();
-    draw_image((u32) g_mouse_x, (u32) g_mouse_y, &g_cursor_image);
+    draw_image((uint32_t) g_mouse_x, (uint32_t) g_mouse_y, &g_cursor_image);
 }
 
 // Titlebar chrome: three small hand-drawn (not font, not PNG - these are
@@ -479,39 +479,39 @@ static void draw_cursor(void) {
 #define FOCUSED_TITLEBAR_COLOR 0x00305090u
 #define RESIZE_HANDLE_SIZE 10
 
-static void icon_rect(window* w, int index_from_right, i32* out_x, i32* out_y) {
-    *out_x = w->x + (i32) w->width - TITLEBAR_ICON_MARGIN
+static void icon_rect(window* w, int index_from_right, int32_t* out_x, int32_t* out_y) {
+    *out_x = w->x + (int32_t) w->width - TITLEBAR_ICON_MARGIN
              - (index_from_right + 1) * TITLEBAR_ICON_SIZE
              - index_from_right * TITLEBAR_ICON_GAP;
     *out_y = w->y + (TITLEBAR_HEIGHT - TITLEBAR_ICON_SIZE) / 2;
 }
 
-static bool point_in_box(i32 px, i32 py, i32 bx, i32 by, u32 bw, u32 bh) {
-    return px >= bx && px < bx + (i32) bw && py >= by && py < by + (i32) bh;
+static bool point_in_box(int32_t px, int32_t py, int32_t bx, int32_t by, uint32_t bw, uint32_t bh) {
+    return px >= bx && px < bx + (int32_t) bw && py >= by && py < by + (int32_t) bh;
 }
 
-static void draw_close_icon(i32 x, i32 y) {
+static void draw_close_icon(int32_t x, int32_t y) {
     int i = 0;
     while (i < TITLEBAR_ICON_SIZE) {
-        bb_put_pixel((u32) (x + i), (u32) (y + i), TITLEBAR_ICON_COLOR);
-        bb_put_pixel((u32) (x + i), (u32) (y + TITLEBAR_ICON_SIZE - 1 - i), TITLEBAR_ICON_COLOR);
+        bb_put_pixel((uint32_t) (x + i), (uint32_t) (y + i), TITLEBAR_ICON_COLOR);
+        bb_put_pixel((uint32_t) (x + i), (uint32_t) (y + TITLEBAR_ICON_SIZE - 1 - i), TITLEBAR_ICON_COLOR);
         i = i + 1;
     }
 }
 
-static void draw_maximize_icon(i32 x, i32 y) {
-    bb_fill_rect((u32) x, (u32) y, TITLEBAR_ICON_SIZE, 1, TITLEBAR_ICON_COLOR);
-    bb_fill_rect((u32) x, (u32) (y + TITLEBAR_ICON_SIZE - 1), TITLEBAR_ICON_SIZE, 1, TITLEBAR_ICON_COLOR);
-    bb_fill_rect((u32) x, (u32) y, 1, TITLEBAR_ICON_SIZE, TITLEBAR_ICON_COLOR);
-    bb_fill_rect((u32) (x + TITLEBAR_ICON_SIZE - 1), (u32) y, 1, TITLEBAR_ICON_SIZE, TITLEBAR_ICON_COLOR);
+static void draw_maximize_icon(int32_t x, int32_t y) {
+    bb_fill_rect((uint32_t) x, (uint32_t) y, TITLEBAR_ICON_SIZE, 1, TITLEBAR_ICON_COLOR);
+    bb_fill_rect((uint32_t) x, (uint32_t) (y + TITLEBAR_ICON_SIZE - 1), TITLEBAR_ICON_SIZE, 1, TITLEBAR_ICON_COLOR);
+    bb_fill_rect((uint32_t) x, (uint32_t) y, 1, TITLEBAR_ICON_SIZE, TITLEBAR_ICON_COLOR);
+    bb_fill_rect((uint32_t) (x + TITLEBAR_ICON_SIZE - 1), (uint32_t) y, 1, TITLEBAR_ICON_SIZE, TITLEBAR_ICON_COLOR);
 }
 
-static void draw_minimize_icon(i32 x, i32 y) {
-    bb_fill_rect((u32) x, (u32) (y + TITLEBAR_ICON_SIZE - 2), TITLEBAR_ICON_SIZE, 2, TITLEBAR_ICON_COLOR);
+static void draw_minimize_icon(int32_t x, int32_t y) {
+    bb_fill_rect((uint32_t) x, (uint32_t) (y + TITLEBAR_ICON_SIZE - 2), TITLEBAR_ICON_SIZE, 2, TITLEBAR_ICON_COLOR);
 }
 
 static void draw_titlebar_icons(window* w) {
-    i32 ix, iy;
+    int32_t ix, iy;
     icon_rect(w, 0, &ix, &iy);
     draw_close_icon(ix, iy);
     icon_rect(w, 1, &ix, &iy);
@@ -527,8 +527,8 @@ void compositor_redraw(void) {
         int id = g_window_zorder[i];
         window* w = &g_windows[id];
         if (!w->borderless && !w->fullscreen) {
-            u32 titlebar_color = (id == g_focused_window_id) ? FOCUSED_TITLEBAR_COLOR : w->title_color;
-            bb_fill_rect((u32) w->x, (u32) w->y, w->width, TITLEBAR_HEIGHT, titlebar_color);
+            uint32_t titlebar_color = (id == g_focused_window_id) ? FOCUSED_TITLEBAR_COLOR : w->title_color;
+            bb_fill_rect((uint32_t) w->x, (uint32_t) w->y, w->width, TITLEBAR_HEIGHT, titlebar_color);
             draw_titlebar_icons(w);
         }
         if (w->minimized) {
@@ -536,7 +536,7 @@ void compositor_redraw(void) {
         } else if (w->has_content) {
             draw_window_content(w, id);
         } else {
-            bb_fill_rect((u32) w->x, window_body_screen_y(w), w->width, window_body_height(w),
+            bb_fill_rect((uint32_t) w->x, window_body_screen_y(w), w->width, window_body_height(w),
                          w->body_color);
         }
         i = i + 1;
@@ -549,10 +549,10 @@ void compositor_redraw(void) {
     // possible window for that. Disabling interrupts additionally blocks
     // a guest-side timer preemption from landing here too - belt and
     // suspenders, not a substitute for the back buffer itself.
-    u64 saved_flags = disable_interrupts();
-    u32 y = 0;
+    uint64_t saved_flags = disable_interrupts();
+    uint32_t y = 0;
     while (y < g_fb_height) {
-        u32 x = 0;
+        uint32_t x = 0;
         while (x < g_fb_width) {
             fb_put_pixel(x, y, g_backbuffer[y * COMPOSITOR_BACKBUFFER_WIDTH + x]);
             x = x + 1;
@@ -573,13 +573,13 @@ typedef enum { WM_IDLE, WM_DRAGGING, WM_RESIZING } wm_mode;
 
 static wm_mode g_wm_mode = WM_IDLE;
 static int g_wm_target = -1;
-static i32 g_wm_offset_x;
-static i32 g_wm_offset_y;
-static i32 g_wm_resize_start_mouse_x;
-static i32 g_wm_resize_start_mouse_y;
-static u32 g_wm_resize_start_width;
-static u32 g_wm_resize_start_height;
-static u8 g_wm_prev_buttons;
+static int32_t g_wm_offset_x;
+static int32_t g_wm_offset_y;
+static int32_t g_wm_resize_start_mouse_x;
+static int32_t g_wm_resize_start_mouse_y;
+static uint32_t g_wm_resize_start_width;
+static uint32_t g_wm_resize_start_height;
+static uint8_t g_wm_prev_buttons;
 
 #define WM_MIN_WIDTH 100
 #define WM_MIN_HEIGHT (TITLEBAR_HEIGHT + 40)
@@ -643,7 +643,7 @@ static void maximize_toggle(window* w) {
 
 bool compositor_handle_mouse(void) {
     bool changed = false;
-    u8 buttons = g_mouse_buttons;
+    uint8_t buttons = g_mouse_buttons;
     bool left_down_now = (buttons & 1) != 0;
     bool left_down_before = (g_wm_prev_buttons & 1) != 0;
 
@@ -655,7 +655,7 @@ bool compositor_handle_mouse(void) {
             int id = g_window_zorder[zi];
             window* w = &g_windows[id];
             if (!w->borderless && !w->fullscreen) {
-                i32 icon_x, icon_y;
+                int32_t icon_x, icon_y;
                 icon_rect(w, 0, &icon_x, &icon_y);
                 if (point_in_box(g_mouse_x, g_mouse_y, icon_x, icon_y, TITLEBAR_ICON_SIZE, TITLEBAR_ICON_SIZE)) {
                     window_close(id);
@@ -679,8 +679,8 @@ bool compositor_handle_mouse(void) {
                     break;
                 }
                 if (!w->maximized && !w->minimized) {
-                    i32 handle_x = w->x + (i32) w->width - RESIZE_HANDLE_SIZE;
-                    i32 handle_y = w->y + (i32) w->height - RESIZE_HANDLE_SIZE;
+                    int32_t handle_x = w->x + (int32_t) w->width - RESIZE_HANDLE_SIZE;
+                    int32_t handle_y = w->y + (int32_t) w->height - RESIZE_HANDLE_SIZE;
                     if (point_in_box(g_mouse_x, g_mouse_y, handle_x, handle_y,
                                       RESIZE_HANDLE_SIZE, RESIZE_HANDLE_SIZE)) {
                         g_wm_mode = WM_RESIZING;
@@ -734,23 +734,23 @@ bool compositor_handle_mouse(void) {
         }
     } else if (left_down_now && left_down_before) {
         if (g_wm_mode == WM_DRAGGING && g_wm_target >= 0 && g_windows[g_wm_target].used) {
-            i32 new_x = g_mouse_x - g_wm_offset_x;
-            i32 new_y = g_mouse_y - g_wm_offset_y;
+            int32_t new_x = g_mouse_x - g_wm_offset_x;
+            int32_t new_y = g_mouse_y - g_wm_offset_y;
             if (window_move(g_wm_target, new_x, new_y)) {
                 changed = true;
             }
         } else if (g_wm_mode == WM_RESIZING && g_wm_target >= 0 && g_windows[g_wm_target].used) {
-            i32 dx = g_mouse_x - g_wm_resize_start_mouse_x;
-            i32 dy = g_mouse_y - g_wm_resize_start_mouse_y;
-            i32 new_w = (i32) g_wm_resize_start_width + dx;
-            i32 new_h = (i32) g_wm_resize_start_height + dy;
+            int32_t dx = g_mouse_x - g_wm_resize_start_mouse_x;
+            int32_t dy = g_mouse_y - g_wm_resize_start_mouse_y;
+            int32_t new_w = (int32_t) g_wm_resize_start_width + dx;
+            int32_t new_h = (int32_t) g_wm_resize_start_height + dy;
             if (new_w < WM_MIN_WIDTH) {
                 new_w = WM_MIN_WIDTH;
             }
             if (new_h < WM_MIN_HEIGHT) {
                 new_h = WM_MIN_HEIGHT;
             }
-            if (window_resize(g_wm_target, (u32) new_w, (u32) new_h)) {
+            if (window_resize(g_wm_target, (uint32_t) new_w, (uint32_t) new_h)) {
                 changed = true;
             }
         }

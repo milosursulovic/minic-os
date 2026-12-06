@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -10,10 +12,10 @@
 // session via a repo-wide grep of every existing `num ==` check).
 //
 // 101 wifi_scan_start() -> handle
-// 102 wifi_scan_wait(handle, wifi_network* out_buf, u32 max_count) -> count
-// 103 wifi_connect_start(const char* ssid, const char* passphrase, u32 passphrase_len) -> handle
+// 102 wifi_scan_wait(handle, wifi_network* out_buf, uint32_t max_count) -> count
+// 103 wifi_connect_start(const char* ssid, const char* passphrase, uint32_t passphrase_len) -> handle
 // 104 wifi_connect_wait(handle) -> wifi_state (see wifi_manager.h)
-// 105 wifi_status(char* ssid_out, u32 max_len) -> wifi_state (plain poll, no handle)
-bool syscall_wifi(u64 num, u64 a1, u64 a2, u64 a3, u64* result);
+// 105 wifi_status(char* ssid_out, uint32_t max_len) -> wifi_state (plain poll, no handle)
+bool syscall_wifi(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result);
 
 #pragma GCC visibility pop

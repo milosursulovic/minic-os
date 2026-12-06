@@ -13,7 +13,7 @@
 // point 8 - real cross-process handle sharing, generic over any object
 // type since it just copies (object_index, rights) into the target's
 // own handle table).
-bool syscall_core(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
+bool syscall_core(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     if (num == 1) {
         char* s = (char*) a1;
         serial_print(s);
@@ -26,9 +26,9 @@ bool syscall_core(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         // program instead of just "something, somewhere". Remove once
         // that bug is root-caused.
         serial_print(" [task=0x");
-        print_hex((u64) g_current_task);
+        print_hex((uint64_t) g_current_task);
         serial_print(" proc=0x");
-        print_hex((u64) g_tasks[g_current_task].process_index);
+        print_hex((uint64_t) g_tasks[g_current_task].process_index);
         serial_print("]");
         serial_print("\n");
         *result = 0;
@@ -37,23 +37,23 @@ bool syscall_core(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
     if (num == 13) {
         int caller_process = g_tasks[g_current_task].process_index;
         if (caller_process < 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         int handle_idx = (int) a1;
         if (handle_idx < 0 || handle_idx >= HANDLES_PER_PROCESS) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         if (!g_handle_tables[caller_process][handle_idx].used) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         kernel_object* obj = &g_objects[g_handle_tables[caller_process][handle_idx].object_index];
         // A sandbox handle restricts its holder: closing it would lift the
         // restriction. It lives exactly as long as the process does.
         if (obj->type == OBJ_SANDBOX) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         if (obj->type == OBJ_COMPLETION_QUEUE) {
@@ -84,31 +84,31 @@ bool syscall_core(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
     if (num == 83) {
         int caller_process = g_tasks[g_current_task].process_index;
         if (caller_process < 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         int handle_idx = (int) a1;
         if (handle_idx < 0 || handle_idx >= HANDLES_PER_PROCESS) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         handle* h = &g_handle_tables[caller_process][handle_idx];
         if (!h->used) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         int target_task_index = (int) a2;
         if (target_task_index < 0 || target_task_index >= MAX_TASKS) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         int target_process = g_tasks[target_task_index].process_index;
         if (target_process < 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         int new_handle = alloc_handle(target_process, h->object_index, h->rights);
-        *result = new_handle < 0 ? (u64) -1 : (u64) new_handle;
+        *result = new_handle < 0 ? (uint64_t) -1 : (uint64_t) new_handle;
         return true;
     }
     // Atomic 3-handle grant (Faza I point 8's cross-process SharedMemory
@@ -125,17 +125,17 @@ bool syscall_core(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
     if (num == 84) {
         int caller_process = g_tasks[g_current_task].process_index;
         if (caller_process < 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         int target_task_index = (int) a3;
         if (target_task_index < 0 || target_task_index >= MAX_TASKS) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         int target_process = g_tasks[target_task_index].process_index;
         if (target_process < 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         int handles[3];
@@ -146,7 +146,7 @@ bool syscall_core(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         while (i < 3) {
             int hi = handles[i];
             if (hi < 0 || hi >= HANDLES_PER_PROCESS || !g_handle_tables[caller_process][hi].used) {
-                *result = (u64) -1;
+                *result = (uint64_t) -1;
                 return true;
             }
             i = i + 1;
@@ -155,7 +155,7 @@ bool syscall_core(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         while (i < 3) {
             handle* h = &g_handle_tables[caller_process][handles[i]];
             if (alloc_handle(target_process, h->object_index, h->rights) < 0) {
-                *result = (u64) -1;
+                *result = (uint64_t) -1;
                 return true;
             }
             i = i + 1;

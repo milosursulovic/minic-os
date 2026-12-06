@@ -8,8 +8,8 @@ typedef struct {
     char name[20];  // same cap as minifs's dir_entry.name - callers (e.g.
                      // shell/shell/commands/fs.c's cmd_ls) size their own
                      // name_out buffers against that existing convention.
-    u8 buffer[TMPFS_MAX_SIZE];
-    u32 size;
+    uint8_t buffer[TMPFS_MAX_SIZE];
+    uint32_t size;
 } tmpfs_entry;
 
 static tmpfs_entry g_tmpfs_entries[TMPFS_SLOTS];
@@ -34,7 +34,7 @@ static void copy_name(char* dst, const char* src) {
     dst[i] = '\0';
 }
 
-int tmpfs_read(const char* name, u8* buf, u32 max_len) {
+int tmpfs_read(const char* name, uint8_t* buf, uint32_t max_len) {
     int slot = find_entry(name);
     if (slot < 0) {
         return -1;
@@ -43,7 +43,7 @@ int tmpfs_read(const char* name, u8* buf, u32 max_len) {
     if (e->size > max_len) {
         return -2;
     }
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < e->size) {
         buf[i] = e->buffer[i];
         i = i + 1;
@@ -51,7 +51,7 @@ int tmpfs_read(const char* name, u8* buf, u32 max_len) {
     return (int) e->size;
 }
 
-bool tmpfs_write(const char* name, u8* data, u32 len) {
+bool tmpfs_write(const char* name, uint8_t* data, uint32_t len) {
     if (len > TMPFS_MAX_SIZE) {
         return false;
     }
@@ -72,7 +72,7 @@ bool tmpfs_write(const char* name, u8* data, u32 len) {
         g_tmpfs_entries[slot].used = true;
     }
     tmpfs_entry* e = &g_tmpfs_entries[slot];
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < len) {
         e->buffer[i] = data[i];
         i = i + 1;
@@ -90,7 +90,7 @@ bool tmpfs_delete(const char* name) {
     return true;
 }
 
-bool tmpfs_list_entry(int index, char* name_out, u32* size_out, bool* is_dir_out) {
+bool tmpfs_list_entry(int index, char* name_out, uint32_t* size_out, bool* is_dir_out) {
     if (index < 0 || index >= TMPFS_SLOTS || !g_tmpfs_entries[index].used) {
         return false;
     }
@@ -100,7 +100,7 @@ bool tmpfs_list_entry(int index, char* name_out, u32* size_out, bool* is_dir_out
     return true;
 }
 
-bool tmpfs_stat(const char* name, u32* size_out, bool* is_dir_out) {
+bool tmpfs_stat(const char* name, uint32_t* size_out, bool* is_dir_out) {
     int slot = find_entry(name);
     if (slot < 0) {
         return false;

@@ -2,7 +2,7 @@
 
 io_port_range g_io_port_ranges[IO_PORT_RANGE_SLOTS];
 
-int io_port_range_create(u16 port_start, u16 port_end) {
+int io_port_range_create(uint16_t port_start, uint16_t port_end) {
     int i = 0;
     while (i < IO_PORT_RANGE_SLOTS) {
         if (!g_io_port_ranges[i].used) {
@@ -16,7 +16,7 @@ int io_port_range_create(u16 port_start, u16 port_end) {
     return -1;
 }
 
-bool io_port_range_contains(int slot, u16 port) {
+bool io_port_range_contains(int slot, uint16_t port) {
     if (slot < 0 || slot >= IO_PORT_RANGE_SLOTS || !g_io_port_ranges[slot].used) {
         return false;
     }

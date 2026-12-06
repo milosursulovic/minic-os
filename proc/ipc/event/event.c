@@ -7,13 +7,13 @@
 // kernel/sched/task.c's yield()/event_wait() use (own copy - no shared
 // header, see task.c's own comment) - protects event_signal()'s write to
 // the same `signaled` flag event_wait()'s blocked/waiting_on pair watches.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -34,7 +34,7 @@ int event_create(void) {
 
 void event_signal(int index) {
     if (index >= 0 && index < EVENT_SLOTS) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         g_events[index].signaled = true;
         restore_interrupts(saved_flags);
     }
@@ -42,7 +42,7 @@ void event_signal(int index) {
 
 void event_reset(int index) {
     if (index >= 0 && index < EVENT_SLOTS) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         g_events[index].signaled = false;
         restore_interrupts(saved_flags);
     }

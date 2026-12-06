@@ -24,41 +24,41 @@
 #include "../../drivers/io/io.h"
 #include "../../lib/strings.h"
 
-static const u8 IP_PROTOCOL_UDP = 17;
+static const uint8_t IP_PROTOCOL_UDP = 17;
 
-static const u16 DHCP_CLIENT_PORT = 68;
-static const u16 DHCP_SERVER_PORT = 67;
-static const u32 DHCP_MAGIC_COOKIE = 0x63825363;
+static const uint16_t DHCP_CLIENT_PORT = 68;
+static const uint16_t DHCP_SERVER_PORT = 67;
+static const uint32_t DHCP_MAGIC_COOKIE = 0x63825363;
 
-static const u8 DHCP_OP_BOOTREQUEST = 1;
-static const u8 DHCP_OP_BOOTREPLY = 2;
-static const u8 DHCP_HTYPE_ETHERNET = 1;
-static const u8 DHCP_HLEN_ETHERNET = 6;
+static const uint8_t DHCP_OP_BOOTREQUEST = 1;
+static const uint8_t DHCP_OP_BOOTREPLY = 2;
+static const uint8_t DHCP_HTYPE_ETHERNET = 1;
+static const uint8_t DHCP_HLEN_ETHERNET = 6;
 
-static const u8 DHCP_MSG_DISCOVER = 1;
-static const u8 DHCP_MSG_OFFER = 2;
-static const u8 DHCP_MSG_REQUEST = 3;
-static const u8 DHCP_MSG_ACK = 5;
+static const uint8_t DHCP_MSG_DISCOVER = 1;
+static const uint8_t DHCP_MSG_OFFER = 2;
+static const uint8_t DHCP_MSG_REQUEST = 3;
+static const uint8_t DHCP_MSG_ACK = 5;
 
-static const u8 DHCP_OPT_PAD = 0;
-static const u8 DHCP_OPT_SUBNET_MASK = 1;
-static const u8 DHCP_OPT_ROUTER = 3;
-static const u8 DHCP_OPT_DNS = 6;
-static const u8 DHCP_OPT_REQUESTED_IP = 50;
-static const u8 DHCP_OPT_MSG_TYPE = 53;
-static const u8 DHCP_OPT_SERVER_ID = 54;
-static const u8 DHCP_OPT_PARAM_REQUEST_LIST = 55;
-static const u8 DHCP_OPT_END = 255;
+static const uint8_t DHCP_OPT_PAD = 0;
+static const uint8_t DHCP_OPT_SUBNET_MASK = 1;
+static const uint8_t DHCP_OPT_ROUTER = 3;
+static const uint8_t DHCP_OPT_DNS = 6;
+static const uint8_t DHCP_OPT_REQUESTED_IP = 50;
+static const uint8_t DHCP_OPT_MSG_TYPE = 53;
+static const uint8_t DHCP_OPT_SERVER_ID = 54;
+static const uint8_t DHCP_OPT_PARAM_REQUEST_LIST = 55;
+static const uint8_t DHCP_OPT_END = 255;
 
 #define DHCP_RTO_TICKS 200
 #define DHCP_MAX_ATTEMPTS 5
 
 typedef struct {
-    u8 yiaddr[4];
-    u8 subnet_mask[4];
-    u8 router[4];
-    u8 dns_server[4];
-    u8 server_id[4];
+    uint8_t yiaddr[4];
+    uint8_t subnet_mask[4];
+    uint8_t router[4];
+    uint8_t dns_server[4];
+    uint8_t server_id[4];
     bool has_subnet_mask;
     bool has_router;
     bool has_dns;
@@ -66,7 +66,7 @@ typedef struct {
 } dhcp_reply_info;
 
 // Builds the fixed 236-byte BOOTP header + 4-byte magic cookie at out[0..239].
-static void dhcp_build_fixed_header(u8* out, u32 xid, u8* client_mac) {
+static void dhcp_build_fixed_header(uint8_t* out, uint32_t xid, uint8_t* client_mac) {
     int i = 0;
     while (i < 236) {
         out[i] = 0;
@@ -76,10 +76,10 @@ static void dhcp_build_fixed_header(u8* out, u32 xid, u8* client_mac) {
     out[1] = DHCP_HTYPE_ETHERNET;
     out[2] = DHCP_HLEN_ETHERNET;
     out[3] = 0;  // hops
-    out[4] = (u8) (xid >> 24);
-    out[5] = (u8) (xid >> 16);
-    out[6] = (u8) (xid >> 8);
-    out[7] = (u8) xid;
+    out[4] = (uint8_t) (xid >> 24);
+    out[5] = (uint8_t) (xid >> 16);
+    out[6] = (uint8_t) (xid >> 8);
+    out[7] = (uint8_t) xid;
     out[8] = 0;   // secs
     out[9] = 0;
     // flags: broadcast bit set - we have no real IP configured yet, so
@@ -93,18 +93,18 @@ static void dhcp_build_fixed_header(u8* out, u32 xid, u8* client_mac) {
         i = i + 1;
     }
     // sname/file (offsets 44-235) already zeroed above.
-    out[236] = (u8) (DHCP_MAGIC_COOKIE >> 24);
-    out[237] = (u8) (DHCP_MAGIC_COOKIE >> 16);
-    out[238] = (u8) (DHCP_MAGIC_COOKIE >> 8);
-    out[239] = (u8) DHCP_MAGIC_COOKIE;
+    out[236] = (uint8_t) (DHCP_MAGIC_COOKIE >> 24);
+    out[237] = (uint8_t) (DHCP_MAGIC_COOKIE >> 16);
+    out[238] = (uint8_t) (DHCP_MAGIC_COOKIE >> 8);
+    out[239] = (uint8_t) DHCP_MAGIC_COOKIE;
 }
 
 // Builds a full Ethernet+IP+UDP+DHCP broadcast frame and sends it - no ARP
 // anywhere in this path (DHCP bootstrap needs none: broadcast Ethernet
 // destination, limited-broadcast IP destination, source IP forced to
 // 0.0.0.0 since we don't have a real one yet).
-static bool dhcp_send(u32 xid, u8* client_mac, u8 msg_type, u8* requested_ip, u8* server_id) {
-    u8 frame[300];
+static bool dhcp_send(uint32_t xid, uint8_t* client_mac, uint8_t msg_type, uint8_t* requested_ip, uint8_t* server_id) {
+    uint8_t frame[300];
     int i = 0;
     while (i < 6) {
         frame[i] = 0xFF;               // Ethernet dst: broadcast
@@ -114,14 +114,14 @@ static bool dhcp_send(u32 xid, u8* client_mac, u8 msg_type, u8* requested_ip, u8
     frame[12] = 0x08;
     frame[13] = 0x00;
 
-    u8 zero_ip[4];
+    uint8_t zero_ip[4];
     zero_ip[0] = 0; zero_ip[1] = 0; zero_ip[2] = 0; zero_ip[3] = 0;
-    u8 broadcast_ip[4];
+    uint8_t broadcast_ip[4];
     broadcast_ip[0] = 255; broadcast_ip[1] = 255; broadcast_ip[2] = 255; broadcast_ip[3] = 255;
 
-    u8 dhcp_payload[260];
+    uint8_t dhcp_payload[260];
     dhcp_build_fixed_header(&dhcp_payload[0], xid, client_mac);
-    u32 opt = 240;
+    uint32_t opt = 240;
     dhcp_payload[opt] = DHCP_OPT_MSG_TYPE;
     dhcp_payload[opt + 1] = 1;
     dhcp_payload[opt + 2] = msg_type;
@@ -150,17 +150,17 @@ static bool dhcp_send(u32 xid, u8* client_mac, u8 msg_type, u8* requested_ip, u8
     opt = opt + 5;
     dhcp_payload[opt] = DHCP_OPT_END;
     opt = opt + 1;
-    u16 dhcp_len = (u16) opt;
+    uint16_t dhcp_len = (uint16_t) opt;
 
-    ip_build_header(&frame[14], &zero_ip[0], &broadcast_ip[0], IP_PROTOCOL_UDP, (u16) (8 + dhcp_len));
+    ip_build_header(&frame[14], &zero_ip[0], &broadcast_ip[0], IP_PROTOCOL_UDP, (uint16_t) (8 + dhcp_len));
 
-    u16 udp_len = (u16) (8 + dhcp_len);
-    frame[34] = (u8) (DHCP_CLIENT_PORT >> 8);
-    frame[35] = (u8) (DHCP_CLIENT_PORT & 0xFF);
-    frame[36] = (u8) (DHCP_SERVER_PORT >> 8);
-    frame[37] = (u8) (DHCP_SERVER_PORT & 0xFF);
-    frame[38] = (u8) (udp_len >> 8);
-    frame[39] = (u8) (udp_len & 0xFF);
+    uint16_t udp_len = (uint16_t) (8 + dhcp_len);
+    frame[34] = (uint8_t) (DHCP_CLIENT_PORT >> 8);
+    frame[35] = (uint8_t) (DHCP_CLIENT_PORT & 0xFF);
+    frame[36] = (uint8_t) (DHCP_SERVER_PORT >> 8);
+    frame[37] = (uint8_t) (DHCP_SERVER_PORT & 0xFF);
+    frame[38] = (uint8_t) (udp_len >> 8);
+    frame[39] = (uint8_t) (udp_len & 0xFF);
     // UDP checksum left at 0 - valid per RFC 768 for IPv4 (0 = "not
     // computed"), simplest honest choice given the source IP is 0.0.0.0
     // at this bootstrap stage.
@@ -173,7 +173,7 @@ static bool dhcp_send(u32 xid, u8* client_mac, u8 msg_type, u8* requested_ip, u8
         i = i + 1;
     }
 
-    u16 frame_len = (u16) (42 + dhcp_len);
+    uint16_t frame_len = (uint16_t) (42 + dhcp_len);
     return netdev_send(&frame[0], frame_len);
 }
 
@@ -182,12 +182,12 @@ static bool dhcp_send(u32 xid, u8* client_mac, u8 msg_type, u8* requested_ip, u8
 // capability neither kernel/net/udp/udp.c's udp_receive() nor
 // kernel/net/tcp/tcp.c's tcp_wait_segment() have: the DHCP server's own IP
 // isn't known until this exact reply tells us).
-static bool dhcp_wait_reply(u32 xid, u8 expected_msg_type, u64 timeout_ticks, dhcp_reply_info* info_out) {
-    u8 buf[600];
-    u64 start_tick = g_tick_count;
+static bool dhcp_wait_reply(uint32_t xid, uint8_t expected_msg_type, uint64_t timeout_ticks, dhcp_reply_info* info_out) {
+    uint8_t buf[600];
+    uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < timeout_ticks) {
         yield();
-        u16 len = netdev_receive(&buf[0], 600);
+        uint16_t len = netdev_receive(&buf[0], 600);
         if (len == 0) {
             continue;
         }
@@ -195,42 +195,42 @@ static bool dhcp_wait_reply(u32 xid, u8 expected_msg_type, u64 timeout_ticks, dh
         if (!is_ip) {
             continue;
         }
-        u8 proto = buf[14 + 9];
+        uint8_t proto = buf[14 + 9];
         if (proto != IP_PROTOCOL_UDP) {
             continue;
         }
-        u16 dst_port = (((u16) buf[34 + 2]) << 8) | ((u16) buf[34 + 3]);
+        uint16_t dst_port = (((uint16_t) buf[34 + 2]) << 8) | ((uint16_t) buf[34 + 3]);
         if (dst_port != DHCP_CLIENT_PORT) {
             continue;
         }
-        u32 dhcp_offset = 34 + 8;
-        if ((u32) len < dhcp_offset + 240) {
+        uint32_t dhcp_offset = 34 + 8;
+        if ((uint32_t) len < dhcp_offset + 240) {
             continue;  // too short to even hold the fixed header + magic cookie
         }
-        u8* dhcp = &buf[dhcp_offset];
+        uint8_t* dhcp = &buf[dhcp_offset];
         if (dhcp[0] != DHCP_OP_BOOTREPLY) {
             continue;
         }
-        u32 magic = (((u32) dhcp[236]) << 24) | (((u32) dhcp[237]) << 16)
-                  | (((u32) dhcp[238]) << 8) | ((u32) dhcp[239]);
+        uint32_t magic = (((uint32_t) dhcp[236]) << 24) | (((uint32_t) dhcp[237]) << 16)
+                  | (((uint32_t) dhcp[238]) << 8) | ((uint32_t) dhcp[239]);
         if (magic != DHCP_MAGIC_COOKIE) {
             continue;
         }
-        u32 reply_xid = (((u32) dhcp[4]) << 24) | (((u32) dhcp[5]) << 16)
-                       | (((u32) dhcp[6]) << 8) | ((u32) dhcp[7]);
+        uint32_t reply_xid = (((uint32_t) dhcp[4]) << 24) | (((uint32_t) dhcp[5]) << 16)
+                       | (((uint32_t) dhcp[6]) << 8) | ((uint32_t) dhcp[7]);
         if (reply_xid != xid) {
             continue;
         }
 
-        u8 msg_type = 0;
+        uint8_t msg_type = 0;
         info_out->has_subnet_mask = false;
         info_out->has_router = false;
         info_out->has_dns = false;
         info_out->has_server_id = false;
-        u32 max_o = (u32) len - dhcp_offset;
-        u32 o = 240;
+        uint32_t max_o = (uint32_t) len - dhcp_offset;
+        uint32_t o = 240;
         while (o < max_o) {
-            u8 opt_type = dhcp[o];
+            uint8_t opt_type = dhcp[o];
             if (opt_type == DHCP_OPT_END) {
                 break;
             }
@@ -238,7 +238,7 @@ static bool dhcp_wait_reply(u32 xid, u8 expected_msg_type, u64 timeout_ticks, dh
                 o = o + 1;
                 continue;
             }
-            u8 opt_len = dhcp[o + 1];
+            uint8_t opt_len = dhcp[o + 1];
             if (opt_type == DHCP_OPT_MSG_TYPE) {
                 msg_type = dhcp[o + 2];
             } else if (opt_type == DHCP_OPT_SUBNET_MASK && opt_len == 4) {
@@ -281,8 +281,8 @@ static bool dhcp_wait_reply(u32 xid, u8 expected_msg_type, u64 timeout_ticks, dh
     return false;
 }
 
-static u32 ip_to_u32(u8* ip) {
-    return (((u32) ip[0]) << 24) | (((u32) ip[1]) << 16) | (((u32) ip[2]) << 8) | ((u32) ip[3]);
+static uint32_t ip_to_u32(uint8_t* ip) {
+    return (((uint32_t) ip[0]) << 24) | (((uint32_t) ip[1]) << 16) | (((uint32_t) ip[2]) << 8) | ((uint32_t) ip[3]);
 }
 
 bool dhcp_client(void) {
@@ -290,12 +290,12 @@ bool dhcp_client(void) {
         serial_print("DHCP: no NIC present, using static fallback\n");
         return false;
     }
-    u8 mac[6];
+    uint8_t mac[6];
     netdev_get_mac(&mac[0]);
     // Tick-derived, not cryptographically random - fine, a DHCP xid only
     // needs to distinguish this exchange from a stale/unrelated one, same
     // "tick-derived" precedent kernel/net/tcp/tcp.c's own my_seq already uses.
-    u32 xid = 0x44484300 + (u32) g_tick_count;
+    uint32_t xid = 0x44484300 + (uint32_t) g_tick_count;
 
     dhcp_reply_info offer;
     bool got_offer = false;
@@ -359,13 +359,13 @@ bool dhcp_client(void) {
     }
 
     serial_print("DHCP: got real lease, ip=0x");
-    print_hex((u64) ip_to_u32(&g_my_ip[0]));
+    print_hex((uint64_t) ip_to_u32(&g_my_ip[0]));
     serial_print(" gateway=0x");
-    print_hex((u64) ip_to_u32(&g_gateway_ip[0]));
+    print_hex((uint64_t) ip_to_u32(&g_gateway_ip[0]));
     serial_print(" mask=0x");
-    print_hex((u64) ip_to_u32(&g_subnet_mask[0]));
+    print_hex((uint64_t) ip_to_u32(&g_subnet_mask[0]));
     serial_print(" dns=0x");
-    print_hex((u64) ip_to_u32(&g_dns_server_ip[0]));
+    print_hex((uint64_t) ip_to_u32(&g_dns_server_ip[0]));
     serial_print("\n");
     return true;
 }

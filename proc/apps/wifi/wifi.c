@@ -16,7 +16,9 @@
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../gui_toolkit.h"
 
 #define WINDOW_X 300
@@ -42,7 +44,7 @@ static int g_scan_count;
 static char g_row_label_buf[WIFI_SCAN_MAX_NETWORKS][40];
 static char* g_row_label_ptrs[WIFI_SCAN_MAX_NETWORKS];
 
-static void draw_static_label(int window_id, u32 x, u32 y, const char* text) {
+static void draw_static_label(int window_id, uint32_t x, uint32_t y, const char* text) {
     gt_window_draw_text_args args;
     args.id = window_id;
     args.x = x;
@@ -50,7 +52,7 @@ static void draw_static_label(int window_id, u32 x, u32 y, const char* text) {
     args.fg_color = TEXT_COLOR;
     args.bg_color = BODY_COLOR;
     args.text = (char*) text;
-    gt_syscall(32, (u64) &args, 0, 0);
+    gt_syscall(32, (uint64_t) &args, 0, 0);
 }
 
 #define STATUS_Y 264
@@ -62,7 +64,7 @@ static void draw_status(int window_id, const char* text) {
     bg.width = WINDOW_WIDTH;
     bg.height = 16;
     bg.color = BODY_COLOR;
-    gt_syscall(30, (u64) &bg, 0, 0);
+    gt_syscall(30, (uint64_t) &bg, 0, 0);
     draw_static_label(window_id, 0, STATUS_Y, text);
 }
 
@@ -127,7 +129,7 @@ static void mask_password_field(text_box* pw) {
     args.fg_color = pw->fg_color;
     args.bg_color = pw->bg_color;
     args.text = masked;
-    gt_syscall(32, (u64) &args, 0, 0);
+    gt_syscall(32, (uint64_t) &args, 0, 0);
 }
 
 static void run_connect(int window_id) {
@@ -138,7 +140,7 @@ static void run_connect(int window_id) {
     }
     draw_status(window_id, "CONNECTING...");
     int handle = gt_wifi_connect_start(g_scan_results[idx].ssid, g_password_box.text,
-                                        (u32) g_password_box.length);
+                                        (uint32_t) g_password_box.length);
     if (handle < 0) {
         draw_status(window_id, "CONNECT FAILED");
         return;

@@ -1,7 +1,9 @@
 // Kernel entry point, reached from boot.s in 64-bit long mode with the
 // first 1GB of physical memory identity-mapped.
 
-#include "types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "kernel/drivers/io/io.h"
 #include "kernel/drivers/interrupts_init/interrupts_init.h"
 #include "kernel/drivers/keyboard/keyboard.h"
@@ -34,20 +36,20 @@
 #include "shell/editor/editor.h"
 
 #pragma GCC visibility push(hidden)
-extern u8 g_test_prog_start;
-extern u8 g_test_prog_end;
-extern u8 g_init_prog_start;
-extern u8 g_init_prog_end;
-extern u8 g_desktop_shell_prog_start;
-extern u8 g_desktop_shell_prog_end;
-extern u8 g_hello_service_prog_start;
-extern u8 g_hello_service_prog_end;
-extern u8 g_log_service_prog_start;
-extern u8 g_log_service_prog_end;
-extern u8 g_time_service_prog_start;
-extern u8 g_time_service_prog_end;
-extern u8 g_net_service_prog_start;
-extern u8 g_net_service_prog_end;
+extern uint8_t g_test_prog_start;
+extern uint8_t g_test_prog_end;
+extern uint8_t g_init_prog_start;
+extern uint8_t g_init_prog_end;
+extern uint8_t g_desktop_shell_prog_start;
+extern uint8_t g_desktop_shell_prog_end;
+extern uint8_t g_hello_service_prog_start;
+extern uint8_t g_hello_service_prog_end;
+extern uint8_t g_log_service_prog_start;
+extern uint8_t g_log_service_prog_end;
+extern uint8_t g_time_service_prog_start;
+extern uint8_t g_time_service_prog_end;
+extern uint8_t g_net_service_prog_start;
+extern uint8_t g_net_service_prog_end;
 #pragma GCC visibility pop
 
 void _start(void) {
@@ -55,7 +57,7 @@ void _start(void) {
     const char* message = "Hello from a C kernel!";
     int i = 0;
     while (message[i] != '\0') {
-        vga[i].character = (u8) message[i];
+        vga[i].character = (uint8_t) message[i];
         vga[i].color = 0x0F;
         i = i + 1;
     }
@@ -205,7 +207,7 @@ void _start(void) {
     // Registered (available to "service start helloservice"), not started.
     service_register("helloservice", &g_hello_service_prog_start, &g_hello_service_prog_end, true);
 
-    u64 init_load_vaddr = randomize_load_vaddr(0x80000000);
+    uint64_t init_load_vaddr = randomize_load_vaddr(0x80000000);
     spawn_process(&g_init_prog_start, &g_init_prog_end, init_load_vaddr, init_load_vaddr + 0x20000, false, NULL);
 
     // Desktop shell: wallpaper + taskbar + launcher, runs forever from
@@ -215,7 +217,7 @@ void _start(void) {
     // taskbar's own MENU dropdown launches them on demand via syscall 41
     // (kernel/syscall/syscall.c's gui_app_bounds()), so only the shell
     // itself needs to exist at boot.
-    u64 desktop_shell_load_vaddr = randomize_load_vaddr(0x80000000);
+    uint64_t desktop_shell_load_vaddr = randomize_load_vaddr(0x80000000);
     spawn_process(&g_desktop_shell_prog_start, &g_desktop_shell_prog_end,
                   desktop_shell_load_vaddr, desktop_shell_load_vaddr + 0x20000, false, NULL);
 

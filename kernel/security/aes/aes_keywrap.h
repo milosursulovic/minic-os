@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "aes.h"
 
 // Hand-written NIST AES Key Wrap, RFC 3394 - unwrap direction only.
@@ -19,7 +21,7 @@
 // standard integrity check (the recovered IV must equal the fixed
 // 0xA6A6A6A6A6A6A6A6 default IV) fails - a real, decisive signal the
 // unwrap key (KEK) or ciphertext was wrong, not silently accepted.
-bool aes_key_unwrap(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8* wrapped,
-                     u32 wrapped_len, u8* out);
+bool aes_key_unwrap(const uint8_t round_keys[AES128_ROUND_KEY_BYTES], const uint8_t* wrapped,
+                     uint32_t wrapped_len, uint8_t* out);
 
 #pragma GCC visibility pop

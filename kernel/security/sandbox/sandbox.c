@@ -5,20 +5,20 @@
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/process.h"
 
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
 sandbox_policy g_sandbox_policies[SANDBOX_POLICY_SLOTS];
 
 static int alloc_policy(void) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int i = 0;
     while (i < SANDBOX_POLICY_SLOTS) {
         if (!g_sandbox_policies[i].used) {
@@ -39,7 +39,7 @@ static int alloc_policy(void) {
     return -1;
 }
 
-int sandbox_policy_create(u64 denied_low, u64 denied_high) {
+int sandbox_policy_create(uint64_t denied_low, uint64_t denied_high) {
     int slot = alloc_policy();
     if (slot >= 0) {
         g_sandbox_policies[slot].denied[0] = denied_low;
@@ -48,14 +48,14 @@ int sandbox_policy_create(u64 denied_low, u64 denied_high) {
     return slot;
 }
 
-static void deny(sandbox_policy* p, u64 syscall_num) {
+static void deny(sandbox_policy* p, uint64_t syscall_num) {
     if (syscall_num < SANDBOX_SYSCALL_LIMIT) {
-        p->denied[syscall_num / 64] = p->denied[syscall_num / 64] | ((u64) 1 << (syscall_num % 64));
+        p->denied[syscall_num / 64] = p->denied[syscall_num / 64] | ((uint64_t) 1 << (syscall_num % 64));
     }
 }
 
-static void deny_range(sandbox_policy* p, u64 first, u64 last) {
-    u64 n = first;
+static void deny_range(sandbox_policy* p, uint64_t first, uint64_t last) {
+    uint64_t n = first;
     while (n <= last) {
         deny(p, n);
         n = n + 1;
@@ -149,7 +149,7 @@ bool sandbox_inherit(int child_process, int parent_process) {
     return true;
 }
 
-bool sandbox_denies(int process_index, u64 syscall_num) {
+bool sandbox_denies(int process_index, uint64_t syscall_num) {
     if (process_index < 0 || process_index >= MAX_PROCESSES) {
         return false;
     }
@@ -162,7 +162,7 @@ bool sandbox_denies(int process_index, u64 syscall_num) {
                 if (syscall_num >= SANDBOX_SYSCALL_LIMIT) {
                     return true;
                 }
-                if ((g_sandbox_policies[slot].denied[syscall_num / 64] & ((u64) 1 << (syscall_num % 64))) != 0) {
+                if ((g_sandbox_policies[slot].denied[syscall_num / 64] & ((uint64_t) 1 << (syscall_num % 64))) != 0) {
                     return true;
                 }
             }
@@ -180,7 +180,7 @@ bool sandbox_denies(int process_index, u64 syscall_num) {
 #define PATH_A1_STRUCT 2     // a1 points at a struct whose first field is the path
 #define PATH_RAW_MINIFS 3    // a1 is a MiniFS-relative path
 
-static int path_kind(u64 syscall_num) {
+static int path_kind(uint64_t syscall_num) {
     switch (syscall_num) {
         case 4: case 5:         // vfs_read / vfs_write
         case 6: case 14:        // spawn / register_service from a path
@@ -253,7 +253,7 @@ static bool under_prefix(const char* path, const char* prefix) {
     return path[i] == '\0' || path[i] == '/';
 }
 
-bool sandbox_path_denied(int process_index, u64 syscall_num, u64 a1) {
+bool sandbox_path_denied(int process_index, uint64_t syscall_num, uint64_t a1) {
     if (process_index < 0 || process_index >= MAX_PROCESSES) {
         return false;
     }
@@ -290,11 +290,11 @@ bool sandbox_path_denied(int process_index, u64 syscall_num, u64 a1) {
 
 // Syscalls 6 (spawn_process_from_path), 11 (spawn_builtin), 14
 // (register_service), 49 (setuid).
-u64 sandbox_default_denied_low(void) {
-    return ((u64) 1 << 6) | ((u64) 1 << 11) | ((u64) 1 << 14) | ((u64) 1 << 49);
+uint64_t sandbox_default_denied_low(void) {
+    return ((uint64_t) 1 << 6) | ((uint64_t) 1 << 11) | ((uint64_t) 1 << 14) | ((uint64_t) 1 << 49);
 }
 
 // Syscalls 95 (fork) and 99 (port_io).
-u64 sandbox_default_denied_high(void) {
-    return ((u64) 1 << (95 - 64)) | ((u64) 1 << (99 - 64));
+uint64_t sandbox_default_denied_high(void) {
+    return ((uint64_t) 1 << (95 - 64)) | ((uint64_t) 1 << (99 - 64));
 }

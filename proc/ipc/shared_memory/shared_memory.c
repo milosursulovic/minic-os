@@ -9,13 +9,13 @@ shared_region g_shared_regions[SHM_SLOTS];
 // ([[project_mouse_keyboard_race_bug]]): find_free_slot()-then-mutate
 // with no atomicity, so two callers racing a preemption in between could
 // both claim the same slot.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -30,12 +30,12 @@ static int find_free_slot(void) {
     return -1;
 }
 
-int alloc_shared_memory(u32 size) {
-    u32 page_count = (size + 4095) / 4096;
+int alloc_shared_memory(uint32_t size) {
+    uint32_t page_count = (size + 4095) / 4096;
     if (page_count == 0 || page_count > SHM_MAX_PAGES) {
         return -1;
     }
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int slot = find_free_slot();
     if (slot < 0) {
         restore_interrupts(saved_flags);
@@ -43,7 +43,7 @@ int alloc_shared_memory(u32 size) {
     }
     g_shared_regions[slot].used = true;  // claim now, before releasing IF - fill in below
 
-    u32 p = 0;
+    uint32_t p = 0;
     while (p < page_count) {
         void* frame = alloc_frame();
         if (frame == NULL) {
@@ -59,11 +59,11 @@ int alloc_shared_memory(u32 size) {
     return slot;
 }
 
-bool shared_memory_map(int index, u64 cr3, u64 vaddr) {
+bool shared_memory_map(int index, uint64_t cr3, uint64_t vaddr) {
     shared_region* r = &g_shared_regions[index];
-    u32 p = 0;
+    uint32_t p = 0;
     while (p < r->page_count) {
-        if (!map_page_in(cr3, vaddr + (u64) p * 4096, (u64) r->frames[p], 0x06)) {
+        if (!map_page_in(cr3, vaddr + (uint64_t) p * 4096, (uint64_t) r->frames[p], 0x06)) {
             return false;
         }
         p = p + 1;
@@ -91,7 +91,7 @@ bool shared_memory_owns_frame(void* frame) {
     int i = 0;
     while (i < SHM_SLOTS) {
         if (g_shared_regions[i].used) {
-            u32 p = 0;
+            uint32_t p = 0;
             while (p < g_shared_regions[i].page_count) {
                 if (g_shared_regions[i].frames[p] == frame) {
                     return true;

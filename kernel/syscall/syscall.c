@@ -33,16 +33,16 @@
 #include "handlers/aio.h"
 #include "handlers/service_port.h"
 
-u64 syscall_dispatch(u64 num, u64 a1, u64 a2, u64 a3) {
+uint64_t syscall_dispatch(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3) {
     // Faza I point 14, item 17: a sandboxed process (holding an
     // OBJ_SANDBOX handle - see kernel/security/sandbox/sandbox.h) is
     // refused before any handler even sees the call. Checked here, once,
     // at the real single choke point every syscall passes through.
     if (sandbox_denies(g_tasks[g_current_task].process_index, num)
         || sandbox_path_denied(g_tasks[g_current_task].process_index, num, a1)) {
-        return (u64) -1;
+        return (uint64_t) -1;
     }
-    u64 result;
+    uint64_t result;
     if (syscall_core(num, a1, a2, a3, &result)) return result;
     if (syscall_process(num, a1, a2, a3, &result)) return result;
     if (syscall_vfs(num, a1, a2, a3, &result)) return result;
@@ -67,5 +67,5 @@ u64 syscall_dispatch(u64 num, u64 a1, u64 a2, u64 a3) {
     if (syscall_memory(num, a1, a2, a3, &result)) return result;
     if (syscall_aio(num, a1, a2, a3, &result)) return result;
     if (syscall_service_port(num, a1, a2, a3, &result)) return result;
-    return (u64) -1;  // unknown syscall
+    return (uint64_t) -1;  // unknown syscall
 }

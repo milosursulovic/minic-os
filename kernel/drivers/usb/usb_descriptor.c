@@ -5,24 +5,24 @@
 
 #include "usb_descriptor.h"
 
-bool parse_hid_endpoint(const u8* config_buf, int len, u8* endpoint_out, u8* protocol_out) {
-    u8 pending_protocol = 0;
-    u8 found_endpoint = 0;
-    u8 found_protocol = 0;
+bool parse_hid_endpoint(const uint8_t* config_buf, int len, uint8_t* endpoint_out, uint8_t* protocol_out) {
+    uint8_t pending_protocol = 0;
+    uint8_t found_endpoint = 0;
+    uint8_t found_protocol = 0;
     int pos = 0;
     while (pos + 1 < len) {
-        u8 desc_len = config_buf[pos];
-        u8 desc_type = config_buf[pos + 1];
+        uint8_t desc_len = config_buf[pos];
+        uint8_t desc_type = config_buf[pos + 1];
         if (desc_len == 0) {
             break;
         }
         if (desc_type == 0x04 && pos + 7 < len) {  // INTERFACE descriptor
             pending_protocol = config_buf[pos + 7];  // bInterfaceProtocol
         } else if (desc_type == 0x05 && pos + 6 < len) {  // ENDPOINT descriptor
-            u8 ep_addr = config_buf[pos + 2];
-            u8 ep_attr = config_buf[pos + 3];
+            uint8_t ep_addr = config_buf[pos + 2];
+            uint8_t ep_attr = config_buf[pos + 3];
             if ((ep_addr & 0x80) != 0 && (ep_attr & 0x03) == 0x03 && found_endpoint == 0) {
-                found_endpoint = (u8) (ep_addr & 0x0F);
+                found_endpoint = (uint8_t) (ep_addr & 0x0F);
                 found_protocol = pending_protocol;
             }
         }

@@ -38,7 +38,7 @@ bool usbhc_enumerate_next(usbhc_device_info* out) {
         int port = g_uhci_port_cursor;
         g_uhci_port_cursor = g_uhci_port_cursor + 1;
         usb_device_info info;
-        if (uhci_enumerate_port(port, (u8) port, &info) && info.valid) {
+        if (uhci_enumerate_port(port, (uint8_t) port, &info) && info.valid) {
             fill_from(out, &info, false);
             return true;
         }
@@ -55,7 +55,7 @@ bool usbhc_enumerate_next(usbhc_device_info* out) {
     return false;
 }
 
-void usbhc_arm_periodic(int slot, const usbhc_device_info* dev, u8* buf) {
+void usbhc_arm_periodic(int slot, const usbhc_device_info* dev, uint8_t* buf) {
     if (slot < 0 || slot >= 2) {
         return;
     }
@@ -76,7 +76,7 @@ void usbhc_arm_periodic(int slot, const usbhc_device_info* dev, u8* buf) {
     }
 }
 
-bool usbhc_poll_periodic(int slot, u32* actual_len) {
+bool usbhc_poll_periodic(int slot, uint32_t* actual_len) {
     if (slot < 0 || slot >= 2) {
         return false;
     }

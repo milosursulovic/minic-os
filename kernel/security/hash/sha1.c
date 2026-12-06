@@ -5,16 +5,16 @@
 
 #include "sha1.h"
 
-static u32 rotl(u32 x, u32 n) {
+static uint32_t rotl(uint32_t x, uint32_t n) {
     return (x << n) | (x >> (32 - n));
 }
 
-static void sha1_process_block(sha1_ctx* ctx, const u8* block) {
-    u32 w[80];
+static void sha1_process_block(sha1_ctx* ctx, const uint8_t* block) {
+    uint32_t w[80];
     int t = 0;
     while (t < 16) {
-        w[t] = ((u32) block[t * 4] << 24) | ((u32) block[t * 4 + 1] << 16)
-             | ((u32) block[t * 4 + 2] << 8) | ((u32) block[t * 4 + 3]);
+        w[t] = ((uint32_t) block[t * 4] << 24) | ((uint32_t) block[t * 4 + 1] << 16)
+             | ((uint32_t) block[t * 4 + 2] << 8) | ((uint32_t) block[t * 4 + 3]);
         t = t + 1;
     }
     while (t < 80) {
@@ -22,16 +22,16 @@ static void sha1_process_block(sha1_ctx* ctx, const u8* block) {
         t = t + 1;
     }
 
-    u32 a = ctx->state[0];
-    u32 b = ctx->state[1];
-    u32 c = ctx->state[2];
-    u32 d = ctx->state[3];
-    u32 e = ctx->state[4];
+    uint32_t a = ctx->state[0];
+    uint32_t b = ctx->state[1];
+    uint32_t c = ctx->state[2];
+    uint32_t d = ctx->state[3];
+    uint32_t e = ctx->state[4];
 
     t = 0;
     while (t < 80) {
-        u32 f;
-        u32 k;
+        uint32_t f;
+        uint32_t k;
         if (t < 20) {
             f = (b & c) | ((~b) & d);
             k = 0x5a827999u;
@@ -45,7 +45,7 @@ static void sha1_process_block(sha1_ctx* ctx, const u8* block) {
             f = b ^ c ^ d;
             k = 0xca62c1d6u;
         }
-        u32 temp = rotl(a, 5) + f + e + k + w[t];
+        uint32_t temp = rotl(a, 5) + f + e + k + w[t];
         e = d;
         d = c;
         c = rotl(b, 30);
@@ -71,8 +71,8 @@ void sha1_init(sha1_ctx* ctx) {
     ctx->buffer_len = 0;
 }
 
-void sha1_update(sha1_ctx* ctx, const u8* data, u32 len) {
-    u32 i = 0;
+void sha1_update(sha1_ctx* ctx, const uint8_t* data, uint32_t len) {
+    uint32_t i = 0;
     while (i < len) {
         ctx->buffer[ctx->buffer_len] = data[i];
         ctx->buffer_len = ctx->buffer_len + 1;
@@ -85,31 +85,31 @@ void sha1_update(sha1_ctx* ctx, const u8* data, u32 len) {
     }
 }
 
-void sha1_final(sha1_ctx* ctx, u8 out[20]) {
-    u64 message_bit_count = ctx->bit_count;
+void sha1_final(sha1_ctx* ctx, uint8_t out[20]) {
+    uint64_t message_bit_count = ctx->bit_count;
 
-    u8 pad_byte = 0x80;
+    uint8_t pad_byte = 0x80;
     sha1_update(ctx, &pad_byte, 1);
 
-    u8 zero = 0;
+    uint8_t zero = 0;
     while (ctx->buffer_len != 56) {
         sha1_update(ctx, &zero, 1);
     }
 
-    u8 length_bytes[8];
+    uint8_t length_bytes[8];
     int i = 0;
     while (i < 8) {
-        length_bytes[i] = (u8) (message_bit_count >> (56 - i * 8));
+        length_bytes[i] = (uint8_t) (message_bit_count >> (56 - i * 8));
         i = i + 1;
     }
     sha1_update(ctx, length_bytes, 8);
 
     i = 0;
     while (i < 5) {
-        out[i * 4] = (u8) (ctx->state[i] >> 24);
-        out[i * 4 + 1] = (u8) (ctx->state[i] >> 16);
-        out[i * 4 + 2] = (u8) (ctx->state[i] >> 8);
-        out[i * 4 + 3] = (u8) (ctx->state[i]);
+        out[i * 4] = (uint8_t) (ctx->state[i] >> 24);
+        out[i * 4 + 1] = (uint8_t) (ctx->state[i] >> 16);
+        out[i * 4 + 2] = (uint8_t) (ctx->state[i] >> 8);
+        out[i * 4 + 3] = (uint8_t) (ctx->state[i]);
         i = i + 1;
     }
 }

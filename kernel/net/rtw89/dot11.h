@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 // Real, hand-written 802.11 management-frame layer (real-hardware
 // driver arc item 5/5, Phases 3-4) - builds/parses real frames on top
@@ -25,12 +27,12 @@
 // Real 24-byte 3-address 802.11 MAC header - every frame this layer
 // builds/parses starts with exactly this shape.
 typedef struct __attribute__((packed)) {
-    u16 frame_control;
-    u16 duration;
-    u8 addr1[6];
-    u8 addr2[6];
-    u8 addr3[6];
-    u16 seq_ctrl;
+    uint16_t frame_control;
+    uint16_t duration;
+    uint8_t addr1[6];
+    uint8_t addr2[6];
+    uint8_t addr3[6];
+    uint16_t seq_ctrl;
 } dot11_hdr;
 
 // Real scan-result shape (Phase 3) - deliberately no signal-strength
@@ -46,9 +48,9 @@ typedef struct __attribute__((packed)) {
 typedef struct __attribute__((packed)) {
     bool used;
     char ssid[33];
-    u8 ssid_len;
-    u8 bssid[6];
-    u8 channel;
+    uint8_t ssid_len;
+    uint8_t bssid[6];
+    uint8_t channel;
     bool has_rsn;
 } wifi_network;
 
@@ -59,14 +61,14 @@ typedef struct __attribute__((packed)) {
 // wildcard/zero-length) + tag 1 (Supported Rates, real basic 802.11b/g
 // rate set) IEs, the minimum a real AP answers. Returns the real frame
 // length written.
-u32 dot11_build_probe_request(u8* out, u32 out_capacity, const u8 our_mac[6]);
+uint32_t dot11_build_probe_request(uint8_t* out, uint32_t out_capacity, const uint8_t our_mac[6]);
 
 // Walks a real beacon/probe-response frame's fixed fields (timestamp
 // 8B + beacon interval 2B + capability info 2B) then its real IE list,
 // filling `out` from tag 0 (SSID)/tag 3 (DS Parameter Set - channel)/
 // tag 48 (RSN, presence only - decides has_rsn). Returns false if
 // `frame` isn't long enough to be a real beacon/probe-response.
-bool dot11_parse_beacon_or_probe_resp(const u8* frame, u32 len, const u8 bssid[6], wifi_network* out);
+bool dot11_parse_beacon_or_probe_resp(const uint8_t* frame, uint32_t len, const uint8_t bssid[6], wifi_network* out);
 
 // Real host-driven scan (Phase 3): switches to each of channels
 // {1,6,11} (rtw89_set_channel - the 3 real non-overlapping 2.4GHz
@@ -95,7 +97,7 @@ typedef enum {
 // will actually satisfy). `bssid_out` receives the real negotiated
 // BSSID (== net->bssid, returned for the caller's convenience since
 // every later frame - EAPOL, data - needs it as addr1).
-dot11_assoc_status dot11_connect_stage1(const wifi_network* net, const u8 our_mac[6], u8 bssid_out[6]);
+dot11_assoc_status dot11_connect_stage1(const wifi_network* net, const uint8_t our_mac[6], uint8_t bssid_out[6]);
 
 // Real EAPOL send/receive over an UNENCRYPTED QoS-Data frame (real,
 // spec-mandated - 802.1X EAPOL frames are always sent unprotected
@@ -105,7 +107,7 @@ dot11_assoc_status dot11_connect_stage1(const wifi_network* net, const u8 our_ma
 // directly, so the real 802.11 header + 802.2 LLC/SNAP (AA AA 03 00
 // 00 00 88 8E - the standard EtherType-0x888E encapsulation) framing
 // stays in one place.
-bool dot11_send_eapol(const u8 bssid[6], const u8 our_mac[6], const u8* eapol, u32 eapol_len);
+bool dot11_send_eapol(const uint8_t bssid[6], const uint8_t our_mac[6], const uint8_t* eapol, uint32_t eapol_len);
 
 // Drains the RX ring (bounded, `timeout_ticks` g_tick_count-based, same
 // idiom as dot11_scan) for the next real data frame carrying an EAPOL
@@ -113,6 +115,6 @@ bool dot11_send_eapol(const u8 bssid[6], const u8 our_mac[6], const u8* eapol, u
 // 802.11 header + LLC/SNAP framing before returning the real EAPOL
 // bytes into `out`. Returns the real length (0 on timeout/nothing
 // matched).
-u32 dot11_recv_eapol(const u8 bssid[6], u8* out, u32 max_len, u64 timeout_ticks);
+uint32_t dot11_recv_eapol(const uint8_t bssid[6], uint8_t* out, uint32_t max_len, uint64_t timeout_ticks);
 
 #pragma GCC visibility pop

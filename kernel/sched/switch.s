@@ -8,7 +8,7 @@
 # the "return address", so the very first switch into it lands there via
 # an ordinary `ret`.
 #
-# void switch_context(u64* old_rsp_out, u64 new_rsp)
+# void switch_context(uint64_t* old_rsp_out, uint64_t new_rsp)
 #   rdi = where to save the current (about to be suspended) task's rsp
 #   rsi = the rsp to switch to (the next task's saved stack pointer)
 #

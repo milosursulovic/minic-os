@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "usbhc.h"
 
 #pragma GCC visibility push(hidden)
@@ -11,19 +13,19 @@
 // own top comment). Deliberately separate globals from the PS/2 mouse
 // driver's own g_mouse_x/y/buttons (kernel/drivers/mouse/mouse.h) - two
 // independent input sources, never silently conflated.
-extern volatile i32 g_usb_mouse_x;
-extern volatile i32 g_usb_mouse_y;
-extern volatile u8 g_usb_mouse_buttons;
-extern volatile u32 g_usb_mouse_report_count;
+extern volatile int32_t g_usb_mouse_x;
+extern volatile int32_t g_usb_mouse_y;
+extern volatile uint8_t g_usb_mouse_buttons;
+extern volatile uint32_t g_usb_mouse_report_count;
 extern volatile bool g_usb_mouse_present;
 
 // Real USB HID keycodes (not PS/2 scancodes - no translation table in
 // this pass, an explicit scope limit) - up to 6 simultaneously-pressed
 // keys per boot-protocol report, plus the modifier byte (ctrl/shift/
 // alt/gui bits).
-extern volatile u8 g_usb_key_modifiers;
-extern volatile u8 g_usb_last_keycodes[6];
-extern volatile u32 g_usb_key_event_count;
+extern volatile uint8_t g_usb_key_modifiers;
+extern volatile uint8_t g_usb_last_keycodes[6];
+extern volatile uint32_t g_usb_key_event_count;
 extern volatile bool g_usb_keyboard_present;
 
 // Enumerates whatever's actually attached across every port of every

@@ -59,7 +59,7 @@ from scratch" rule never changed, only the implementation language did.
 ## Project layout
 
 ```
-types.h, kmain.c     shared typedefs; entry point wiring everything together
+kmain.c              entry point wiring everything together
 boot/                hand-written boot.s/interrupts.s/linker.ld
 kernel/
   drivers/             keyboard, mouse, PCI, VBE, ATA, USB (UHCI), RTC, device manager

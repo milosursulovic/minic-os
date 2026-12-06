@@ -9,13 +9,13 @@
 // shared header, see task.c's own comment) - protects io_worker_entry()'s
 // write to the same `done` flag io_request_wait()'s blocked/waiting_on
 // pair watches.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -50,17 +50,17 @@ int alloc_io_request(const char* path) {
     return slot;
 }
 
-int alloc_io_write_request(const char* path, u8* payload, u32 payload_len) {
+int alloc_io_write_request(const char* path, uint8_t* payload, uint32_t payload_len) {
     int slot = alloc_io_request_slot(path);
     if (slot < 0) {
         return -1;
     }
     g_io_requests[slot].is_write = true;
-    u32 n = payload_len;
+    uint32_t n = payload_len;
     if (n > IO_REQUEST_BUF_SIZE) {
         n = IO_REQUEST_BUF_SIZE;
     }
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < n) {
         g_io_requests[slot].buffer[i] = payload[i];
         i = i + 1;
@@ -87,7 +87,7 @@ void io_worker_entry(void) {
                     int n = vfs_read(&g_io_requests[i].path[0], &g_io_requests[i].buffer[0], IO_REQUEST_BUF_SIZE, 0);
                     g_io_requests[i].result = n;
                 }
-                u64 saved_flags = disable_interrupts();
+                uint64_t saved_flags = disable_interrupts();
                 g_io_requests[i].done = true;
                 restore_interrupts(saved_flags);
             }

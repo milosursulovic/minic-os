@@ -10,26 +10,26 @@
 // Every request starts with a one-byte op.
 
 // --- "log": system log (proc/services/log/log_service.c) ---
-#define LOG_OP_WRITE 1  // [op][text...]      -> u32 sequence number of the new line
-#define LOG_OP_READ 2   // [op][u32 sequence] -> the line's text (empty: no such line anymore)
-#define LOG_OP_COUNT 3  // [op]               -> u32 lines written since the service started
+#define LOG_OP_WRITE 1  // [op][text...]      -> uint32_t sequence number of the new line
+#define LOG_OP_READ 2   // [op][uint32_t sequence] -> the line's text (empty: no such line anymore)
+#define LOG_OP_COUNT 3  // [op]               -> uint32_t lines written since the service started
 #define LOG_LINE_MAX 120
 
 // --- "time": RTC wall clock + uptime (proc/services/time/time_service.c) ---
 #define TIME_OP_TIME 1    // -> gt_time_reply {hour, minute, second}
 #define TIME_OP_DATE 2    // -> gt_date_reply {day, month, year}
-#define TIME_OP_UPTIME 3  // -> u64 ticks since boot
+#define TIME_OP_UPTIME 3  // -> uint64_t ticks since boot
 
 typedef struct __attribute__((packed)) {
-    u8 hour;
-    u8 minute;
-    u8 second;
+    uint8_t hour;
+    uint8_t minute;
+    uint8_t second;
 } gt_time_reply;
 
 typedef struct __attribute__((packed)) {
-    u8 day;
-    u8 month;
-    u16 year;
+    uint8_t day;
+    uint8_t month;
+    uint16_t year;
 } gt_date_reply;
 
 // --- "net": userspace DNS resolver (proc/services/net/net_service.c) ---
@@ -37,9 +37,9 @@ typedef struct __attribute__((packed)) {
 #define NET_HOSTNAME_MAX 64
 
 typedef struct __attribute__((packed)) {
-    u8 ok;
-    u8 from_cache;
-    u32 ip;  // GT_IP() packing
+    uint8_t ok;
+    uint8_t from_cache;
+    uint32_t ip;  // GT_IP() packing
 } gt_resolve_reply;
 
 static __attribute__((unused)) int g_gt_log_port = -1;
@@ -48,14 +48,14 @@ static __attribute__((unused)) int g_gt_net_port = -1;
 
 // Appends one line to the system log. Returns its sequence number, or -1.
 static __attribute__((unused)) int gt_log(const char* text) {
-    u8 req[1 + LOG_LINE_MAX];
+    uint8_t req[1 + LOG_LINE_MAX];
     req[0] = LOG_OP_WRITE;
-    u32 n = 0;
+    uint32_t n = 0;
     while (text[n] != '\0' && n < LOG_LINE_MAX) {
-        req[1 + n] = (u8) text[n];
+        req[1 + n] = (uint8_t) text[n];
         n = n + 1;
     }
-    u32 seq = 0;
+    uint32_t seq = 0;
     if (gt_service_call("log", &g_gt_log_port, req, 1 + n, &seq, sizeof(seq)) != (int) sizeof(seq)) {
         return -1;
     }
@@ -63,13 +63,13 @@ static __attribute__((unused)) int gt_log(const char* text) {
 }
 
 // Copies line `seq` (NUL-terminated) into out. Returns its length, or -1.
-static __attribute__((unused)) int gt_log_read(u32 seq, char* out, u32 out_max) {
-    u8 req[5];
+static __attribute__((unused)) int gt_log_read(uint32_t seq, char* out, uint32_t out_max) {
+    uint8_t req[5];
     req[0] = LOG_OP_READ;
-    req[1] = (u8) seq;
-    req[2] = (u8) (seq >> 8);
-    req[3] = (u8) (seq >> 16);
-    req[4] = (u8) (seq >> 24);
+    req[1] = (uint8_t) seq;
+    req[2] = (uint8_t) (seq >> 8);
+    req[3] = (uint8_t) (seq >> 16);
+    req[4] = (uint8_t) (seq >> 24);
     int n = gt_service_call("log", &g_gt_log_port, req, 5, out, out_max - 1);
     if (n < 0) {
         return -1;
@@ -79,8 +79,8 @@ static __attribute__((unused)) int gt_log_read(u32 seq, char* out, u32 out_max) 
 }
 
 static __attribute__((unused)) int gt_log_count(void) {
-    u8 op = LOG_OP_COUNT;
-    u32 count = 0;
+    uint8_t op = LOG_OP_COUNT;
+    uint32_t count = 0;
     if (gt_service_call("log", &g_gt_log_port, &op, 1, &count, sizeof(count)) != (int) sizeof(count)) {
         return -1;
     }
@@ -88,8 +88,8 @@ static __attribute__((unused)) int gt_log_count(void) {
 }
 
 // Real wall-clock time (24-hour), from the time service's own CMOS reads.
-static __attribute__((unused)) bool gt_get_time(u8* hour, u8* minute, u8* second) {
-    u8 op = TIME_OP_TIME;
+static __attribute__((unused)) bool gt_get_time(uint8_t* hour, uint8_t* minute, uint8_t* second) {
+    uint8_t op = TIME_OP_TIME;
     gt_time_reply r;
     if (gt_service_call("time", &g_gt_time_port, &op, 1, &r, sizeof(r)) != (int) sizeof(r)) {
         return false;
@@ -100,8 +100,8 @@ static __attribute__((unused)) bool gt_get_time(u8* hour, u8* minute, u8* second
     return true;
 }
 
-static __attribute__((unused)) bool gt_get_date(u8* day, u8* month, u16* year) {
-    u8 op = TIME_OP_DATE;
+static __attribute__((unused)) bool gt_get_date(uint8_t* day, uint8_t* month, uint16_t* year) {
+    uint8_t op = TIME_OP_DATE;
     gt_date_reply r;
     if (gt_service_call("time", &g_gt_time_port, &op, 1, &r, sizeof(r)) != (int) sizeof(r)) {
         return false;
@@ -114,15 +114,15 @@ static __attribute__((unused)) bool gt_get_date(u8* day, u8* month, u16* year) {
 
 // Real A-record lookup through the userspace network service. Callers
 // whose sandbox has no network permission can't connect to it.
-static __attribute__((unused)) bool gt_dns_resolve(const char* hostname, u32* ip_out) {
-    u8 req[1 + NET_HOSTNAME_MAX];
+static __attribute__((unused)) bool gt_dns_resolve(const char* hostname, uint32_t* ip_out) {
+    uint8_t req[1 + NET_HOSTNAME_MAX];
     req[0] = NET_OP_RESOLVE;
-    u32 n = 0;
+    uint32_t n = 0;
     while (hostname[n] != '\0') {
         if (n >= NET_HOSTNAME_MAX) {
             return false;
         }
-        req[1 + n] = (u8) hostname[n];
+        req[1 + n] = (uint8_t) hostname[n];
         n = n + 1;
     }
     gt_resolve_reply r;
@@ -135,8 +135,8 @@ static __attribute__((unused)) bool gt_dns_resolve(const char* hostname, u32* ip
 
 // The roadmap's native shape: Socket.tcp() + connect("example.com", 443)
 // in one call - resolve, create, connect. Returns the handle, or -1.
-static __attribute__((unused)) int gt_socket_tcp_connect(const char* hostname, u16 port) {
-    u32 ip;
+static __attribute__((unused)) int gt_socket_tcp_connect(const char* hostname, uint16_t port) {
+    uint32_t ip;
     if (!gt_dns_resolve(hostname, &ip)) {
         return -1;
     }

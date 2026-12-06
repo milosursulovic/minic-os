@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "usb_descriptor.h"
 
 #pragma GCC visibility push(hidden)
@@ -16,13 +18,13 @@
 
 typedef struct {
     bool valid;
-    u16 vendor_id;
-    u16 product_id;
-    u8 device_class;
-    u8 interface_protocol;  // 1=keyboard, 2=mouse (HID boot protocol)
-    u8 endpoint;
-    u8 max_packet_size;
-    u8 handle;    // UHCI: device_addr. xHCI: real hardware Slot ID. Opaque to usb_hid.c.
+    uint16_t vendor_id;
+    uint16_t product_id;
+    uint8_t device_class;
+    uint8_t interface_protocol;  // 1=keyboard, 2=mouse (HID boot protocol)
+    uint8_t endpoint;
+    uint8_t max_packet_size;
+    uint8_t handle;    // UHCI: device_addr. xHCI: real hardware Slot ID. Opaque to usb_hid.c.
     bool is_xhci;
 } usbhc_device_info;
 
@@ -40,7 +42,7 @@ bool usbhc_enumerate_next(usbhc_device_info* out);
 
 // slot: 0=mouse, 1=keyboard - usb_hid.c's own fixed two-device
 // convention, unchanged from before this item.
-void usbhc_arm_periodic(int slot, const usbhc_device_info* dev, u8* buf);
-bool usbhc_poll_periodic(int slot, u32* actual_len);
+void usbhc_arm_periodic(int slot, const usbhc_device_info* dev, uint8_t* buf);
+bool usbhc_poll_periodic(int slot, uint32_t* actual_len);
 
 #pragma GCC visibility pop

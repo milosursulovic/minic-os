@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -25,7 +27,7 @@ int directory_object_open(const char* dir_path);
 // vfs_list_entry(dir_path, cursor, ...), advances cursor on success.
 // Returns false at the real end of the listing (same convention
 // vfs_list_entry's other existing callers already rely on).
-bool directory_object_read_next(int slot, char* name_out, u32* size_out, bool* is_dir_out);
+bool directory_object_read_next(int slot, char* name_out, uint32_t* size_out, bool* is_dir_out);
 // Frees the slot - pure enumeration state, nothing to commit.
 bool directory_object_close(int slot);
 

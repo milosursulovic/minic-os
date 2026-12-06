@@ -17,18 +17,18 @@ handle g_handle_tables[MAX_PROCESSES][8];
 // the first ever sets used=true) could both claim the SAME object or
 // handle slot - aliasing two unrelated kernel objects, or two unrelated
 // processes' handle tables, onto one shared slot.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
 int alloc_object(int type, int data_index) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int i = 0;
     while (i < OBJECT_SLOTS) {
         if (!g_objects[i].used) {
@@ -46,14 +46,14 @@ int alloc_object(int type, int data_index) {
 }
 
 void free_object(int object_index) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     g_objects[object_index].used = false;
     g_object_count = g_object_count - 1;
     restore_interrupts(saved_flags);
 }
 
 int alloc_handle(int process_index, int object_index, int rights) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int i = 0;
     while (i < HANDLES_PER_PROCESS) {
         if (!g_handle_tables[process_index][i].used) {
@@ -70,7 +70,7 @@ int alloc_handle(int process_index, int object_index, int rights) {
 }
 
 void free_handle(int process_index, int handle_index) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     g_handle_tables[process_index][handle_index].used = false;
     restore_interrupts(saved_flags);
 }

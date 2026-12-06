@@ -16,7 +16,9 @@
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../gui_toolkit.h"
 
 #define WINDOW_X 620
@@ -65,12 +67,12 @@ static button g_swatch_gray;
 // (same "no defrag, no reclaim" simplicity as its bump allocator).
 // gt_fs_delete's failure (e.g. no prior file yet, on the very first
 // pick) is expected and ignored.
-static void write_wallpaper_color(u32 color) {
+static void write_wallpaper_color(uint32_t color) {
     gt_fs_delete(SETTINGS_RELATIVE_PATH);
-    gt_vfs_write(SETTINGS_PATH, (u8*) &color, sizeof(color));
+    gt_vfs_write(SETTINGS_PATH, (uint8_t*) &color, sizeof(color));
 }
 
-static void draw_static_label(int window_id, u32 x, u32 y, const char* text) {
+static void draw_static_label(int window_id, uint32_t x, uint32_t y, const char* text) {
     gt_window_draw_text_args args;
     args.id = window_id;
     args.x = x;
@@ -78,7 +80,7 @@ static void draw_static_label(int window_id, u32 x, u32 y, const char* text) {
     args.fg_color = TEXT_COLOR;
     args.bg_color = BODY_COLOR;
     args.text = (char*) text;
-    gt_syscall(32, (u64) &args, 0, 0);
+    gt_syscall(32, (uint64_t) &args, 0, 0);
 }
 
 // Redraws the whole System Info block - three rows, one label each. No
@@ -86,10 +88,10 @@ static void draw_static_label(int window_id, u32 x, u32 y, const char* text) {
 // three cheap text draws behind a real tick-delta gate, not an
 // unthrottled per-character stream, so the redraw-storm bug class this
 // session hit twice doesn't apply the same way.
-static void redraw_stats(int window_id, u32 y) {
-    u32 total_frames, free_frames, disk_file_count;
+static void redraw_stats(int window_id, uint32_t y) {
+    uint32_t total_frames, free_frames, disk_file_count;
     gt_sys_info(&total_frames, &free_frames, &disk_file_count);
-    u64 ticks = gt_get_ticks();
+    uint64_t ticks = gt_get_ticks();
 
     gt_window_fill_rect_args bg;
     bg.id = window_id;
@@ -98,7 +100,7 @@ static void redraw_stats(int window_id, u32 y) {
     bg.width = BODY_WIDTH;
     bg.height = 42;
     bg.color = BODY_COLOR;
-    gt_syscall(30, (u64) &bg, 0, 0);
+    gt_syscall(30, (uint64_t) &bg, 0, 0);
 
     char line[40];
     int i;
@@ -147,16 +149,16 @@ void _start(void) {
     hint_args.fg_color = HINT_COLOR;
     hint_args.bg_color = BODY_COLOR;
     hint_args.text = (char*) "REBOOT TO";
-    gt_syscall(32, (u64) &hint_args, 0, 0);
+    gt_syscall(32, (uint64_t) &hint_args, 0, 0);
     hint_args.y = 140;
     hint_args.text = (char*) "APPLY";
-    gt_syscall(32, (u64) &hint_args, 0, 0);
+    gt_syscall(32, (uint64_t) &hint_args, 0, 0);
 
     draw_static_label(window_id, 0, 168, "SYSTEM INFO");
-    u32 stats_y = 182;
+    uint32_t stats_y = 182;
     redraw_stats(window_id, stats_y);
 
-    u64 last_rendered_ticks = gt_get_ticks();
+    uint64_t last_rendered_ticks = gt_get_ticks();
 
     for (;;) {
         if (button_poll(&g_swatch_navy)) {
@@ -172,7 +174,7 @@ void _start(void) {
             write_wallpaper_color(COLOR_GRAY);
         }
 
-        u64 current_ticks = gt_get_ticks();
+        uint64_t current_ticks = gt_get_ticks();
         if (current_ticks - last_rendered_ticks >= STATS_REDRAW_TICK_INTERVAL) {
             redraw_stats(window_id, stats_y);
             last_rendered_ticks = current_ticks;

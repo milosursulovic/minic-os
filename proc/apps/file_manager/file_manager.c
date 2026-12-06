@@ -27,7 +27,9 @@
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../gui_toolkit.h"
 #include "../../../kernel/fs/minifs/minifs.h"
 
@@ -59,7 +61,7 @@ static char g_current_path[MAX_PATH_LEN];
 
 typedef struct {
     char name[20];
-    u32 size;
+    uint32_t size;
     bool is_dir;
 } entry;
 
@@ -208,7 +210,7 @@ static void refresh_listing(void) {
     int slot = 0;
     while (slot < (int) MINIFS_MAX_FILES && g_entry_count < VISIBLE_ROWS) {
         char name[20];
-        u32 size;
+        uint32_t size;
         bool is_dir;
         if (gt_fs_list(g_current_path, slot, name, &size, &is_dir)) {
             int i = 0;
@@ -233,7 +235,7 @@ static void redraw_path_label(int window_id) {
     bg.width = BODY_WIDTH;
     bg.height = PATH_LABEL_HEIGHT;
     bg.color = BODY_COLOR;
-    gt_syscall(30, (u64) &bg, 0, 0);
+    gt_syscall(30, (uint64_t) &bg, 0, 0);
 
     const char* prefix = "PATH: ";
     int i = 0;
@@ -290,7 +292,7 @@ static void do_new_file(int window_id) {
     while (attempt < 10) {
         char name[20];
         name[0] = 'F'; name[1] = 'I'; name[2] = 'L'; name[3] = 'E';
-        name[4] = (char) ('0' + (u8) (g_next_file_num % 10));
+        name[4] = (char) ('0' + (uint8_t) (g_next_file_num % 10));
         name[5] = '.'; name[6] = 'M'; name[7] = 'F'; name[8] = 'S';
         name[9] = '\0';
         g_next_file_num = g_next_file_num + 1;
@@ -301,7 +303,7 @@ static void do_new_file(int window_id) {
         char full_path[MAX_PATH_LEN];
         join_path(full_path, g_current_path, name);
 
-        u8 content = 0;
+        uint8_t content = 0;
         if (gt_vfs_write(full_path, &content, 1)) {
             refresh_listing();
             redraw_all_rows(window_id);
@@ -319,7 +321,7 @@ static void do_new_dir(int window_id) {
     while (attempt < 10) {
         char name[20];
         name[0] = 'F'; name[1] = 'O'; name[2] = 'L'; name[3] = 'D'; name[4] = 'E'; name[5] = 'R';
-        name[6] = (char) ('0' + (u8) (g_next_dir_num % 10));
+        name[6] = (char) ('0' + (uint8_t) (g_next_dir_num % 10));
         name[7] = '\0';
         g_next_dir_num = g_next_dir_num + 1;
 

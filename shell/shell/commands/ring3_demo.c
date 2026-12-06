@@ -229,8 +229,8 @@ void cmd_ring3_posix(void) {
 // really reassemble multiple writes out of one ring buffer, not just
 // echo back one clean write.
 void cmd_ring3_pipe(void) {
-    pipe_write(g_ring3_pipe_demo, (const u8*) "hello ", 6);
-    pipe_write(g_ring3_pipe_demo, (const u8*) "from the pipe!", 14);
+    pipe_write(g_ring3_pipe_demo, (const uint8_t*) "hello ", 6);
+    pipe_write(g_ring3_pipe_demo, (const uint8_t*) "from the pipe!", 14);
     bool ok = channel_send(g_ring3_channel_demo, 0x12);
     if (!ok) {
         vga_print("ring3pipe failed - channel full");
@@ -338,13 +338,13 @@ void cmd_ring3_shm_sync(void) {
 }
 
 // Faza I point 8 item 4: proves a real structured Channel payload beyond
-// one raw u64 - see ring3prog.c trigger 27. A channel is a single-slot
+// one raw uint64_t - see ring3prog.c trigger 27. A channel is a single-slot
 // mailbox (channel.c's own top comment) - a second channel_send_msg()
 // right after the trigger send would just fail with "full" (real bug
 // hit and fixed while building this test), since ring3 hasn't drained
 // the first message yet. So the trigger value and the extra structured
 // payload travel together as ONE message: first 8 bytes = the trigger
-// value (u64, matching every existing trigger's own 8-byte convention),
+// value (uint64_t, matching every existing trigger's own 8-byte convention),
 // followed by the real payload bytes. ring3prog.c's _start() now always
 // reads the full structured message (see its own channel_receive_full())
 // and treats anything past the first 8 bytes as trigger-specific extra
@@ -352,18 +352,18 @@ void cmd_ring3_shm_sync(void) {
 // exactly 8 bytes.
 void cmd_ring3_msg(void) {
     const char* payload = "structured-message-27-bytes!";
-    u32 payload_len = 28;
-    u8 combined[8 + 28];
-    u64 trigger = 27;
-    u8* trigger_bytes = (u8*) &trigger;
-    u32 i = 0;
+    uint32_t payload_len = 28;
+    uint8_t combined[8 + 28];
+    uint64_t trigger = 27;
+    uint8_t* trigger_bytes = (uint8_t*) &trigger;
+    uint32_t i = 0;
     while (i < 8) {
         combined[i] = trigger_bytes[i];
         i = i + 1;
     }
     i = 0;
     while (i < payload_len) {
-        combined[8 + i] = (u8) payload[i];
+        combined[8 + i] = (uint8_t) payload[i];
         i = i + 1;
     }
     bool ok = channel_send_msg(g_ring3_channel_demo, &combined[0], 8 + payload_len);
@@ -530,7 +530,7 @@ void cmd_ring3_env(void) {
 // Memory.map (Faza I point 4, see ring3prog_security.c triggers 39-41):
 // ring3mmap (39), ring3mmapro (40) and ring3mmapnx (41) - the last two
 // deliberately halt the kernel, run each on a fresh boot.
-void cmd_ring3_mmap(u64 trigger, const char* name) {
+void cmd_ring3_mmap(uint64_t trigger, const char* name) {
     bool ok = channel_send(g_ring3_channel_demo, trigger);
     if (!ok) {
         vga_print(name);

@@ -1,25 +1,27 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
 typedef struct {
-    u8 character;
-    u8 color;
+    uint8_t character;
+    uint8_t color;
 } vga_char;
 
 extern volatile vga_char* g_vga;
 extern int g_vga_cursor;
 
-void outb(u16 port, u8 value);
-u8 inb(u16 port);
-void outw(u16 port, u16 value);
-u16 inw(u16 port);
-void outl(u16 port, u32 value);
-u32 inl(u16 port);
+void outb(uint16_t port, uint8_t value);
+uint8_t inb(uint16_t port);
+void outw(uint16_t port, uint16_t value);
+uint16_t inw(uint16_t port);
+void outl(uint16_t port, uint32_t value);
+uint32_t inl(uint16_t port);
 
-void serial_putc(u8 c);
+void serial_putc(uint8_t c);
 void serial_print(const char* s);
 void vga_putc(char c);
 void vga_print(const char* s);
@@ -42,7 +44,7 @@ void vga_update_cursor(int pos);
 // change to how shell commands produce that output at all.
 #define TERM_SCROLLBACK_SIZE 16384
 extern char g_term_scrollback[TERM_SCROLLBACK_SIZE];
-extern u64 g_term_write_pos;
+extern uint64_t g_term_write_pos;
 // Backspace bypasses vga_putc() entirely (kernel/isr/isr.c's scancode
 // 0x0E handler pokes g_vga[] directly, to erase in place rather than
 // append) - without a separate mirror hook, the GUI terminal window

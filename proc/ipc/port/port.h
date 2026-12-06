@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -30,10 +32,10 @@
 
 typedef struct {
     bool used;
-    u32 generation;
+    uint32_t generation;
     char name[PORT_NAME_MAX];
     int owner_process;
-    u32 gate_syscall;      // 0 = anyone may connect
+    uint32_t gate_syscall;      // 0 = anyone may connect
     volatile bool pending; // at least one QUEUED call - what a receiving server waits on
 } port;
 
@@ -43,25 +45,25 @@ typedef struct {
 #define PORT_CALL_DONE 3    // reply (or failure) delivered, caller not yet woken
 
 typedef struct {
-    u8 state;
+    uint8_t state;
     bool failed;           // server died / port went away before replying
     bool orphaned;         // caller died while TAKEN - the reply just frees the slot
     int port_slot;
-    u32 port_generation;
+    uint32_t port_generation;
     int client_process;
-    u32 sequence;          // FIFO order among QUEUED calls
-    u32 id_generation;     // makes a reply's call id single-use
+    uint32_t sequence;          // FIFO order among QUEUED calls
+    uint32_t id_generation;     // makes a reply's call id single-use
     volatile bool done;    // what the blocked caller waits on
-    u32 request_len;
-    u8 request[PORT_MSG_MAX];
-    u32 reply_len;
-    u8 reply[PORT_MSG_MAX];
+    uint32_t request_len;
+    uint8_t request[PORT_MSG_MAX];
+    uint32_t reply_len;
+    uint8_t reply[PORT_MSG_MAX];
 } port_call;
 
 extern port g_ports[PORT_SLOTS];
 
 // Returns the encoded object data_index (slot + generation), or -1.
-int port_create(int owner_process, const char* name, u32 gate_syscall);
+int port_create(int owner_process, const char* name, uint32_t gate_syscall);
 // Encoded data_index of the live port named `name`, or -1 (no such
 // port, or the caller's sandbox denies its gate).
 int port_lookup(int caller_process, const char* name);
@@ -71,14 +73,14 @@ int port_resolve(int encoded);
 // memory), blocks, copies up to reply_max reply bytes to reply_out.
 // Returns the reply length, or -1 (bad sizes, out of call slots, or the
 // service died/went away before replying).
-int port_call_sync(int caller_process, int encoded, const u8* request, u32 request_len,
-                   u8* reply_out, u32 reply_max);
+int port_call_sync(int caller_process, int encoded, const uint8_t* request, uint32_t request_len,
+                   uint8_t* reply_out, uint32_t reply_max);
 // Server side: blocks until a call arrives, copies its request into buf
 // (server's own memory). Returns the request length and sets *call_id_out
 // and *client_process_out, or -1 (not the owner / stale port).
-int port_receive(int caller_process, int encoded, u8* buf, u32 max_len, u32* call_id_out,
+int port_receive(int caller_process, int encoded, uint8_t* buf, uint32_t max_len, uint32_t* call_id_out,
                  int* client_process_out);
-bool port_reply(int caller_process, int encoded, u32 call_id, const u8* reply, u32 reply_len);
+bool port_reply(int caller_process, int encoded, uint32_t call_id, const uint8_t* reply, uint32_t reply_len);
 // Owner closed its receive handle: unregister + fail every pending call.
 void port_destroy(int encoded);
 // Process termination: destroys every port it owns, fails its callers'

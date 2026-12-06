@@ -10,66 +10,66 @@
 #define GT_PORT_MSG_MAX 256
 
 typedef struct __attribute__((packed)) {
-    u64 request;
-    u32 request_len;
-    u64 reply;
-    u32 reply_max;
+    uint64_t request;
+    uint32_t request_len;
+    uint64_t reply;
+    uint32_t reply_max;
 } gt_port_call_args;
 
 typedef struct __attribute__((packed)) {
-    u64 buf;
-    u32 max_len;
-    u32 call_id;
-    i32 client_process;
+    uint64_t buf;
+    uint32_t max_len;
+    uint32_t call_id;
+    int32_t client_process;
 } gt_port_receive_args;
 
 typedef struct __attribute__((packed)) {
-    u64 buf;
-    u32 len;
+    uint64_t buf;
+    uint32_t len;
 } gt_port_reply_args;
 
 // Service side. gate_syscall: a syscall number a client's sandbox must
 // allow to connect (0 = anyone). Only a service-manager-run process may
 // create a port.
-static __attribute__((unused)) int gt_port_create(const char* name, u32 gate_syscall) {
-    return (int) (i64) gt_syscall(125, (u64) name, (u64) gate_syscall, 0);
+static __attribute__((unused)) int gt_port_create(const char* name, uint32_t gate_syscall) {
+    return (int) (int64_t) gt_syscall(125, (uint64_t) name, (uint64_t) gate_syscall, 0);
 }
 
 static __attribute__((unused)) int gt_port_connect(const char* name) {
-    return (int) (i64) gt_syscall(126, (u64) name, 0, 0);
+    return (int) (int64_t) gt_syscall(126, (uint64_t) name, 0, 0);
 }
 
-static __attribute__((unused)) int gt_port_call(int handle, const void* request, u32 request_len,
-                                                void* reply, u32 reply_max) {
+static __attribute__((unused)) int gt_port_call(int handle, const void* request, uint32_t request_len,
+                                                void* reply, uint32_t reply_max) {
     gt_port_call_args args;
-    args.request = (u64) request;
+    args.request = (uint64_t) request;
     args.request_len = request_len;
-    args.reply = (u64) reply;
+    args.reply = (uint64_t) reply;
     args.reply_max = reply_max;
-    return (int) (i64) gt_syscall(127, (u64) handle, (u64) &args, 0);
+    return (int) (int64_t) gt_syscall(127, (uint64_t) handle, (uint64_t) &args, 0);
 }
 
 // Blocks for the next request. Returns its length; *call_id_out names it
 // for gt_port_reply(), *client_out is the caller's process index as the
 // kernel saw it (unforgeable).
-static __attribute__((unused)) int gt_port_receive(int handle, void* buf, u32 max_len,
-                                                   u32* call_id_out, int* client_out) {
+static __attribute__((unused)) int gt_port_receive(int handle, void* buf, uint32_t max_len,
+                                                   uint32_t* call_id_out, int* client_out) {
     gt_port_receive_args args;
-    args.buf = (u64) buf;
+    args.buf = (uint64_t) buf;
     args.max_len = max_len;
     args.call_id = 0;
     args.client_process = -1;
-    int n = (int) (i64) gt_syscall(128, (u64) handle, (u64) &args, 0);
+    int n = (int) (int64_t) gt_syscall(128, (uint64_t) handle, (uint64_t) &args, 0);
     *call_id_out = args.call_id;
     *client_out = args.client_process;
     return n;
 }
 
-static __attribute__((unused)) bool gt_port_reply(int handle, u32 call_id, const void* reply, u32 len) {
+static __attribute__((unused)) bool gt_port_reply(int handle, uint32_t call_id, const void* reply, uint32_t len) {
     gt_port_reply_args args;
-    args.buf = (u64) reply;
+    args.buf = (uint64_t) reply;
     args.len = len;
-    return gt_syscall(129, (u64) handle, (u64) call_id, (u64) &args) == 0;
+    return gt_syscall(129, (uint64_t) handle, (uint64_t) call_id, (uint64_t) &args) == 0;
 }
 
 // Client convenience: connects on first use (caching the handle in
@@ -78,7 +78,7 @@ static __attribute__((unused)) bool gt_port_reply(int handle, u32 call_id, const
 // A failed connect is retried for up to ~100 ticks, covering a service
 // that is still starting or being restarted by the service manager.
 static __attribute__((unused)) int gt_service_call(const char* name, int* handle_cache, const void* request,
-                                                   u32 request_len, void* reply, u32 reply_max) {
+                                                   uint32_t request_len, void* reply, uint32_t reply_max) {
     int attempt = 0;
     while (attempt < 2) {
         if (*handle_cache < 0) {
@@ -97,7 +97,7 @@ static __attribute__((unused)) int gt_service_call(const char* name, int* handle
         if (n >= 0) {
             return n;
         }
-        gt_syscall(13, (u64) *handle_cache, 0, 0);  // drop the stale handle
+        gt_syscall(13, (uint64_t) *handle_cache, 0, 0);  // drop the stale handle
         *handle_cache = -1;
         attempt = attempt + 1;
     }

@@ -18,20 +18,20 @@
 #include "../../proc/ipc/timer/timer.h"
 
 #pragma GCC visibility push(hidden)
-extern void switch_context(u64* old_rsp_out, u64 new_rsp);
+extern void switch_context(uint64_t* old_rsp_out, uint64_t new_rsp);
 #pragma GCC visibility pop
 
 // Save/restore IF - same established pattern kernel/mm/frames/frames.c's
 // alloc_frame()/kernel/mm/heap/heap.c's kalloc() use (see their own
 // comments for the real bug this guards against). mutex_lock()'s own
 // test-and-set needs the identical protection.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -54,7 +54,7 @@ void scheduler_init(void) {
 
 // Reuses an exited slot (and its already-allocated stack - no kalloc,
 // no leak) if one exists, else appends a fresh one.
-int create_task_with_cr3(void (*entry)(void), u64 cr3) {
+int create_task_with_cr3(void (*entry)(void), uint64_t cr3) {
     int index = -1;
     int i = 0;
     while (i < g_task_count) {
@@ -65,24 +65,24 @@ int create_task_with_cr3(void (*entry)(void), u64 cr3) {
         i = i + 1;
     }
 
-    u64 stack_top;
+    uint64_t stack_top;
     if (index >= 0) {
         stack_top = g_tasks[index].kernel_stack_top;
     } else {
         if (g_task_count >= MAX_TASKS) {
             return -1;
         }
-        u8* stack_mem = (u8*) kalloc(16384);
+        uint8_t* stack_mem = (uint8_t*) kalloc(16384);
         if (stack_mem == NULL) {
             return -1;
         }
-        stack_top = ((u64) stack_mem + 16384) & ~((u64) 15);
+        stack_top = ((uint64_t) stack_mem + 16384) & ~((uint64_t) 15);
         index = g_task_count;
         g_task_count = g_task_count + 1;
     }
 
-    u64* sp = (u64*) stack_top;
-    sp = sp - 1; *sp = (u64) entry;  // fake return address for switch_context's ret
+    uint64_t* sp = (uint64_t*) stack_top;
+    sp = sp - 1; *sp = (uint64_t) entry;  // fake return address for switch_context's ret
     sp = sp - 1; *sp = 0;  // rbp
     sp = sp - 1; *sp = 0;  // rbx
     sp = sp - 1; *sp = 0;  // r12
@@ -91,7 +91,7 @@ int create_task_with_cr3(void (*entry)(void), u64 cr3) {
     sp = sp - 1; *sp = 0;  // r15
 
     task* t = &g_tasks[index];
-    t->saved_rsp = (u64) sp;
+    t->saved_rsp = (uint64_t) sp;
     t->used = true;
     t->blocked = false;
     t->wake_tick = 0;
@@ -112,7 +112,7 @@ bool create_task(void (*entry)(void)) {
 }
 
 bool create_isolated_task(void (*entry)(void)) {
-    u64 cr3 = clone_address_space();
+    uint64_t cr3 = clone_address_space();
     if (cr3 == 0) {
         return false;
     }
@@ -133,7 +133,7 @@ bool create_isolated_task(void (*entry)(void)) {
 // `ret`, see switch.s) is what correctly turns interrupts back on once
 // we're actually running on the resumed task's stack.
 void yield(void) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int prev = g_current_task;
     int next = prev;
     int scanned = 0;
@@ -195,14 +195,14 @@ void scheduler_tick(void) {
 }
 
 // Takes effect from the task's next quantum refill, never mid-quantum.
-bool task_set_priority(int task_index, u64 priority) {
+bool task_set_priority(int task_index, uint64_t priority) {
     if (task_index < 0 || task_index >= MAX_TASKS || !g_tasks[task_index].used) {
         return false;
     }
     if (priority < TASK_PRIORITY_MIN || priority > TASK_PRIORITY_MAX) {
         return false;
     }
-    g_tasks[task_index].priority = (u8) priority;
+    g_tasks[task_index].priority = (uint8_t) priority;
     return true;
 }
 
@@ -232,7 +232,7 @@ void thread_join(int target_task_index) {
 // stale pointer and wake this task prematurely/incorrectly.
 void event_wait(int index) {
     while (index >= 0 && index < EVENT_SLOTS && !g_events[index].signaled) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         task* self = &g_tasks[g_current_task];
         self->blocked = true;
         self->waiting_on = &g_events[index].signaled;
@@ -251,7 +251,7 @@ void mutex_lock(int index) {
         return;
     }
     for (;;) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         if (!g_mutexes[index].locked) {
             g_mutexes[index].locked = true;
             g_mutexes[index].owner_task = g_current_task;
@@ -267,7 +267,7 @@ void mutex_unlock(int index) {
     if (index < 0 || index >= MUTEX_SLOTS) {
         return;
     }
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     g_mutexes[index].locked = false;
     g_mutexes[index].owner_task = -1;
     restore_interrupts(saved_flags);
@@ -283,7 +283,7 @@ void timer_wait(int index) {
     if (index < 0 || index >= TIMER_SLOTS) {
         return;
     }
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     task* self = &g_tasks[g_current_task];
     self->blocked = true;
     self->waiting_on = NULL;
@@ -296,7 +296,7 @@ void timer_wait(int index) {
 // until *flag becomes true, via yield()'s waiting_on wake check.
 void wait_until_true(volatile bool* flag) {
     while (!*flag) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         task* self = &g_tasks[g_current_task];
         self->blocked = true;
         self->waiting_on = (bool*) flag;
@@ -305,8 +305,8 @@ void wait_until_true(volatile bool* flag) {
     }
 }
 
-void sleep_ticks(u64 ticks) {
-    u64 saved_flags = disable_interrupts();
+void sleep_ticks(uint64_t ticks) {
+    uint64_t saved_flags = disable_interrupts();
     task* self = &g_tasks[g_current_task];
     self->blocked = true;
     self->wake_tick = g_tick_count + ticks;
@@ -314,26 +314,26 @@ void sleep_ticks(u64 ticks) {
     yield();
 }
 
-u64 channel_receive(int channel_index) {
+uint64_t channel_receive(int channel_index) {
     while (!channel_has_message(channel_index)) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         task* self = &g_tasks[g_current_task];
         self->blocked = true;
         self->waiting_on = &g_channels[channel_index].full;
         restore_interrupts(saved_flags);
         yield();
     }
-    u64 value = 0;
+    uint64_t value = 0;
     channel_take_msg(channel_index, &value, sizeof(value));
     return value;
 }
 
 // Faza I point 8 item 4: same blocking-wait shape as channel_receive()
 // above, but hands back the real structured payload instead of
-// interpreting it as one u64.
-u32 channel_receive_msg(int channel_index, void* buf, u32 max_len) {
+// interpreting it as one uint64_t.
+uint32_t channel_receive_msg(int channel_index, void* buf, uint32_t max_len) {
     while (!channel_has_message(channel_index)) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         task* self = &g_tasks[g_current_task];
         self->blocked = true;
         self->waiting_on = &g_channels[channel_index].full;
@@ -345,7 +345,7 @@ u32 channel_receive_msg(int channel_index, void* buf, u32 max_len) {
 
 void io_request_wait(int slot_index) {
     while (!g_io_requests[slot_index].done) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         task* self = &g_tasks[g_current_task];
         self->blocked = true;
         self->waiting_on = &g_io_requests[slot_index].done;
@@ -356,7 +356,7 @@ void io_request_wait(int slot_index) {
 
 void net_ping_request_wait(int slot_index) {
     while (!g_net_ping_requests[slot_index].done) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         task* self = &g_tasks[g_current_task];
         self->blocked = true;
         self->waiting_on = &g_net_ping_requests[slot_index].done;
@@ -367,7 +367,7 @@ void net_ping_request_wait(int slot_index) {
 
 void net_tcp_request_wait(int slot_index) {
     while (!g_net_tcp_requests[slot_index].done) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         task* self = &g_tasks[g_current_task];
         self->blocked = true;
         self->waiting_on = &g_net_tcp_requests[slot_index].done;
@@ -378,7 +378,7 @@ void net_tcp_request_wait(int slot_index) {
 
 void wifi_request_wait(int slot_index) {
     while (!g_wifi_requests[slot_index].done) {
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
         task* self = &g_tasks[g_current_task];
         self->blocked = true;
         self->waiting_on = &g_wifi_requests[slot_index].done;
@@ -390,10 +390,10 @@ void wifi_request_wait(int slot_index) {
 // Demo tasks proving real switching: task1/2 cooperative, task3 a tight
 // busy loop (no yield), task4 sleeps 50 ticks between increments.
 
-u64 g_task1_ticks;
-u64 g_task2_ticks;
-u64 g_task3_ticks;
-u64 g_task4_ticks;
+uint64_t g_task1_ticks;
+uint64_t g_task2_ticks;
+uint64_t g_task3_ticks;
+uint64_t g_task4_ticks;
 
 void task1_entry(void) {
     for (;;) {
@@ -425,16 +425,16 @@ void task4_entry(void) {
 // Isolation demo: two processes map the same vaddr, each to its own
 // frame - proves per-process isolation if they never see each other's value.
 
-u64 g_demo_vaddr = 0x80000000;
-u32 g_proc_a_value;
-u32 g_proc_b_value;
-u64 g_proc_a_phys;
-u64 g_proc_b_phys;
+uint64_t g_demo_vaddr = 0x80000000;
+uint32_t g_proc_a_value;
+uint32_t g_proc_b_value;
+uint64_t g_proc_a_phys;
+uint64_t g_proc_b_phys;
 
 void proc_a_entry(void) {
     void* frame = alloc_frame();
-    map_page_in(g_tasks[g_current_task].cr3, g_demo_vaddr, (u64) frame, 0x06 | PAGE_NX);
-    u32* p = (u32*) g_demo_vaddr;
+    map_page_in(g_tasks[g_current_task].cr3, g_demo_vaddr, (uint64_t) frame, 0x06 | PAGE_NX);
+    uint32_t* p = (uint32_t*) g_demo_vaddr;
     *p = 0xAAAAAAAA;
     for (;;) {
         g_proc_a_value = *p;
@@ -445,8 +445,8 @@ void proc_a_entry(void) {
 
 void proc_b_entry(void) {
     void* frame = alloc_frame();
-    map_page_in(g_tasks[g_current_task].cr3, g_demo_vaddr, (u64) frame, 0x06 | PAGE_NX);
-    u32* p = (u32*) g_demo_vaddr;
+    map_page_in(g_tasks[g_current_task].cr3, g_demo_vaddr, (uint64_t) frame, 0x06 | PAGE_NX);
+    uint32_t* p = (uint32_t*) g_demo_vaddr;
     *p = 0xBBBBBBBB;
     for (;;) {
         g_proc_b_value = *p;
@@ -460,13 +460,13 @@ void proc_b_entry(void) {
 
 int g_channel_demo;
 bool g_receiver_got_message;
-u64 g_receiver_value;
+uint64_t g_receiver_value;
 
 int g_ring3_channel_demo;
 int g_ring3_pipe_demo;
 
 void proc_receiver_entry(void) {
-    u64 value = channel_receive(g_channel_demo);
+    uint64_t value = channel_receive(g_channel_demo);
     g_receiver_value = value;
     g_receiver_got_message = true;
     for (;;) {

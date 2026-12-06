@@ -1,9 +1,11 @@
 #pragma once
 
-#include "../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
-u64 syscall_dispatch(u64 num, u64 a1, u64 a2, u64 a3);
+uint64_t syscall_dispatch(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3);
 
 #pragma GCC visibility pop

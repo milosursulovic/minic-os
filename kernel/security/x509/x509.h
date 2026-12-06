@@ -1,5 +1,7 @@
 #pragma once
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../bignum/bignum.h"
 
 #pragma GCC visibility push(hidden)
@@ -15,14 +17,14 @@
 // `*len_out` is the value's length, and `*value_offset_out` is where the
 // value bytes start (the value itself is `data[*value_offset_out .. +*len_out)`).
 // Returns false on any malformed/truncated encoding.
-bool asn1_read_tlv(const u8* data, int offset, int total_len,
-                    u8* tag_out, int* len_out, int* value_offset_out);
+bool asn1_read_tlv(const uint8_t* data, int offset, int total_len,
+                    uint8_t* tag_out, int* len_out, int* value_offset_out);
 
 // Extracts the RSA public key (modulus, exponent) from a DER-encoded X.509
 // certificate (as received in a TLS Certificate handshake message).
 // Returns false if the certificate isn't a well-formed RSA certificate this
 // minimal parser understands.
-bool x509_extract_rsa_pubkey(const u8* cert_der, int cert_len,
-                              bignum_t* modulus_out, u32* exponent_out);
+bool x509_extract_rsa_pubkey(const uint8_t* cert_der, int cert_len,
+                              bignum_t* modulus_out, uint32_t* exponent_out);
 
 #pragma GCC visibility pop

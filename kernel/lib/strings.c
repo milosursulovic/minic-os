@@ -35,20 +35,20 @@ bool starts_with(const char* s, const char* prefix) {
 }
 
 // Accepts an optional "0x" prefix; non-hex characters are silently skipped.
-u64 parse_hex(const char* s) {
-    u64 value = 0;
+uint64_t parse_hex(const char* s) {
+    uint64_t value = 0;
     int i = 0;
     if (s[0] == '0' && s[1] == 'x') {
         i = 2;
     }
     while (s[i] != '\0') {
         char c = s[i];
-        u64 digit = 0;
+        uint64_t digit = 0;
         bool valid_digit = true;
         if (c >= '0' && c <= '9') {
-            digit = (u64) (c - '0');
+            digit = (uint64_t) (c - '0');
         } else if (c >= 'a' && c <= 'f') {
-            digit = (u64) (c - 'a') + 10;
+            digit = (uint64_t) (c - 'a') + 10;
         } else {
             valid_digit = false;
         }
@@ -60,7 +60,7 @@ u64 parse_hex(const char* s) {
     return value;
 }
 
-void print_hex(u64 value) {
+void print_hex(uint64_t value) {
     const char* digits = "0123456789abcdef";
     char buf[17];
     buf[16] = '\0';
@@ -72,7 +72,7 @@ void print_hex(u64 value) {
     }
     int i = 15;
     while (value > 0 && i >= 0) {
-        u64 nibble = value % 16;
+        uint64_t nibble = value % 16;
         buf[i] = digits[nibble];
         value = value / 16;
         i = i - 1;
@@ -83,16 +83,16 @@ void print_hex(u64 value) {
 
 // Like print_hex but writes into a caller buffer (no null terminator) and
 // returns the digit count, for callers that need hex text, not output.
-int format_hex(u64 value, u8* out) {
+int format_hex(uint64_t value, uint8_t* out) {
     const char* digits = "0123456789abcdef";
     char buf[16];
     if (value == 0) {
-        out[0] = (u8) digits[0];
+        out[0] = (uint8_t) digits[0];
         return 1;
     }
     int i = 15;
     while (value > 0 && i >= 0) {
-        u64 nibble = value % 16;
+        uint64_t nibble = value % 16;
         buf[i] = digits[nibble];
         value = value / 16;
         i = i - 1;
@@ -100,16 +100,16 @@ int format_hex(u64 value, u8* out) {
     int len = 15 - i;
     int j = 0;
     while (j < len) {
-        out[j] = (u8) buf[i + 1 + j];
+        out[j] = (uint8_t) buf[i + 1 + j];
         j = j + 1;
     }
     return len;
 }
 
-int format_decimal(u64 value, u8* out) {
+int format_decimal(uint64_t value, uint8_t* out) {
     char buf[20];
     if (value == 0) {
-        out[0] = (u8) '0';
+        out[0] = (uint8_t) '0';
         return 1;
     }
     int i = 19;
@@ -121,7 +121,7 @@ int format_decimal(u64 value, u8* out) {
     int len = 19 - i;
     int j = 0;
     while (j < len) {
-        out[j] = (u8) buf[i + 1 + j];
+        out[j] = (uint8_t) buf[i + 1 + j];
         j = j + 1;
     }
     return len;
@@ -144,7 +144,7 @@ void join_path(char* out, const char* base, const char* name) {
     out[i] = '\0';
 }
 
-void print_decimal(u64 value) {
+void print_decimal(uint64_t value) {
     char buf[21];
     buf[20] = '\0';
     if (value == 0) {
@@ -163,7 +163,7 @@ void print_decimal(u64 value) {
     serial_print(&buf[i + 1]);
 }
 
-bool parse_ip(const char* s, u8* out) {
+bool parse_ip(const char* s, uint8_t* out) {
     int octet = 0;
     int value = 0;
     int digits_in_octet = 0;
@@ -180,7 +180,7 @@ bool parse_ip(const char* s, u8* out) {
             if (digits_in_octet == 0 || octet >= 4) {
                 return false;  // empty octet ("1..2.3") or too many dots
             }
-            out[octet] = (u8) value;
+            out[octet] = (uint8_t) value;
             octet = octet + 1;
             value = 0;
             digits_in_octet = 0;
@@ -195,18 +195,18 @@ bool parse_ip(const char* s, u8* out) {
     return octet == 4;
 }
 
-u32 parse_decimal_u32(const char* s) {
-    u32 value = 0;
+uint32_t parse_decimal_u32(const char* s) {
+    uint32_t value = 0;
     int i = 0;
     while (s[i] >= '0' && s[i] <= '9') {
-        value = value * 10 + (u32) (s[i] - '0');
+        value = value * 10 + (uint32_t) (s[i] - '0');
         i = i + 1;
     }
     return value;
 }
 
-bool parse_ip6(const char* s, u8* out) {
-    u16 groups[8];
+bool parse_ip6(const char* s, uint8_t* out) {
+    uint16_t groups[8];
     int group_count = 0;
     int compress_at = -1;
 
@@ -239,7 +239,7 @@ bool parse_ip6(const char* s, u8* out) {
                     return false;  // only one "::" allowed per address
                 }
                 if (have_value) {
-                    groups[group_count] = (u16) value;
+                    groups[group_count] = (uint16_t) value;
                     group_count = group_count + 1;
                     value = 0;
                     hex_digits = 0;
@@ -252,7 +252,7 @@ bool parse_ip6(const char* s, u8* out) {
             if (!have_value) {
                 return false;  // a bare ':' with nothing before it (and not part of "::")
             }
-            groups[group_count] = (u16) value;
+            groups[group_count] = (uint16_t) value;
             group_count = group_count + 1;
             value = 0;
             hex_digits = 0;
@@ -262,7 +262,7 @@ bool parse_ip6(const char* s, u8* out) {
                 if (group_count >= 8) {
                     return false;
                 }
-                groups[group_count] = (u16) value;
+                groups[group_count] = (uint16_t) value;
                 group_count = group_count + 1;
             }
             break;
@@ -278,8 +278,8 @@ bool parse_ip6(const char* s, u8* out) {
         }
         int g = 0;
         while (g < 8) {
-            out[g * 2] = (u8) (groups[g] >> 8);
-            out[g * 2 + 1] = (u8) (groups[g] & 0xFF);
+            out[g * 2] = (uint8_t) (groups[g] >> 8);
+            out[g * 2 + 1] = (uint8_t) (groups[g] & 0xFF);
             g = g + 1;
         }
         return true;
@@ -292,8 +292,8 @@ bool parse_ip6(const char* s, u8* out) {
     int out_idx = 0;
     int g = 0;
     while (g < compress_at) {
-        out[out_idx * 2] = (u8) (groups[g] >> 8);
-        out[out_idx * 2 + 1] = (u8) (groups[g] & 0xFF);
+        out[out_idx * 2] = (uint8_t) (groups[g] >> 8);
+        out[out_idx * 2 + 1] = (uint8_t) (groups[g] & 0xFF);
         out_idx = out_idx + 1;
         g = g + 1;
     }
@@ -305,15 +305,15 @@ bool parse_ip6(const char* s, u8* out) {
         z = z + 1;
     }
     while (g < group_count) {
-        out[out_idx * 2] = (u8) (groups[g] >> 8);
-        out[out_idx * 2 + 1] = (u8) (groups[g] & 0xFF);
+        out[out_idx * 2] = (uint8_t) (groups[g] >> 8);
+        out[out_idx * 2 + 1] = (uint8_t) (groups[g] & 0xFF);
         out_idx = out_idx + 1;
         g = g + 1;
     }
     return out_idx == 8;
 }
 
-int find_bytes(const u8* haystack, int haystack_len, const char* needle) {
+int find_bytes(const uint8_t* haystack, int haystack_len, const char* needle) {
     int needle_len = strlen_(needle);
     if (needle_len == 0 || needle_len > haystack_len) {
         return -1;
@@ -321,7 +321,7 @@ int find_bytes(const u8* haystack, int haystack_len, const char* needle) {
     int i = 0;
     while (i <= haystack_len - needle_len) {
         int j = 0;
-        while (j < needle_len && haystack[i + j] == (u8) needle[j]) {
+        while (j < needle_len && haystack[i + j] == (uint8_t) needle[j]) {
             j = j + 1;
         }
         if (j == needle_len) {

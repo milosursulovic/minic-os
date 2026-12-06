@@ -5,7 +5,7 @@
 #include "../rtw89/rtw89.h"
 #include "../e1000/e1000.h"
 
-bool netdev_send(const u8* eth_frame, u32 len) {
+bool netdev_send(const uint8_t* eth_frame, uint32_t len) {
     if (g_wifi_state == WIFI_STATE_CONNECTED) {
         if (wifi_manager_send_eth(eth_frame, len)) {
             return true;
@@ -15,17 +15,17 @@ bool netdev_send(const u8* eth_frame, u32 len) {
         // silent fallback here would deliver the frame nowhere useful.
         return false;
     }
-    return e1000_send((u8*) eth_frame, (u16) len);
+    return e1000_send((uint8_t*) eth_frame, (uint16_t) len);
 }
 
-u16 netdev_receive(u8* buf, u16 max_len) {
+uint16_t netdev_receive(uint8_t* buf, uint16_t max_len) {
     if (g_wifi_state == WIFI_STATE_CONNECTED) {
-        return (u16) wifi_manager_receive_eth(buf, max_len);
+        return (uint16_t) wifi_manager_receive_eth(buf, max_len);
     }
     return e1000_receive(buf, max_len);
 }
 
-void netdev_get_mac(u8* mac_out) {
+void netdev_get_mac(uint8_t* mac_out) {
     if (g_wifi_state == WIFI_STATE_CONNECTED) {
         int i = 0;
         while (i < 6) {

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -12,11 +14,11 @@
 
 typedef struct {
     bool used;
-    u64 wake_tick;
+    uint64_t wake_tick;
 } timer;
 
 extern timer g_timers[TIMER_SLOTS];
 
-int timer_create(u64 duration_ticks);
+int timer_create(uint64_t duration_ticks);
 
 #pragma GCC visibility pop

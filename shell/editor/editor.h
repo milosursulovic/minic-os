@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -19,6 +21,6 @@ void editor_start(const char* path);
 
 // Called by kernel/isr/isr.c's IRQ1 handler in place of its normal
 // Backspace/char-table handling whenever g_editor_active is true.
-void editor_handle_scancode(u8 scancode);
+void editor_handle_scancode(uint8_t scancode);
 
 #pragma GCC visibility pop

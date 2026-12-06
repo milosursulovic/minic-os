@@ -14,7 +14,9 @@
 // dup()/fork() interaction for file descriptors (this shim's own fd
 // table is per-open()-call only, never inherited or duplicated).
 
-#include "../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../gui_toolkit.h"
 #include "../gui_toolkit/socket.h"
 
@@ -72,8 +74,8 @@ static __attribute__((unused)) int open(const char* path, int flags) {
     return fd;
 }
 
-static __attribute__((unused)) int read(int fd, void* buf, u32 count) {
-    int n = gt_file_read(fd, (u8*) buf, count);
+static __attribute__((unused)) int read(int fd, void* buf, uint32_t count) {
+    int n = gt_file_read(fd, (uint8_t*) buf, count);
     if (n < 0) {
         errno = EBADF;
         return -1;
@@ -81,8 +83,8 @@ static __attribute__((unused)) int read(int fd, void* buf, u32 count) {
     return n;
 }
 
-static __attribute__((unused)) int write(int fd, const void* buf, u32 count) {
-    int n = gt_file_write(fd, (const u8*) buf, count);
+static __attribute__((unused)) int write(int fd, const void* buf, uint32_t count) {
+    int n = gt_file_write(fd, (const uint8_t*) buf, count);
     if (n < 0) {
         errno = EBADF;
         return -1;
@@ -95,12 +97,12 @@ static __attribute__((unused)) int write(int fd, const void* buf, u32 count) {
 // file_object_seek()'s own real cursor arithmetic (kernel/ipc/file/
 // file.c), which now does the SEEK_CUR/END math itself so this stays a
 // single round trip, not a racy separate query-then-seek.
-static __attribute__((unused)) int lseek(int fd, i64 offset, int whence) {
+static __attribute__((unused)) int lseek(int fd, int64_t offset, int whence) {
     if (whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END) {
         errno = EINVAL;
         return -1;
     }
-    i64 result = gt_file_seek(fd, offset, whence);
+    int64_t result = gt_file_seek(fd, offset, whence);
     if (result < 0) {
         errno = EINVAL;
         return -1;
@@ -139,10 +141,10 @@ static __attribute__((unused)) int unlink(const char* path) {
 // st_mode with fabricated S_IFDIR-style values that would mean nothing
 // real on this filesystem.
 typedef struct {
-    u32 st_size;
+    uint32_t st_size;
     bool st_is_dir;
-    u8 st_owner_uid;
-    u8 st_mode;
+    uint8_t st_owner_uid;
+    uint8_t st_mode;
 } stat_t;
 
 // Real stat() (Faza I point 13, item 11) - wraps the new VFS-aware stat
@@ -199,12 +201,12 @@ static __attribute__((unused)) int fcntl(int fd, int cmd) {
 #define INADDR_ANY 0u
 #define INADDR_NONE 0xFFFFFFFFu
 
-typedef u32 socklen_t;
-typedef u16 sa_family_t;
-typedef u16 in_port_t;
+typedef uint32_t socklen_t;
+typedef uint16_t sa_family_t;
+typedef uint16_t in_port_t;
 
 struct in_addr {
-    u32 s_addr;  // network byte order
+    uint32_t s_addr;  // network byte order
 };
 
 struct sockaddr {
@@ -216,38 +218,38 @@ struct sockaddr_in {
     sa_family_t sin_family;
     in_port_t sin_port;  // network byte order
     struct in_addr sin_addr;
-    u8 sin_zero[8];
+    uint8_t sin_zero[8];
 };
 
-static __attribute__((unused)) u16 htons(u16 v) {
-    return (u16) ((v << 8) | (v >> 8));
+static __attribute__((unused)) uint16_t htons(uint16_t v) {
+    return (uint16_t) ((v << 8) | (v >> 8));
 }
 
-static __attribute__((unused)) u16 ntohs(u16 v) {
+static __attribute__((unused)) uint16_t ntohs(uint16_t v) {
     return htons(v);
 }
 
-static __attribute__((unused)) u32 htonl(u32 v) {
+static __attribute__((unused)) uint32_t htonl(uint32_t v) {
     return (v << 24) | ((v << 8) & 0x00FF0000u) | ((v >> 8) & 0x0000FF00u) | (v >> 24);
 }
 
-static __attribute__((unused)) u32 ntohl(u32 v) {
+static __attribute__((unused)) uint32_t ntohl(uint32_t v) {
     return htonl(v);
 }
 
 // Dotted quad -> network-order address, INADDR_NONE if malformed.
-static __attribute__((unused)) u32 inet_addr(const char* text) {
-    u32 parts[4];
+static __attribute__((unused)) uint32_t inet_addr(const char* text) {
+    uint32_t parts[4];
     int count = 0;
     int i = 0;
     while (count < 4) {
         if (text[i] < '0' || text[i] > '9') {
             return INADDR_NONE;
         }
-        u32 value = 0;
+        uint32_t value = 0;
         int digits = 0;
         while (text[i] >= '0' && text[i] <= '9') {
-            value = value * 10 + (u32) (text[i] - '0');
+            value = value * 10 + (uint32_t) (text[i] - '0');
             digits = digits + 1;
             i = i + 1;
         }
@@ -270,7 +272,7 @@ static __attribute__((unused)) u32 inet_addr(const char* text) {
 }
 
 // sockaddr_in <-> the kernel's packed ip + host-order port.
-static __attribute__((unused)) bool posix_sockaddr_unpack(const struct sockaddr* addr, socklen_t len, u32* ip, u16* port) {
+static __attribute__((unused)) bool posix_sockaddr_unpack(const struct sockaddr* addr, socklen_t len, uint32_t* ip, uint16_t* port) {
     if (addr == NULL || len < sizeof(struct sockaddr_in) || addr->sa_family != AF_INET) {
         errno = addr != NULL && addr->sa_family != AF_INET ? EAFNOSUPPORT : EINVAL;
         return false;
@@ -281,7 +283,7 @@ static __attribute__((unused)) bool posix_sockaddr_unpack(const struct sockaddr*
     return true;
 }
 
-static __attribute__((unused)) void posix_sockaddr_pack(u32 ip, u16 port, struct sockaddr* addr, socklen_t* len) {
+static __attribute__((unused)) void posix_sockaddr_pack(uint32_t ip, uint16_t port, struct sockaddr* addr, socklen_t* len) {
     if (addr == NULL || len == NULL || *len < sizeof(struct sockaddr_in)) {
         return;
     }
@@ -315,8 +317,8 @@ static __attribute__((unused)) int socket(int domain, int type, int protocol) {
 }
 
 static __attribute__((unused)) int bind(int fd, const struct sockaddr* addr, socklen_t len) {
-    u32 ip;
-    u16 port;
+    uint32_t ip;
+    uint16_t port;
     if (!posix_sockaddr_unpack(addr, len, &ip, &port)) {
         return -1;
     }
@@ -353,8 +355,8 @@ static __attribute__((unused)) int accept(int fd, struct sockaddr* addr, socklen
 }
 
 static __attribute__((unused)) int connect(int fd, const struct sockaddr* addr, socklen_t len) {
-    u32 ip;
-    u16 port;
+    uint32_t ip;
+    uint16_t port;
     if (!posix_sockaddr_unpack(addr, len, &ip, &port)) {
         return -1;
     }
@@ -377,12 +379,12 @@ static __attribute__((unused)) int posix_socket_result(int n) {
     return n;
 }
 
-static __attribute__((unused)) int send(int fd, const void* buf, u32 len, int flags) {
+static __attribute__((unused)) int send(int fd, const void* buf, uint32_t len, int flags) {
     if (flags != 0) {
         errno = EOPNOTSUPP;
         return -1;
     }
-    int n = (int) (i64) gt_syscall(61, (u64) fd, (u64) buf, (u64) len);
+    int n = (int) (int64_t) gt_syscall(61, (uint64_t) fd, (uint64_t) buf, (uint64_t) len);
     if (n < 0) {
         errno = EDESTADDRREQ;  // unconnected datagram socket, or a dead connection
         return -1;
@@ -390,15 +392,15 @@ static __attribute__((unused)) int send(int fd, const void* buf, u32 len, int fl
     return n;
 }
 
-static __attribute__((unused)) int recv(int fd, void* buf, u32 len, int flags) {
+static __attribute__((unused)) int recv(int fd, void* buf, uint32_t len, int flags) {
     if (flags != 0) {
         errno = EOPNOTSUPP;
         return -1;
     }
-    return posix_socket_result(gt_socket_receive(fd, (u8*) buf, len));
+    return posix_socket_result(gt_socket_receive(fd, (uint8_t*) buf, len));
 }
 
-static __attribute__((unused)) int sendto(int fd, const void* buf, u32 len, int flags,
+static __attribute__((unused)) int sendto(int fd, const void* buf, uint32_t len, int flags,
                                           const struct sockaddr* addr, socklen_t addr_len) {
     if (flags != 0) {
         errno = EOPNOTSUPP;
@@ -407,8 +409,8 @@ static __attribute__((unused)) int sendto(int fd, const void* buf, u32 len, int 
     if (addr == NULL) {
         return send(fd, buf, len, 0);
     }
-    u32 ip;
-    u16 port;
+    uint32_t ip;
+    uint16_t port;
     if (!posix_sockaddr_unpack(addr, addr_len, &ip, &port)) {
         return -1;
     }
@@ -416,7 +418,7 @@ static __attribute__((unused)) int sendto(int fd, const void* buf, u32 len, int 
         errno = EMSGSIZE;
         return -1;
     }
-    int n = gt_socket_sendto(fd, (const u8*) buf, len, ip, port);
+    int n = gt_socket_sendto(fd, (const uint8_t*) buf, len, ip, port);
     if (n < 0) {
         errno = EBADF;
         return -1;
@@ -424,15 +426,15 @@ static __attribute__((unused)) int sendto(int fd, const void* buf, u32 len, int 
     return n;
 }
 
-static __attribute__((unused)) int recvfrom(int fd, void* buf, u32 len, int flags,
+static __attribute__((unused)) int recvfrom(int fd, void* buf, uint32_t len, int flags,
                                             struct sockaddr* addr, socklen_t* addr_len) {
     if (flags != 0) {
         errno = EOPNOTSUPP;
         return -1;
     }
-    u32 ip = 0;
-    u16 port = 0;
-    int n = posix_socket_result(gt_socket_recvfrom(fd, (u8*) buf, len, &ip, &port));
+    uint32_t ip = 0;
+    uint16_t port = 0;
+    int n = posix_socket_result(gt_socket_recvfrom(fd, (uint8_t*) buf, len, &ip, &port));
     if (n >= 0) {
         posix_sockaddr_pack(ip, port, addr, addr_len);
     }

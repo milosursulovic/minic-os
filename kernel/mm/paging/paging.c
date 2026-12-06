@@ -11,19 +11,19 @@
 #include "../cow/cow.h"
 #include "../../../proc/ipc/shared_memory/shared_memory.h"
 
-u64 g_pml4_phys;
+uint64_t g_pml4_phys;
 
 void read_pml4(void) {
     __asm__ volatile("mov %%cr3, %0" : "=r"(g_pml4_phys));
 }
 
-static void invalidate_page(u64 vaddr) {
+static void invalidate_page(uint64_t vaddr) {
     __asm__ volatile("invlpg (%0)" : : "r"(vaddr) : "memory");
 }
 
 static void zero_page(void* p) {
-    u64* words = (u64*) p;
-    u32 i = 0;
+    uint64_t* words = (uint64_t*) p;
+    uint32_t i = 0;
     while (i < 512) {
         words[i] = 0;
         i = i + 1;
@@ -31,8 +31,8 @@ static void zero_page(void* p) {
 }
 
 // Allocates and zeroes a fresh frame for this entry if not present yet.
-static u64* table_get_or_create(u64* table, u32 index) {
-    u64 entry = table[index];
+static uint64_t* table_get_or_create(uint64_t* table, uint32_t index) {
+    uint64_t entry = table[index];
     if ((entry & 1) == 0) {
         void* new_table = alloc_frame();
         if (new_table == NULL) {
@@ -41,36 +41,36 @@ static u64* table_get_or_create(u64* table, u32 index) {
         zero_page(new_table);
         // user bit here doesn't loosen protection - the CPU ANDs the user bit
         // across every level, so a supervisor-only leaf still blocks user access.
-        table[index] = ((u64) new_table) | 0x07;  // present + writable + user
-        return (u64*) new_table;
+        table[index] = ((uint64_t) new_table) | 0x07;  // present + writable + user
+        return (uint64_t*) new_table;
     }
-    return (u64*) (entry & ~((u64) 0xFFF));
+    return (uint64_t*) (entry & ~((uint64_t) 0xFFF));
 }
 
 // Maps one 4KB page in an explicitly given address space, creating any
 // missing PDPT/PD/PT tables. Works via plain pointer walk regardless of
 // which CR3 is loaded, since table frames live in the shared identity map.
-bool map_page_in(u64 pml4_phys, u64 vaddr, u64 paddr, u64 flags) {
-    u32 i4 = (u32) ((vaddr >> 39) & 0x1FF);
-    u32 i3 = (u32) ((vaddr >> 30) & 0x1FF);
-    u32 i2 = (u32) ((vaddr >> 21) & 0x1FF);
-    u32 i1 = (u32) ((vaddr >> 12) & 0x1FF);
+bool map_page_in(uint64_t pml4_phys, uint64_t vaddr, uint64_t paddr, uint64_t flags) {
+    uint32_t i4 = (uint32_t) ((vaddr >> 39) & 0x1FF);
+    uint32_t i3 = (uint32_t) ((vaddr >> 30) & 0x1FF);
+    uint32_t i2 = (uint32_t) ((vaddr >> 21) & 0x1FF);
+    uint32_t i1 = (uint32_t) ((vaddr >> 12) & 0x1FF);
 
-    u64* pml4 = (u64*) pml4_phys;
-    u64* pdpt = table_get_or_create(pml4, i4);
+    uint64_t* pml4 = (uint64_t*) pml4_phys;
+    uint64_t* pdpt = table_get_or_create(pml4, i4);
     if (pdpt == NULL) {
         return false;
     }
-    u64* pd = table_get_or_create(pdpt, i3);
+    uint64_t* pd = table_get_or_create(pdpt, i3);
     if (pd == NULL) {
         return false;
     }
-    u64* pt = table_get_or_create(pd, i2);
+    uint64_t* pt = table_get_or_create(pd, i2);
     if (pt == NULL) {
         return false;
     }
 
-    pt[i1] = (paddr & ~((u64) 0xFFF)) | (flags & (((u64) 0xFFF) | PAGE_NX)) | 0x01;
+    pt[i1] = (paddr & ~((uint64_t) 0xFFF)) | (flags & (((uint64_t) 0xFFF) | PAGE_NX)) | 0x01;
     // Real bug found 2026-09-08 (Faza I point 8's cross-process SharedMemory
     // round-trip proof): this used to only invalidate when
     // `pml4_phys == g_pml4_phys` - but g_pml4_phys is a ONE-TIME boot
@@ -92,69 +92,69 @@ bool map_page_in(u64 pml4_phys, u64 vaddr, u64 paddr, u64 flags) {
     return true;
 }
 
-bool map_page(u64 vaddr, u64 paddr, u64 flags) {
+bool map_page(uint64_t vaddr, uint64_t paddr, uint64_t flags) {
     return map_page_in(g_pml4_phys, vaddr, paddr, flags);
 }
 
 // Returns the physical address vaddr resolves to, or 0 if any level isn't present.
-u64 translate_in(u64 pml4_phys, u64 vaddr) {
-    u32 i4 = (u32) ((vaddr >> 39) & 0x1FF);
-    u32 i3 = (u32) ((vaddr >> 30) & 0x1FF);
-    u32 i2 = (u32) ((vaddr >> 21) & 0x1FF);
-    u32 i1 = (u32) ((vaddr >> 12) & 0x1FF);
+uint64_t translate_in(uint64_t pml4_phys, uint64_t vaddr) {
+    uint32_t i4 = (uint32_t) ((vaddr >> 39) & 0x1FF);
+    uint32_t i3 = (uint32_t) ((vaddr >> 30) & 0x1FF);
+    uint32_t i2 = (uint32_t) ((vaddr >> 21) & 0x1FF);
+    uint32_t i1 = (uint32_t) ((vaddr >> 12) & 0x1FF);
 
-    u64* pml4 = (u64*) pml4_phys;
+    uint64_t* pml4 = (uint64_t*) pml4_phys;
     if ((pml4[i4] & 1) == 0) {
         return 0;
     }
-    u64* pdpt = (u64*) (pml4[i4] & ~((u64) 0xFFF));
+    uint64_t* pdpt = (uint64_t*) (pml4[i4] & ~((uint64_t) 0xFFF));
     if ((pdpt[i3] & 1) == 0) {
         return 0;
     }
-    u64* pd = (u64*) (pdpt[i3] & ~((u64) 0xFFF));
+    uint64_t* pd = (uint64_t*) (pdpt[i3] & ~((uint64_t) 0xFFF));
     if ((pd[i2] & 1) == 0) {
         return 0;
     }
-    u64* pt = (u64*) (pd[i2] & ~((u64) 0xFFF));
+    uint64_t* pt = (uint64_t*) (pd[i2] & ~((uint64_t) 0xFFF));
     if ((pt[i1] & 1) == 0) {
         return 0;
     }
-    return (pt[i1] & ~(((u64) 0xFFF) | PAGE_NX)) | (vaddr & 0xFFF);
+    return (pt[i1] & ~(((uint64_t) 0xFFF) | PAGE_NX)) | (vaddr & 0xFFF);
 }
 
-u64 pte_flags_in(u64 pml4_phys, u64 vaddr) {
+uint64_t pte_flags_in(uint64_t pml4_phys, uint64_t vaddr) {
     if (translate_in(pml4_phys, vaddr) == 0) {
         return 0;
     }
-    u64* pml4 = (u64*) pml4_phys;
-    u64* pdpt = (u64*) (pml4[(vaddr >> 39) & 0x1FF] & ~((u64) 0xFFF));
-    u64* pd = (u64*) (pdpt[(vaddr >> 30) & 0x1FF] & ~((u64) 0xFFF));
-    u64* pt = (u64*) (pd[(vaddr >> 21) & 0x1FF] & ~((u64) 0xFFF));
-    return pt[(vaddr >> 12) & 0x1FF] & (((u64) 0xFFF) | PAGE_NX);
+    uint64_t* pml4 = (uint64_t*) pml4_phys;
+    uint64_t* pdpt = (uint64_t*) (pml4[(vaddr >> 39) & 0x1FF] & ~((uint64_t) 0xFFF));
+    uint64_t* pd = (uint64_t*) (pdpt[(vaddr >> 30) & 0x1FF] & ~((uint64_t) 0xFFF));
+    uint64_t* pt = (uint64_t*) (pd[(vaddr >> 21) & 0x1FF] & ~((uint64_t) 0xFFF));
+    return pt[(vaddr >> 12) & 0x1FF] & (((uint64_t) 0xFFF) | PAGE_NX);
 }
 
 // Clears one leaf mapping and returns the frame it pointed at (0 if the
 // page wasn't mapped). Intermediate tables are left in place - they're
 // reclaimed with the whole address space by free_address_space(). Freeing
 // the returned frame (or not, if it's still shared) is the caller's call.
-u64 unmap_page_in(u64 pml4_phys, u64 vaddr) {
-    u64 paddr = translate_in(pml4_phys, vaddr);
+uint64_t unmap_page_in(uint64_t pml4_phys, uint64_t vaddr) {
+    uint64_t paddr = translate_in(pml4_phys, vaddr);
     if (paddr == 0) {
         return 0;
     }
-    u64* pml4 = (u64*) pml4_phys;
-    u64* pdpt = (u64*) (pml4[(vaddr >> 39) & 0x1FF] & ~((u64) 0xFFF));
-    u64* pd = (u64*) (pdpt[(vaddr >> 30) & 0x1FF] & ~((u64) 0xFFF));
-    u64* pt = (u64*) (pd[(vaddr >> 21) & 0x1FF] & ~((u64) 0xFFF));
+    uint64_t* pml4 = (uint64_t*) pml4_phys;
+    uint64_t* pdpt = (uint64_t*) (pml4[(vaddr >> 39) & 0x1FF] & ~((uint64_t) 0xFFF));
+    uint64_t* pd = (uint64_t*) (pdpt[(vaddr >> 30) & 0x1FF] & ~((uint64_t) 0xFFF));
+    uint64_t* pt = (uint64_t*) (pd[(vaddr >> 21) & 0x1FF] & ~((uint64_t) 0xFFF));
     pt[(vaddr >> 12) & 0x1FF] = 0;
     invalidate_page(vaddr);  // unconditional - see map_page_in()'s own comment
-    return paddr & ~((u64) 0xFFF);
+    return paddr & ~((uint64_t) 0xFFF);
 }
 
 // New PML4 sharing the kernel's PDPT[0] (identity map) and PDPT[1] (heap) as
 // the same physical sub-tables. PDPT[2]+ (vaddr >= 0x80000000) is left not
 // present - private per-process region, populated lazily by map_page_in().
-u64 clone_address_space(void) {
+uint64_t clone_address_space(void) {
     void* new_pml4_frame = alloc_frame();
     if (new_pml4_frame == NULL) {
         return 0;
@@ -166,20 +166,20 @@ u64 clone_address_space(void) {
     zero_page(new_pml4_frame);
     zero_page(new_pdpt_frame);
 
-    u64* kernel_pml4 = (u64*) g_pml4_phys;
-    u64* kernel_pdpt = (u64*) (kernel_pml4[0] & ~((u64) 0xFFF));
-    u64* new_pdpt = (u64*) new_pdpt_frame;
+    uint64_t* kernel_pml4 = (uint64_t*) g_pml4_phys;
+    uint64_t* kernel_pdpt = (uint64_t*) (kernel_pml4[0] & ~((uint64_t) 0xFFF));
+    uint64_t* new_pdpt = (uint64_t*) new_pdpt_frame;
     // Strip the user bit on the shared kernel/heap entries - ring3 never needs
     // direct access there (syscalls raise CPL to 0 first). PML4[0] itself keeps
     // its user bit since it also covers this process's private region (PDPT[2]+),
     // which does need ring3 access; permission is the AND of every level.
-    new_pdpt[0] = kernel_pdpt[0] & ~((u64) 0x04);  // shared: static identity map
-    new_pdpt[1] = kernel_pdpt[1] & ~((u64) 0x04);  // shared: heap / dynamic-demo region
+    new_pdpt[0] = kernel_pdpt[0] & ~((uint64_t) 0x04);  // shared: static identity map
+    new_pdpt[1] = kernel_pdpt[1] & ~((uint64_t) 0x04);  // shared: heap / dynamic-demo region
 
-    u64* new_pml4 = (u64*) new_pml4_frame;
-    new_pml4[0] = ((u64) new_pdpt_frame) | 0x07;  // present + writable + user
+    uint64_t* new_pml4 = (uint64_t*) new_pml4_frame;
+    new_pml4[0] = ((uint64_t) new_pdpt_frame) | 0x07;  // present + writable + user
 
-    return (u64) new_pml4_frame;
+    return (uint64_t) new_pml4_frame;
 }
 
 // Real copy-on-write fork() (Faza I point 4, item 8) - same triple-
@@ -190,18 +190,18 @@ u64 clone_address_space(void) {
 // cow_track(). map_page_in() is reused as-is for both sides - it
 // already handles missing intermediate tables and already invalidates
 // unconditionally.
-bool clone_address_space_cow(u64 parent_pml4_phys, u64 child_pml4_phys) {
-    u64* pml4 = (u64*) parent_pml4_phys;
-    u64* pdpt = (u64*) (pml4[0] & ~((u64) 0xFFF));
-    u32 i3 = 2;
+bool clone_address_space_cow(uint64_t parent_pml4_phys, uint64_t child_pml4_phys) {
+    uint64_t* pml4 = (uint64_t*) parent_pml4_phys;
+    uint64_t* pdpt = (uint64_t*) (pml4[0] & ~((uint64_t) 0xFFF));
+    uint32_t i3 = 2;
     while (i3 < 512) {
         if ((pdpt[i3] & 1) != 0) {
-            u64* pd = (u64*) (pdpt[i3] & ~((u64) 0xFFF));
-            u32 i2 = 0;
+            uint64_t* pd = (uint64_t*) (pdpt[i3] & ~((uint64_t) 0xFFF));
+            uint32_t i2 = 0;
             while (i2 < 512) {
                 if ((pd[i2] & 1) != 0) {
-                    u64* pt = (u64*) (pd[i2] & ~((u64) 0xFFF));
-                    u32 i1 = 0;
+                    uint64_t* pt = (uint64_t*) (pd[i2] & ~((uint64_t) 0xFFF));
+                    uint32_t i1 = 0;
                     while (i1 < 512) {
                         if ((pt[i1] & 1) != 0) {
                             // Real bug caught during this item's own
@@ -215,10 +215,10 @@ bool clone_address_space_cow(u64 parent_pml4_phys, u64 child_pml4_phys) {
                             // written a corrupted frame-address field
                             // into the new PTE. Must strip PAGE_NX too,
                             // same as translate_in() already does.
-                            u64 paddr = pt[i1] & ~(((u64) 0xFFF) | PAGE_NX);
-                            u64 flags = pt[i1] & (((u64) 0xFFF) | PAGE_NX);
-                            u64 cow_flags = flags & ~((u64) 0x02);  // strip writable
-                            u64 vaddr = ((u64) i3 << 30) | ((u64) i2 << 21) | ((u64) i1 << 12);
+                            uint64_t paddr = pt[i1] & ~(((uint64_t) 0xFFF) | PAGE_NX);
+                            uint64_t flags = pt[i1] & (((uint64_t) 0xFFF) | PAGE_NX);
+                            uint64_t cow_flags = flags & ~((uint64_t) 0x02);  // strip writable
+                            uint64_t vaddr = ((uint64_t) i3 << 30) | ((uint64_t) i2 << 21) | ((uint64_t) i1 << 12);
                             if (!map_page_in(parent_pml4_phys, vaddr, paddr, cow_flags)) {
                                 return false;
                             }
@@ -245,21 +245,21 @@ bool clone_address_space_cow(u64 parent_pml4_phys, u64 child_pml4_phys) {
 // those are the shared kernel/heap sub-tables. Caller must not still be
 // running on this address space (or its own kernel stack, which this
 // doesn't touch).
-void free_address_space(u64 pml4_phys) {
-    u64* pml4 = (u64*) pml4_phys;
-    u64* pdpt = (u64*) (pml4[0] & ~((u64) 0xFFF));
-    u32 i3 = 2;
+void free_address_space(uint64_t pml4_phys) {
+    uint64_t* pml4 = (uint64_t*) pml4_phys;
+    uint64_t* pdpt = (uint64_t*) (pml4[0] & ~((uint64_t) 0xFFF));
+    uint32_t i3 = 2;
     while (i3 < 512) {
         if ((pdpt[i3] & 1) != 0) {
-            u64* pd = (u64*) (pdpt[i3] & ~((u64) 0xFFF));
-            u32 i2 = 0;
+            uint64_t* pd = (uint64_t*) (pdpt[i3] & ~((uint64_t) 0xFFF));
+            uint32_t i2 = 0;
             while (i2 < 512) {
                 if ((pd[i2] & 1) != 0) {
-                    u64* pt = (u64*) (pd[i2] & ~((u64) 0xFFF));
-                    u32 i1 = 0;
+                    uint64_t* pt = (uint64_t*) (pd[i2] & ~((uint64_t) 0xFFF));
+                    uint32_t i1 = 0;
                     while (i1 < 512) {
                         if ((pt[i1] & 1) != 0) {
-                            void* leaf_frame = (void*) (pt[i1] & ~((u64) 0xFFF));
+                            void* leaf_frame = (void*) (pt[i1] & ~((uint64_t) 0xFFF));
                             // Real bug found 2026-09-08 (Faza I point 8) -
                             // see shared_memory_owns_frame()'s own comment.
                             // Only leaf DATA pages need this check - the
@@ -277,31 +277,31 @@ void free_address_space(u64 pml4_phys) {
                         }
                         i1 = i1 + 1;
                     }
-                    free_frame((void*) (pd[i2] & ~((u64) 0xFFF)));
+                    free_frame((void*) (pd[i2] & ~((uint64_t) 0xFFF)));
                 }
                 i2 = i2 + 1;
             }
-            free_frame((void*) (pdpt[i3] & ~((u64) 0xFFF)));
+            free_frame((void*) (pdpt[i3] & ~((uint64_t) 0xFFF)));
         }
         i3 = i3 + 1;
     }
-    free_frame((void*) (pml4[0] & ~((u64) 0xFFF)));
+    free_frame((void*) (pml4[0] & ~((uint64_t) 0xFFF)));
     free_frame((void*) pml4_phys);
 }
 
-void load_cr3(u64 phys) {
+void load_cr3(uint64_t phys) {
     __asm__ volatile("mov %0, %%cr3" : : "r"(phys) : "memory");
 }
 
 // TSS.RSP0 is an absolute reset point the CPU loads on every ring3->ring0
 // transition - must be switched per-task, or a concurrent transition corrupts it.
 #pragma GCC visibility push(hidden)
-extern u8 tss_start;
+extern uint8_t tss_start;
 #pragma GCC visibility pop
 
-void set_tss_rsp0(u64 rsp0) {
-    u32* low = (u32*) ((u64) &tss_start + 4);
-    u32* high = (u32*) ((u64) &tss_start + 8);
-    *low = (u32) (rsp0 & 0xFFFFFFFF);
-    *high = (u32) (rsp0 >> 32);
+void set_tss_rsp0(uint64_t rsp0) {
+    uint32_t* low = (uint32_t*) ((uint64_t) &tss_start + 4);
+    uint32_t* high = (uint32_t*) ((uint64_t) &tss_start + 8);
+    *low = (uint32_t) (rsp0 & 0xFFFFFFFF);
+    *high = (uint32_t) (rsp0 >> 32);
 }

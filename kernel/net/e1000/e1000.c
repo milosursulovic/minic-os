@@ -8,57 +8,57 @@
 #include "../../mm/paging/paging.h"
 #include "../../mm/frames/frames.h"
 
-static const u8 E1000_BUS = 0;
-static const u8 E1000_DEVICE = 3;
-static const u8 E1000_FUNCTION = 0;
+static const uint8_t E1000_BUS = 0;
+static const uint8_t E1000_DEVICE = 3;
+static const uint8_t E1000_FUNCTION = 0;
 
-static const u32 E1000_REG_STATUS = 0x0008;
-static const u32 E1000_REG_RAL0 = 0x5400;
-static const u32 E1000_REG_RAH0 = 0x5404;
+static const uint32_t E1000_REG_STATUS = 0x0008;
+static const uint32_t E1000_REG_RAL0 = 0x5400;
+static const uint32_t E1000_REG_RAH0 = 0x5404;
 
 // STATUS register bit 1 = Link Up.
-static const u32 E1000_STATUS_LU = 0x2;
+static const uint32_t E1000_STATUS_LU = 0x2;
 
-static const u64 E1000_MMIO_VADDR = 0x60000000;
-static const u64 E1000_MMIO_PAGES = 8;
+static const uint64_t E1000_MMIO_VADDR = 0x60000000;
+static const uint64_t E1000_MMIO_PAGES = 8;
 
-static u64 g_e1000_mmio_base;
+static uint64_t g_e1000_mmio_base;
 
-u32 e1000_read_reg(u32 offset) {
-    volatile u32* reg = (volatile u32*) (g_e1000_mmio_base + (u64) offset);
+uint32_t e1000_read_reg(uint32_t offset) {
+    volatile uint32_t* reg = (volatile uint32_t*) (g_e1000_mmio_base + (uint64_t) offset);
     return *reg;
 }
 
-void e1000_write_reg(u32 offset, u32 value) {
-    volatile u32* reg = (volatile u32*) (g_e1000_mmio_base + (u64) offset);
+void e1000_write_reg(uint32_t offset, uint32_t value) {
+    volatile uint32_t* reg = (volatile uint32_t*) (g_e1000_mmio_base + (uint64_t) offset);
     *reg = value;
 }
 
-static const u8 PCI_REG_COMMAND = 0x04;
-static const u32 PCI_COMMAND_MEMORY_SPACE = 0x2;
-static const u32 PCI_COMMAND_BUS_MASTER = 0x4;
+static const uint8_t PCI_REG_COMMAND = 0x04;
+static const uint32_t PCI_COMMAND_MEMORY_SPACE = 0x2;
+static const uint32_t PCI_COMMAND_BUS_MASTER = 0x4;
 
 // Returns false rather than mapping garbage if the expected device isn't present.
 bool e1000_init(void) {
-    u16 vendor_id = pci_config_read_word(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, 0x00);
-    u16 device_id = pci_config_read_word(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, 0x02);
+    uint16_t vendor_id = pci_config_read_word(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, 0x00);
+    uint16_t device_id = pci_config_read_word(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, 0x02);
     if (vendor_id != 0x8086 || device_id != 0x100e) {
         return false;
     }
 
-    u32 command = pci_config_read_dword(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, PCI_REG_COMMAND);
+    uint32_t command = pci_config_read_dword(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, PCI_REG_COMMAND);
     command = command | PCI_COMMAND_MEMORY_SPACE | PCI_COMMAND_BUS_MASTER;
     pci_config_write_dword(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, PCI_REG_COMMAND, command);
 
-    u32 mmio_phys = pci_read_bar0(E1000_BUS, E1000_DEVICE, E1000_FUNCTION);
+    uint32_t mmio_phys = pci_read_bar0(E1000_BUS, E1000_DEVICE, E1000_FUNCTION);
     if (mmio_phys == 0) {
         return false;
     }
 
-    u64 page = 0;
+    uint64_t page = 0;
     while (page < E1000_MMIO_PAGES) {
-        u64 vaddr = E1000_MMIO_VADDR + (page * 4096);
-        u64 paddr = ((u64) mmio_phys) + (page * 4096);
+        uint64_t vaddr = E1000_MMIO_VADDR + (page * 4096);
+        uint64_t paddr = ((uint64_t) mmio_phys) + (page * 4096);
         if (!map_page(vaddr, paddr, 0x02 | PAGE_NX)) {  // device regs: writable, non-exec, kernel-only
             return false;
         }
@@ -74,67 +74,67 @@ bool e1000_init(void) {
 }
 
 // RAL0/RAH0 are pre-loaded by the (emulated) EEPROM at power-on.
-void e1000_get_mac(u8* mac_out) {
-    u32 low = e1000_read_reg(E1000_REG_RAL0);
-    u32 high = e1000_read_reg(E1000_REG_RAH0);
-    mac_out[0] = (u8) (low & 0xFF);
-    mac_out[1] = (u8) ((low >> 8) & 0xFF);
-    mac_out[2] = (u8) ((low >> 16) & 0xFF);
-    mac_out[3] = (u8) ((low >> 24) & 0xFF);
-    mac_out[4] = (u8) (high & 0xFF);
-    mac_out[5] = (u8) ((high >> 8) & 0xFF);
+void e1000_get_mac(uint8_t* mac_out) {
+    uint32_t low = e1000_read_reg(E1000_REG_RAL0);
+    uint32_t high = e1000_read_reg(E1000_REG_RAH0);
+    mac_out[0] = (uint8_t) (low & 0xFF);
+    mac_out[1] = (uint8_t) ((low >> 8) & 0xFF);
+    mac_out[2] = (uint8_t) ((low >> 16) & 0xFF);
+    mac_out[3] = (uint8_t) ((low >> 24) & 0xFF);
+    mac_out[4] = (uint8_t) (high & 0xFF);
+    mac_out[5] = (uint8_t) ((high >> 8) & 0xFF);
 }
 
 bool e1000_link_up(void) {
-    u32 status = e1000_read_reg(E1000_REG_STATUS);
+    uint32_t status = e1000_read_reg(E1000_REG_STATUS);
     return (status & E1000_STATUS_LU) != 0;
 }
 
 // TX/RX descriptor rings: the driver hands the hardware pointers to buffers
 // in RAM, and it DMAs to/from them directly. packed matches hardware's 16-byte layout.
 typedef struct __attribute__((packed)) {
-    u64 buffer_addr;
-    u16 length;
-    u8 cso;
-    u8 cmd;
-    u8 status;
-    u8 css;
-    u16 special;
+    uint64_t buffer_addr;
+    uint16_t length;
+    uint8_t cso;
+    uint8_t cmd;
+    uint8_t status;
+    uint8_t css;
+    uint16_t special;
 } tx_descriptor;
 
 typedef struct __attribute__((packed)) {
-    u64 buffer_addr;
-    u16 length;
-    u16 checksum;
-    u8 status;
-    u8 errors;
-    u16 special;
+    uint64_t buffer_addr;
+    uint16_t length;
+    uint16_t checksum;
+    uint8_t status;
+    uint8_t errors;
+    uint16_t special;
 } rx_descriptor;
 
-static const u32 E1000_REG_TCTL = 0x0400;
-static const u32 E1000_REG_TIPG = 0x0410;
-static const u32 E1000_REG_TDBAL = 0x3800;
-static const u32 E1000_REG_TDBAH = 0x3804;
-static const u32 E1000_REG_TDLEN = 0x3808;
-static const u32 E1000_REG_TDH = 0x3810;
-static const u32 E1000_REG_TDT = 0x3818;
+static const uint32_t E1000_REG_TCTL = 0x0400;
+static const uint32_t E1000_REG_TIPG = 0x0410;
+static const uint32_t E1000_REG_TDBAL = 0x3800;
+static const uint32_t E1000_REG_TDBAH = 0x3804;
+static const uint32_t E1000_REG_TDLEN = 0x3808;
+static const uint32_t E1000_REG_TDH = 0x3810;
+static const uint32_t E1000_REG_TDT = 0x3818;
 
-static const u32 E1000_REG_RCTL = 0x0100;
-static const u32 E1000_REG_RDBAL = 0x2800;
-static const u32 E1000_REG_RDBAH = 0x2804;
-static const u32 E1000_REG_RDLEN = 0x2808;
-static const u32 E1000_REG_RDH = 0x2810;
-static const u32 E1000_REG_RDT = 0x2818;
+static const uint32_t E1000_REG_RCTL = 0x0100;
+static const uint32_t E1000_REG_RDBAL = 0x2800;
+static const uint32_t E1000_REG_RDBAH = 0x2804;
+static const uint32_t E1000_REG_RDLEN = 0x2808;
+static const uint32_t E1000_REG_RDH = 0x2810;
+static const uint32_t E1000_REG_RDT = 0x2818;
 
 // RS (report status) must be set or the hardware never sets DD and polling spins forever.
-static const u8 TX_CMD_EOP = 0x01;
-static const u8 TX_CMD_IFCS = 0x02;
-static const u8 TX_CMD_RS = 0x08;
-static const u8 TX_STATUS_DD = 0x01;
+static const uint8_t TX_CMD_EOP = 0x01;
+static const uint8_t TX_CMD_IFCS = 0x02;
+static const uint8_t TX_CMD_RS = 0x08;
+static const uint8_t TX_STATUS_DD = 0x01;
 
 // Standard full-duplex config values from Intel's datasheet.
-static const u32 E1000_TCTL_VALUE = 0x014000FA;
-static const u32 E1000_TIPG_VALUE = 0x0060200A;
+static const uint32_t E1000_TCTL_VALUE = 0x014000FA;
+static const uint32_t E1000_TIPG_VALUE = 0x0060200A;
 // Bit 4 (MPE, multicast promiscuous) added on top of the original
 // 0x0400800A (Faza I point 10, networking-completion arc item 3: IPv6's
 // Neighbor Discovery/Router Advertisement rely entirely on multicast
@@ -145,14 +145,14 @@ static const u32 E1000_TIPG_VALUE = 0x0060200A;
 // receive path would strictly need - MPE matches that same already-
 // permissive style rather than implementing Intel's real multicast hash
 // filter table.
-static const u32 E1000_RCTL_VALUE = 0x0400801A;
+static const uint32_t E1000_RCTL_VALUE = 0x0400801A;
 
 static tx_descriptor* g_tx_ring;
-static u32 g_tx_tail;
-static u8* g_tx_buffer;
+static uint32_t g_tx_tail;
+static uint8_t* g_tx_buffer;
 
 static rx_descriptor* g_rx_ring;
-static u8* g_rx_buffers[RX_RING_SIZE];
+static uint8_t* g_rx_buffers[RX_RING_SIZE];
 
 // Must run after e1000_init() - needs MMIO already mapped and bus-mastering enabled.
 bool e1000_init_rings(void) {
@@ -162,8 +162,8 @@ bool e1000_init_rings(void) {
         return false;
     }
     g_tx_ring = (tx_descriptor*) tx_ring_frame;
-    g_tx_buffer = (u8*) tx_buf_frame;
-    u32 i = 0;
+    g_tx_buffer = (uint8_t*) tx_buf_frame;
+    uint32_t i = 0;
     while (i < TX_RING_SIZE) {
         g_tx_ring[i].buffer_addr = 0;
         g_tx_ring[i].length = 0;
@@ -173,7 +173,7 @@ bool e1000_init_rings(void) {
     }
     g_tx_tail = 0;
 
-    e1000_write_reg(E1000_REG_TDBAL, (u32) ((u64) tx_ring_frame));
+    e1000_write_reg(E1000_REG_TDBAL, (uint32_t) ((uint64_t) tx_ring_frame));
     e1000_write_reg(E1000_REG_TDBAH, 0);
     e1000_write_reg(E1000_REG_TDLEN, TX_RING_SIZE * 16);
     e1000_write_reg(E1000_REG_TDH, 0);
@@ -192,14 +192,14 @@ bool e1000_init_rings(void) {
         if (buf == NULL) {
             return false;
         }
-        g_rx_buffers[i] = (u8*) buf;
-        g_rx_ring[i].buffer_addr = (u64) buf;
+        g_rx_buffers[i] = (uint8_t*) buf;
+        g_rx_ring[i].buffer_addr = (uint64_t) buf;
         g_rx_ring[i].length = 0;
         g_rx_ring[i].status = 0;
         i = i + 1;
     }
 
-    e1000_write_reg(E1000_REG_RDBAL, (u32) ((u64) rx_ring_frame));
+    e1000_write_reg(E1000_REG_RDBAL, (uint32_t) ((uint64_t) rx_ring_frame));
     e1000_write_reg(E1000_REG_RDBAH, 0);
     e1000_write_reg(E1000_REG_RDLEN, RX_RING_SIZE * 16);
     e1000_write_reg(E1000_REG_RDH, 0);
@@ -210,15 +210,15 @@ bool e1000_init_rings(void) {
 }
 
 // Polls (bounded) for the descriptor's DD bit, the hardware's own completion signal.
-bool e1000_send(u8* data, u16 len) {
-    u32 i = 0;
-    while (i < (u32) len) {
+bool e1000_send(uint8_t* data, uint16_t len) {
+    uint32_t i = 0;
+    while (i < (uint32_t) len) {
         g_tx_buffer[i] = data[i];
         i = i + 1;
     }
 
-    u32 slot = g_tx_tail;
-    g_tx_ring[slot].buffer_addr = (u64) g_tx_buffer;
+    uint32_t slot = g_tx_tail;
+    g_tx_ring[slot].buffer_addr = (uint64_t) g_tx_buffer;
     g_tx_ring[slot].length = len;
     g_tx_ring[slot].cmd = TX_CMD_EOP | TX_CMD_IFCS | TX_CMD_RS;
     g_tx_ring[slot].status = 0;
@@ -226,7 +226,7 @@ bool e1000_send(u8* data, u16 len) {
     g_tx_tail = (slot + 1) % TX_RING_SIZE;
     e1000_write_reg(E1000_REG_TDT, g_tx_tail);
 
-    u32 spins = 0;
+    uint32_t spins = 0;
     while (spins < 1000000) {
         if ((g_tx_ring[slot].status & TX_STATUS_DD) != 0) {
             return true;
@@ -239,18 +239,18 @@ bool e1000_send(u8* data, u16 len) {
 // Short spin bound per call, since a real external reply takes wall-clock time
 // a tight instruction spin can't reliably provide. Callers wanting to wait for
 // a real reply should call this repeatedly against a tick-based timeout instead.
-static u32 g_rx_head;
+static uint32_t g_rx_head;
 
-u16 e1000_receive(u8* out, u16 max_len) {
-    u32 spins = 0;
+uint16_t e1000_receive(uint8_t* out, uint16_t max_len) {
+    uint32_t spins = 0;
     while (spins < 20000) {
         if ((g_rx_ring[g_rx_head].status & 0x01) != 0) {
-            u16 len = g_rx_ring[g_rx_head].length;
-            u16 copy_len = len;
+            uint16_t len = g_rx_ring[g_rx_head].length;
+            uint16_t copy_len = len;
             if (copy_len > max_len) {
                 copy_len = max_len;
             }
-            u16 i = 0;
+            uint16_t i = 0;
             while (i < copy_len) {
                 out[i] = g_rx_buffers[g_rx_head][i];
                 i = i + 1;

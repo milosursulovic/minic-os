@@ -4,21 +4,21 @@
 #include "../device_manager/device_manager.h"
 #include "usbhc.h"
 
-volatile i32 g_usb_mouse_x;
-volatile i32 g_usb_mouse_y;
-volatile u8 g_usb_mouse_buttons;
-volatile u32 g_usb_mouse_report_count;
+volatile int32_t g_usb_mouse_x;
+volatile int32_t g_usb_mouse_y;
+volatile uint8_t g_usb_mouse_buttons;
+volatile uint32_t g_usb_mouse_report_count;
 volatile bool g_usb_mouse_present;
 
-volatile u8 g_usb_key_modifiers;
-volatile u8 g_usb_last_keycodes[6];
-volatile u32 g_usb_key_event_count;
+volatile uint8_t g_usb_key_modifiers;
+volatile uint8_t g_usb_last_keycodes[6];
+volatile uint32_t g_usb_key_event_count;
 volatile bool g_usb_keyboard_present;
 
 static usbhc_device_info g_mouse_dev;
 static usbhc_device_info g_kbd_dev;
-static u8 g_mouse_buf[8];
-static u8 g_kbd_buf[8];
+static uint8_t g_mouse_buf[8];
+static uint8_t g_kbd_buf[8];
 
 // Classifies purely by the real bInterfaceProtocol HID boot-protocol
 // value (1=keyboard, 2=mouse) - real hardware and QEMU's own emulated
@@ -43,12 +43,12 @@ static void classify_and_arm(usbhc_device_info* info) {
         g_usb_mouse_y = 300;
         g_usb_mouse_present = true;
         usbhc_arm_periodic(0, &g_mouse_dev, g_mouse_buf);
-        device_manager_register("USB Mouse", DEVICE_CATEGORY_INPUT, (u32) info->vendor_id << 16 | info->product_id);
+        device_manager_register("USB Mouse", DEVICE_CATEGORY_INPUT, (uint32_t) info->vendor_id << 16 | info->product_id);
     } else if (as_keyboard && !g_usb_keyboard_present) {
         g_kbd_dev = *info;
         g_usb_keyboard_present = true;
         usbhc_arm_periodic(1, &g_kbd_dev, g_kbd_buf);
-        device_manager_register("USB Keyboard", DEVICE_CATEGORY_INPUT, (u32) info->vendor_id << 16 | info->product_id);
+        device_manager_register("USB Keyboard", DEVICE_CATEGORY_INPUT, (uint32_t) info->vendor_id << 16 | info->product_id);
     }
 }
 
@@ -67,24 +67,24 @@ void usb_hid_poll(void) {
     // sees a transfer go inactive (success or error) - nothing more to
     // do here than parse whatever real data actually came back.
     if (g_usb_mouse_present) {
-        u32 len;
+        uint32_t len;
         if (usbhc_poll_periodic(0, &len) && len >= 3) {
-            u8 buttons = g_mouse_buf[0];
-            i32 dx = (i32) (i8) g_mouse_buf[1];
-            i32 dy = (i32) (i8) g_mouse_buf[2];
+            uint8_t buttons = g_mouse_buf[0];
+            int32_t dx = (int32_t) (int8_t) g_mouse_buf[1];
+            int32_t dy = (int32_t) (int8_t) g_mouse_buf[2];
             g_usb_mouse_x = g_usb_mouse_x + dx;
             g_usb_mouse_y = g_usb_mouse_y + dy;
-            g_usb_mouse_buttons = (u8) (buttons & 0x07);
+            g_usb_mouse_buttons = (uint8_t) (buttons & 0x07);
             g_usb_mouse_report_count = g_usb_mouse_report_count + 1;
         }
     }
     if (g_usb_keyboard_present) {
-        u32 len;
+        uint32_t len;
         if (usbhc_poll_periodic(1, &len) && len >= 1) {
             g_usb_key_modifiers = g_kbd_buf[0];
             int i = 0;
             while (i < 6) {
-                g_usb_last_keycodes[i] = (u32) (2 + i) < len ? g_kbd_buf[2 + i] : 0;
+                g_usb_last_keycodes[i] = (uint32_t) (2 + i) < len ? g_kbd_buf[2 + i] : 0;
                 i = i + 1;
             }
             g_usb_key_event_count = g_usb_key_event_count + 1;

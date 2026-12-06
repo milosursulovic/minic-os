@@ -15,20 +15,20 @@ void blockdev_init(void) {
     g_use_nvme = nvme_init();
 }
 
-bool blockdev_read_sector(u8 dev, u32 lba, u8* buffer) {
+bool blockdev_read_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
     if (g_use_nvme) {
-        u8 nsid = (dev == BLOCKDEV_SYSTEM) ? 1 : 2;
+        uint8_t nsid = (dev == BLOCKDEV_SYSTEM) ? 1 : 2;
         return nvme_read_sector(nsid, lba, buffer);
     }
-    u8 drive = (dev == BLOCKDEV_SYSTEM) ? 0 : 1;
+    uint8_t drive = (dev == BLOCKDEV_SYSTEM) ? 0 : 1;
     return ata_read_sector_drive(drive, lba, buffer);
 }
 
-bool blockdev_write_sector(u8 dev, u32 lba, u8* buffer) {
+bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
     if (g_use_nvme) {
-        u8 nsid = (dev == BLOCKDEV_SYSTEM) ? 1 : 2;
+        uint8_t nsid = (dev == BLOCKDEV_SYSTEM) ? 1 : 2;
         return nvme_write_sector(nsid, lba, buffer);
     }
-    u8 drive = (dev == BLOCKDEV_SYSTEM) ? 0 : 1;
+    uint8_t drive = (dev == BLOCKDEV_SYSTEM) ? 0 : 1;
     return ata_write_sector_drive(drive, lba, buffer);
 }

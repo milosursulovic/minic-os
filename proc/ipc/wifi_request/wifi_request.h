@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../../kernel/net/rtw89/dot11.h"
 #include "../../../kernel/net/rtw89/wifi_manager.h"
 
@@ -21,12 +23,12 @@
 typedef struct {
     bool used;
     bool done;
-    u8 op;  // WIFI_REQUEST_SCAN or WIFI_REQUEST_CONNECT
+    uint8_t op;  // WIFI_REQUEST_SCAN or WIFI_REQUEST_CONNECT
 
     // WIFI_REQUEST_CONNECT input:
     char ssid[33];
     char passphrase[64];
-    u32 passphrase_len;
+    uint32_t passphrase_len;
 
     // WIFI_REQUEST_SCAN output:
     wifi_network scan_results[WIFI_SCAN_MAX_NETWORKS];
@@ -39,7 +41,7 @@ typedef struct {
 extern wifi_request g_wifi_requests[WIFI_REQUEST_SLOTS];
 
 int alloc_wifi_scan_request(void);
-int alloc_wifi_connect_request(const char* ssid, const char* passphrase, u32 passphrase_len);
+int alloc_wifi_connect_request(const char* ssid, const char* passphrase, uint32_t passphrase_len);
 void free_wifi_request(int slot_index);
 void wifi_worker_entry(void);
 

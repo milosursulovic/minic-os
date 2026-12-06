@@ -13,8 +13,8 @@
 #include "../../../kernel/security/exec_sign/exec_sign.h"
 
 #pragma GCC visibility push(hidden)
-extern u8 g_test_prog_start;
-extern u8 g_test_prog_end;
+extern uint8_t g_test_prog_start;
+extern uint8_t g_test_prog_end;
 #pragma GCC visibility pop
 
 void cmd_tasks(void) {
@@ -38,13 +38,13 @@ void cmd_tasks(void) {
 void cmd_procs(void) {
     vga_print("proc_a: 0x");
     serial_print("proc_a: 0x");
-    print_hex((u64) g_proc_a_value);
+    print_hex((uint64_t) g_proc_a_value);
     vga_print(" @phys 0x");
     serial_print(" @phys 0x");
     print_hex(g_proc_a_phys);
     vga_print(" proc_b: 0x");
     serial_print(" proc_b: 0x");
-    print_hex((u64) g_proc_b_value);
+    print_hex((uint64_t) g_proc_b_value);
     vga_print(" @phys 0x");
     serial_print(" @phys 0x");
     print_hex(g_proc_b_phys);
@@ -53,7 +53,7 @@ void cmd_procs(void) {
 void cmd_chan(void) {
     vga_print("receiver got: 0x");
     serial_print("receiver got: 0x");
-    print_hex((u64) g_receiver_got_message);
+    print_hex((uint64_t) g_receiver_got_message);
     vga_print(" value=0x");
     serial_print(" value=0x");
     print_hex(g_receiver_value);
@@ -73,15 +73,15 @@ void cmd_send(void) {
 void cmd_ps(void) {
     vga_print("processes: 0x");
     serial_print("processes: 0x");
-    print_hex((u64) g_process_count);
+    print_hex((uint64_t) g_process_count);
     int i = 0;
     while (i < g_process_count) {
         vga_print(" proc");
         serial_print(" proc");
-        print_hex((u64) i);
+        print_hex((uint64_t) i);
         vga_print(" task=0x");
         serial_print(" task=0x");
-        print_hex((u64) g_processes[i].task_index);
+        print_hex((uint64_t) g_processes[i].task_index);
         vga_print(" cr3=0x");
         serial_print(" cr3=0x");
         print_hex(g_processes[i].cr3);
@@ -90,7 +90,7 @@ void cmd_ps(void) {
         print_hex(g_tasks[g_processes[i].task_index].ring3_entry_vaddr);
         vga_print(" exited=0x");
         serial_print(" exited=0x");
-        print_hex((u64) !g_processes[i].used);
+        print_hex((uint64_t) !g_processes[i].used);
         i = i + 1;
     }
 }
@@ -98,14 +98,14 @@ void cmd_ps(void) {
 void cmd_objs(void) {
     vga_print("objects: 0x");
     serial_print("objects: 0x");
-    print_hex((u64) g_object_count);
+    print_hex((uint64_t) g_object_count);
     if (g_object_count > 0) {
         vga_print(" obj0 type=0x");
         serial_print(" obj0 type=0x");
-        print_hex((u64) g_objects[0].type);
+        print_hex((uint64_t) g_objects[0].type);
         vga_print(" data_index=0x");
         serial_print(" data_index=0x");
-        print_hex((u64) g_objects[0].data_index);
+        print_hex((uint64_t) g_objects[0].data_index);
     }
 }
 
@@ -117,29 +117,29 @@ void cmd_objs(void) {
 // install-then-spawn shell demo keeps working end-to-end through the
 // new verification gate.
 #define INSTALL_SIGN_BUF_SIZE (256 * 1024)  // matches proc/process.c's LOADED_IMAGE_BUF_SIZE
-static u8 g_install_sign_buf[INSTALL_SIGN_BUF_SIZE];
+static uint8_t g_install_sign_buf[INSTALL_SIGN_BUF_SIZE];
 
 void cmd_install(void) {
-    u32 len = (u32) ((u64) &g_test_prog_end - (u64) &g_test_prog_start);
-    if (sizeof(exec_sign_header) + (u64) len > INSTALL_SIGN_BUF_SIZE) {
+    uint32_t len = (uint32_t) ((uint64_t) &g_test_prog_end - (uint64_t) &g_test_prog_start);
+    if (sizeof(exec_sign_header) + (uint64_t) len > INSTALL_SIGN_BUF_SIZE) {
         vga_print("install failed - blob too large to sign");
         serial_print("install failed - blob too large to sign");
         return;
     }
     exec_sign_header header;
     exec_sign_produce(&g_test_prog_start, len, &header);
-    u8* dst = &g_install_sign_buf[0];
-    u32 i = 0;
+    uint8_t* dst = &g_install_sign_buf[0];
+    uint32_t i = 0;
     while (i < sizeof(exec_sign_header)) {
-        dst[i] = ((u8*) &header)[i];
+        dst[i] = ((uint8_t*) &header)[i];
         i = i + 1;
     }
-    u32 j = 0;
+    uint32_t j = 0;
     while (j < len) {
         dst[sizeof(exec_sign_header) + j] = (&g_test_prog_start)[j];
         j = j + 1;
     }
-    u32 signed_len = (u32) sizeof(exec_sign_header) + len;
+    uint32_t signed_len = (uint32_t) sizeof(exec_sign_header) + len;
     bool ok = vfs_write("/system/testprog.bin", dst, signed_len, 0);  // shell acts as root
     if (!ok) {
         vga_print("install failed");
@@ -148,7 +148,7 @@ void cmd_install(void) {
     }
     vga_print("installed /system/testprog.bin, 0x");
     serial_print("installed /system/testprog.bin, 0x");
-    print_hex((u64) signed_len);
+    print_hex((uint64_t) signed_len);
     vga_print(" bytes (signed)");
     serial_print(" bytes (signed)");
 }
@@ -162,7 +162,7 @@ void cmd_spawn(void) {
     }
     vga_print("spawned process 0x");
     serial_print("spawned process 0x");
-    print_hex((u64) idx);
+    print_hex((uint64_t) idx);
 }
 
 // Real user-account table (Faza I point 14, kernel/security/users/) -
@@ -175,10 +175,10 @@ void cmd_users(void) {
         serial_print(g_users[i].username);
         vga_print(" uid=0x");
         serial_print(" uid=0x");
-        print_hex((u64) g_users[i].uid);
+        print_hex((uint64_t) g_users[i].uid);
         vga_print(" gid=0x");
         serial_print(" gid=0x");
-        print_hex((u64) g_users[i].primary_gid);
+        print_hex((uint64_t) g_users[i].primary_gid);
         vga_print("  ");
         serial_print("  ");
         i = i + 1;
@@ -197,18 +197,18 @@ void cmd_installm(void) {
     const char* arg = g_line_buffer[8] == ' ' ? &g_line_buffer[9] : "";
     bool tamper = streq(arg, "tamper");
     const char* manifest = streq(arg, "bad") ? MANIFEST_BAD : MANIFEST_OK;
-    u32 mlen = (u32) strlen_(manifest);
-    u32 len = (u32) ((u64) &g_test_prog_end - (u64) &g_test_prog_start);
-    u32 header_len = (u32) sizeof(exec_sign_header_v2);
-    if ((u64) header_len + mlen + len > INSTALL_SIGN_BUF_SIZE) {
+    uint32_t mlen = (uint32_t) strlen_(manifest);
+    uint32_t len = (uint32_t) ((uint64_t) &g_test_prog_end - (uint64_t) &g_test_prog_start);
+    uint32_t header_len = (uint32_t) sizeof(exec_sign_header_v2);
+    if ((uint64_t) header_len + mlen + len > INSTALL_SIGN_BUF_SIZE) {
         vga_print("installm failed - blob too large to sign");
         serial_print("installm failed - blob too large to sign");
         return;
     }
-    u8* dst = &g_install_sign_buf[0];
-    u32 i = 0;
+    uint8_t* dst = &g_install_sign_buf[0];
+    uint32_t i = 0;
     while (i < mlen) {
-        dst[header_len + i] = (u8) manifest[i];
+        dst[header_len + i] = (uint8_t) manifest[i];
         i = i + 1;
     }
     i = 0;
@@ -221,7 +221,7 @@ void cmd_installm(void) {
         // "files /temp" -> "files /tem/" would still be refused by the
         // parser; make it a VALID wider grant instead, so only the HMAC
         // can be what stops it: "/temp" -> "/" plus spaces.
-        u32 k = header_len;
+        uint32_t k = header_len;
         while (k + 5 < header_len + mlen) {
             if (dst[k] == '/' && dst[k + 1] == 't' && dst[k + 2] == 'e') {
                 dst[k + 1] = ' '; dst[k + 2] = ' '; dst[k + 3] = ' '; dst[k + 4] = ' ';
@@ -240,5 +240,5 @@ void cmd_spawnm(void) {
     int idx = spawn_process_from_path("/system/testprogm.bin", RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
     vga_print("spawnm result=0x");
     serial_print("spawnm result=0x");
-    print_hex((u64) (i64) idx);
+    print_hex((uint64_t) (int64_t) idx);
 }

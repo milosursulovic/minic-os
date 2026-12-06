@@ -13,16 +13,16 @@
 // ring3prog_common.h's own comment for why it's split now). Each group
 // function owns a disjoint subset of trigger numbers and returns false for
 // anything outside its own set, so this dispatch is a plain fallthrough try.
-bool run_trigger_security(u64 trigger_value);
-bool run_trigger_io(u64 trigger_value);
-bool run_trigger_gui(u64 trigger_value);
-bool run_trigger_ipc(u64 trigger_value);
+bool run_trigger_security(uint64_t trigger_value);
+bool run_trigger_io(uint64_t trigger_value);
+bool run_trigger_gui(uint64_t trigger_value);
+bool run_trigger_ipc(uint64_t trigger_value);
 
 // The one real (non-duplicated) instance of these two - see
 // ring3prog_common.h's own comment. Populated once by channel_receive_full()
 // below; trigger 27 (ring3prog_ipc.c) reads them back.
-u8 g_msg_buf[RING3_MSG_BUF_MAX];
-u32 g_msg_extra_len;
+uint8_t g_msg_buf[RING3_MSG_BUF_MAX];
+uint32_t g_msg_extra_len;
 
 __attribute__((section(".text.start")))
 void _start(void) {
@@ -38,49 +38,49 @@ void _start(void) {
     // verification) prints 0xffffffffffffffff (denied) instead - real,
     // observable proof the deny-bitmap actually fires, not just that
     // OBJ_SANDBOX exists.
-    u64 sandbox_probe = do_syscall(49, 0, 0, 0);
-    do_syscall(1, (u64) "sandbox_setuid_probe (0x0=unsandboxed, -1=denied): 0x", sandbox_probe, 0);
+    uint64_t sandbox_probe = do_syscall(49, 0, 0, 0);
+    do_syscall(1, (uint64_t) "sandbox_setuid_probe (0x0=unsandboxed, -1=denied): 0x", sandbox_probe, 0);
 
     // Faza I point 14: the matching passive report for app manifests.
     // Unsandboxed (boot) and default-sandboxed (install+spawn) instances
     // may touch /system and the network; the manifest instance (installm
     // + spawnm, "files /temp" only) may touch /temp and nothing else -
     // "..", /system and networking all refused by the kernel.
-    u8 probe_buf[4];
-    bool probe_sys = gt_vfs_write("/system/probe.txt", (u8*) "ok", 2);
-    bool probe_temp = gt_vfs_write("/temp/probe.txt", (u8*) "ok", 2)
+    uint8_t probe_buf[4];
+    bool probe_sys = gt_vfs_write("/system/probe.txt", (uint8_t*) "ok", 2);
+    bool probe_temp = gt_vfs_write("/temp/probe.txt", (uint8_t*) "ok", 2)
         && gt_vfs_read("/temp/probe.txt", probe_buf, 4) == 2;
     bool probe_dotdot = gt_vfs_read("/temp/../system/probe.txt", probe_buf, 4) >= 0;
-    u64 probe_net = do_syscall(20, 0x0A000202, 0, 0);  // ping request to the QEMU gateway
-    if (probe_net != (u64) -1) {
+    uint64_t probe_net = do_syscall(20, 0x0A000202, 0, 0);  // ping request to the QEMU gateway
+    if (probe_net != (uint64_t) -1) {
         gt_handle_close((int) probe_net);
     }
-    do_syscall(1, (u64) "manifest_probe /system write=0x", (u64) probe_sys, 0);
-    do_syscall(1, (u64) "manifest_probe /temp rw=0x", (u64) probe_temp, 0);
-    do_syscall(1, (u64) "manifest_probe /temp/.. read=0x", (u64) probe_dotdot, 0);
-    do_syscall(1, (u64) "manifest_probe network=0x", (u64) (probe_net != (u64) -1), 0);
+    do_syscall(1, (uint64_t) "manifest_probe /system write=0x", (uint64_t) probe_sys, 0);
+    do_syscall(1, (uint64_t) "manifest_probe /temp rw=0x", (uint64_t) probe_temp, 0);
+    do_syscall(1, (uint64_t) "manifest_probe /temp/.. read=0x", (uint64_t) probe_dotdot, 0);
+    do_syscall(1, (uint64_t) "manifest_probe network=0x", (uint64_t) (probe_net != (uint64_t) -1), 0);
     int probe_sock = gt_socket_create(GT_SOCKET_DGRAM);  // syscall 119 - same network permission
     if (probe_sock >= 0) {
         gt_socket_close(probe_sock);
     }
-    do_syscall(1, (u64) "manifest_probe socket=0x", (u64) (probe_sock >= 0), 0);
+    do_syscall(1, (uint64_t) "manifest_probe socket=0x", (uint64_t) (probe_sock >= 0), 0);
     int probe_net_port = gt_port_connect("net");  // gated on syscall 119
     int probe_log_port = gt_port_connect("log");  // ungated
-    do_syscall(1, (u64) "manifest_probe netport=0x", (u64) (probe_net_port >= 0), 0);
-    do_syscall(1, (u64) "manifest_probe logport=0x", (u64) (probe_log_port >= 0), 0);
+    do_syscall(1, (uint64_t) "manifest_probe netport=0x", (uint64_t) (probe_net_port >= 0), 0);
+    do_syscall(1, (uint64_t) "manifest_probe logport=0x", (uint64_t) (probe_log_port >= 0), 0);
     if (probe_net_port >= 0) {
         gt_handle_close(probe_net_port);
     }
     if (probe_log_port >= 0) {
         gt_handle_close(probe_log_port);
     }
-    if (sandbox_probe == (u64) -1) {
+    if (sandbox_probe == (uint64_t) -1) {
         // A sandboxed process must not be able to shed its sandbox by
         // closing the handle (handle 1 = the sandbox spawn_process() grants
         // right after handle 0 = self).
         bool closed = gt_handle_close(1);
-        do_syscall(1, (u64) "sandbox_escape close(handle 1) ok=0x", (u64) closed, 0);
-        do_syscall(1, (u64) "sandbox_escape setuid after close=0x", do_syscall(49, 0, 0, 0), 0);
+        do_syscall(1, (uint64_t) "sandbox_escape close(handle 1) ok=0x", (uint64_t) closed, 0);
+        do_syscall(1, (uint64_t) "sandbox_escape setuid after close=0x", do_syscall(49, 0, 0, 0), 0);
     }
 
     // Real cross-process SharedMemory round-trip child-role pre-check
@@ -117,7 +117,7 @@ void _start(void) {
     // guarantee real wall-clock opportunities for the parent's grant
     // call to run, not just more iterations of the same instant.
     bool shmsync_child_check = false;
-    u64 shmsync_start_tick = gt_get_ticks();
+    uint64_t shmsync_start_tick = gt_get_ticks();
     while (gt_get_ticks() - shmsync_start_tick < 50) {
         shmsync_child_check = gt_shm_map(1, SHM_SYNC_VADDR);
         if (shmsync_child_check) {
@@ -136,7 +136,7 @@ void _start(void) {
         dst[i] = '\0';
         gt_mutex_unlock(3);
 
-        do_syscall(1, (u64) "child wrote payload, signaling", 0, 0);
+        do_syscall(1, (uint64_t) "child wrote payload, signaling", 0, 0);
         gt_event_signal(2);
 
         do_syscall(12, 0, 0, 0);  // process_exit - never returns
@@ -150,7 +150,7 @@ void _start(void) {
     file msg_file;
     msg_file.path = "/system/ring3msg.txt";
     file_write(&msg_file, "hello from ring3, via a real File.write() method call!", 54);
-    u64 read_back = file_read(&msg_file, (char*) &g_read_buf[0], 63);
+    uint64_t read_back = file_read(&msg_file, (char*) &g_read_buf[0], 63);
     g_read_buf[read_back] = 0;
 
     int wfd = posix_open("/system/posix.txt", 1);
@@ -173,8 +173,8 @@ void _start(void) {
     channel_open(&spawn_trigger, 1);
     channel_send(&spawn_trigger, 0xDEADBEEF);
 
-    u64 trigger_value = channel_receive_full(&spawn_trigger);
-    do_syscall(1, (u64) "Channel.receive() got trigger 0x", trigger_value, 0);
+    uint64_t trigger_value = channel_receive_full(&spawn_trigger);
+    do_syscall(1, (uint64_t) "Channel.receive() got trigger 0x", trigger_value, 0);
 
 
     if (!run_trigger_security(trigger_value)
@@ -183,21 +183,21 @@ void _start(void) {
         && !run_trigger_ipc(trigger_value)) {
         process child_image;
         child_image.path = "/system/testprog.bin";
-        u64 child_task_index = process_spawn(&child_image, RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
-        do_syscall(1, (u64) "Process.spawn() launched task_index 0x", child_task_index, 0);
+        uint64_t child_task_index = process_spawn(&child_image, RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
+        do_syscall(1, (uint64_t) "Process.spawn() launched task_index 0x", child_task_index, 0);
 
-        if (child_task_index != (u64) -1) {
+        if (child_task_index != (uint64_t) -1) {
             process_handle no_rights;
             bool opened_no_rights = process_handle_open(&no_rights, (int) child_task_index, 0);
-            do_syscall(1, (u64) "ProcessHandle.open(rights=0) ok=0x", (u64) opened_no_rights, 0);
-            u64 unauthorized_query = process_handle_query(&no_rights);
-            do_syscall(1, (u64) "unauthorized ProcessHandle.query() got 0x", unauthorized_query, 0);
+            do_syscall(1, (uint64_t) "ProcessHandle.open(rights=0) ok=0x", (uint64_t) opened_no_rights, 0);
+            uint64_t unauthorized_query = process_handle_query(&no_rights);
+            do_syscall(1, (uint64_t) "unauthorized ProcessHandle.query() got 0x", unauthorized_query, 0);
 
             process_handle query_rights;
             bool opened_query = process_handle_open(&query_rights, (int) child_task_index, RIGHT_QUERY);
-            do_syscall(1, (u64) "ProcessHandle.open(RIGHT_QUERY) ok=0x", (u64) opened_query, 0);
-            u64 authorized_query = process_handle_query(&query_rights);
-            do_syscall(1, (u64) "authorized ProcessHandle.query() got task_index 0x", authorized_query, 0);
+            do_syscall(1, (uint64_t) "ProcessHandle.open(RIGHT_QUERY) ok=0x", (uint64_t) opened_query, 0);
+            uint64_t authorized_query = process_handle_query(&query_rights);
+            do_syscall(1, (uint64_t) "authorized ProcessHandle.query() got task_index 0x", authorized_query, 0);
         }
     }
 

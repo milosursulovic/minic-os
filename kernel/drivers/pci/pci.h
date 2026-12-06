@@ -1,29 +1,31 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
 typedef struct {
-    u8 bus;
-    u8 device;
-    u8 function;
-    u16 vendor_id;
-    u16 device_id;
-    u8 class_code;
-    u8 subclass;
-    u8 prog_if;
-    u8 header_type;
+    uint8_t bus;
+    uint8_t device;
+    uint8_t function;
+    uint16_t vendor_id;
+    uint16_t device_id;
+    uint8_t class_code;
+    uint8_t subclass;
+    uint8_t prog_if;
+    uint8_t header_type;
 } pci_device;
 
 extern pci_device g_pci_devices[16];
 extern int g_pci_device_count;
 
-u32 pci_config_read_dword(u8 bus, u8 device, u8 function, u8 offset);
-u16 pci_config_read_word(u8 bus, u8 device, u8 function, u8 offset);
-u8 pci_config_read_byte(u8 bus, u8 device, u8 function, u8 offset);
-void pci_config_write_dword(u8 bus, u8 device, u8 function, u8 offset, u32 value);
-u32 pci_read_bar0(u8 bus, u8 device, u8 function);
+uint32_t pci_config_read_dword(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset);
+uint16_t pci_config_read_word(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset);
+uint8_t pci_config_read_byte(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset);
+void pci_config_write_dword(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset, uint32_t value);
+uint32_t pci_read_bar0(uint8_t bus, uint8_t device, uint8_t function);
 void pci_enumerate(void);
 
 #pragma GCC visibility pop

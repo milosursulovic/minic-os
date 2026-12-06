@@ -6,7 +6,7 @@ volatile vga_char* g_vga;
 int g_vga_cursor;
 
 char g_term_scrollback[TERM_SCROLLBACK_SIZE];
-u64 g_term_write_pos;
+uint64_t g_term_write_pos;
 
 static void term_scrollback_append(char c) {
     g_term_scrollback[g_term_write_pos % TERM_SCROLLBACK_SIZE] = c;
@@ -29,50 +29,50 @@ void term_scrollback_cursor_right(void) {
     term_scrollback_append((char) 0x03);
 }
 
-void outb(u16 port, u8 value) {
+void outb(uint16_t port, uint8_t value) {
     __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
 }
 
-u8 inb(u16 port) {
-    u8 value;
+uint8_t inb(uint16_t port) {
+    uint8_t value;
     __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
     return value;
 }
 
-void outw(u16 port, u16 value) {
+void outw(uint16_t port, uint16_t value) {
     __asm__ volatile("outw %0, %1" : : "a"(value), "Nd"(port));
 }
 
-u16 inw(u16 port) {
-    u16 value;
+uint16_t inw(uint16_t port) {
+    uint16_t value;
     __asm__ volatile("inw %1, %0" : "=a"(value) : "Nd"(port));
     return value;
 }
 
-void outl(u16 port, u32 value) {
+void outl(uint16_t port, uint32_t value) {
     __asm__ volatile("outl %0, %1" : : "a"(value), "Nd"(port));
 }
 
-u32 inl(u16 port) {
-    u32 value;
+uint32_t inl(uint16_t port) {
+    uint32_t value;
     __asm__ volatile("inl %1, %0" : "=a"(value) : "Nd"(port));
     return value;
 }
 
-void serial_putc(u8 c) {
+void serial_putc(uint8_t c) {
     outb(0x3F8, c);
 }
 
 void serial_print(const char* s) {
     int i = 0;
     while (s[i] != '\0') {
-        serial_putc((u8) s[i]);
+        serial_putc((uint8_t) s[i]);
         i = i + 1;
     }
 }
 
 void vga_putc(char c) {
-    g_vga[g_vga_cursor].character = (u8) c;
+    g_vga[g_vga_cursor].character = (uint8_t) c;
     g_vga[g_vga_cursor].color = 0x0F;
     g_vga_cursor = g_vga_cursor + 1;
     vga_update_cursor(g_vga_cursor);
@@ -99,14 +99,14 @@ void new_line(void) {
 
 void vga_enable_cursor(void) {
     outb(0x3D4, 0x0A);
-    outb(0x3D5, (u8) ((inb(0x3D5) & 0xC0) | 14));  // start scanline 14 - underline shape
+    outb(0x3D5, (uint8_t) ((inb(0x3D5) & 0xC0) | 14));  // start scanline 14 - underline shape
     outb(0x3D4, 0x0B);
-    outb(0x3D5, (u8) ((inb(0x3D5) & 0xE0) | 15));  // end scanline 15
+    outb(0x3D5, (uint8_t) ((inb(0x3D5) & 0xE0) | 15));  // end scanline 15
 }
 
 void vga_update_cursor(int pos) {
     outb(0x3D4, 0x0F);
-    outb(0x3D5, (u8) (pos & 0xFF));
+    outb(0x3D5, (uint8_t) (pos & 0xFF));
     outb(0x3D4, 0x0E);
-    outb(0x3D5, (u8) ((pos >> 8) & 0xFF));
+    outb(0x3D5, (uint8_t) ((pos >> 8) & 0xFF));
 }

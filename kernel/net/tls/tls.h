@@ -1,5 +1,7 @@
 #pragma once
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../tcp/tcp.h"
 #include "../../security/bignum/bignum.h"
 #include "../../security/hash/sha256.h"
@@ -16,19 +18,19 @@
 typedef struct {
     tcp_conn_t tcp;
 
-    u8 client_random[32];
-    u8 server_random[32];
+    uint8_t client_random[32];
+    uint8_t server_random[32];
 
-    u8 master_secret[48];
-    u8 client_write_mac_key[32];
-    u8 server_write_mac_key[32];
-    u8 client_write_key[16];
-    u8 server_write_key[16];
-    u8 client_round_keys[176];
-    u8 server_round_keys[176];
+    uint8_t master_secret[48];
+    uint8_t client_write_mac_key[32];
+    uint8_t server_write_mac_key[32];
+    uint8_t client_write_key[16];
+    uint8_t server_write_key[16];
+    uint8_t client_round_keys[176];
+    uint8_t server_round_keys[176];
 
-    u64 client_seq_num;
-    u64 server_seq_num;
+    uint64_t client_seq_num;
+    uint64_t server_seq_num;
 
     sha256_ctx transcript;  // running hash of every Handshake-type message, both directions
 } tls_conn_t;
@@ -39,10 +41,10 @@ typedef struct {
 // verify_data matches - a real, decisive cryptographic proof every prior
 // step (RSA encrypt, PRF/key derivation, AES-CBC, HMAC, transcript
 // hashing) was correct and interoperated with the real peer.
-bool tls_connect(u8* ip, u16 port, tls_conn_t* conn);
+bool tls_connect(uint8_t* ip, uint16_t port, tls_conn_t* conn);
 
-bool tls_send(tls_conn_t* conn, const u8* data, u16 len);
-bool tls_receive(tls_conn_t* conn, u8* buf, u16 max_len, u64 timeout_ticks, u16* len_out);
+bool tls_send(tls_conn_t* conn, const uint8_t* data, uint16_t len);
+bool tls_receive(tls_conn_t* conn, uint8_t* buf, uint16_t max_len, uint64_t timeout_ticks, uint16_t* len_out);
 void tls_close(tls_conn_t* conn);
 
 #pragma GCC visibility pop

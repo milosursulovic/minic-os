@@ -14,13 +14,13 @@ cow_entry g_cow_frames[COW_SLOTS];
 // through one of these calls could read a slot's used/frame/refcount
 // fields half-written, misjudging whether a frame is still shared and
 // free_frame()-ing one that another live process still maps.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -36,7 +36,7 @@ static int find_slot(void* frame) {
 }
 
 bool cow_track(void* frame) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int slot = find_slot(frame);
     if (slot >= 0) {
         g_cow_frames[slot].refcount = g_cow_frames[slot].refcount + 1;
@@ -59,14 +59,14 @@ bool cow_track(void* frame) {
 }
 
 bool cow_is_shared(void* frame) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     bool shared = find_slot(frame) >= 0;
     restore_interrupts(saved_flags);
     return shared;
 }
 
 bool cow_should_free(void* frame) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int slot = find_slot(frame);
     if (slot < 0) {
         restore_interrupts(saved_flags);

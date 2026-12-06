@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "dot11.h"
 #include "wpa2.h"
 
@@ -43,14 +45,14 @@ int wifi_manager_scan(wifi_network* out, int max_networks);
 // the cached scan result's `has_rsn` is set) - updates g_wifi_state as
 // it goes and returns the final state. `passphrase_len` may be 0 for
 // an open network (the passphrase is then never read).
-wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, u32 passphrase_len);
+wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, uint32_t passphrase_len);
 
 // Real netdev bridge (Phase 7) - kernel/net/netdev/netdev.c calls
 // these only while g_wifi_state == WIFI_STATE_CONNECTED. Translates a
 // plain Ethernet frame (14B header: dst/src MAC + EtherType) to/from a
 // real 802.11 QoS-Data frame with the standard 802.2 LLC/SNAP
 // EtherType encapsulation, via rtw89.h's Phase 6 CCMP send/receive.
-bool wifi_manager_send_eth(const u8* eth_frame, u32 len);
-u32 wifi_manager_receive_eth(u8* buf, u32 max_len);
+bool wifi_manager_send_eth(const uint8_t* eth_frame, uint32_t len);
+uint32_t wifi_manager_receive_eth(uint8_t* buf, uint32_t max_len);
 
 #pragma GCC visibility pop

@@ -35,7 +35,7 @@ void cmd_service(void) {
         serial_print(ok ? "service killed (auto-restart decides)" : "service kill failed (unknown or not running?)");
     } else if (streq(subcmd, "status")) {
         bool running;
-        u32 restart_count;
+        uint32_t restart_count;
         int process_index;
         if (!service_get_status(name, &running, &restart_count, &process_index)) {
             vga_print("service status failed (unknown name?)");
@@ -44,13 +44,13 @@ void cmd_service(void) {
         }
         vga_print("running=0x");
         serial_print("running=0x");
-        print_hex((u64) running);
+        print_hex((uint64_t) running);
         vga_print(" restart_count=0x");
         serial_print(" restart_count=0x");
-        print_hex((u64) restart_count);
+        print_hex((uint64_t) restart_count);
         vga_print(" process_index=0x");
         serial_print(" process_index=0x");
-        print_hex((u64) (process_index < 0 ? 0xFFFFFFFF : (u32) process_index));
+        print_hex((uint64_t) (process_index < 0 ? 0xFFFFFFFF : (uint32_t) process_index));
     } else {
         vga_print("usage: service <start|stop|restart|kill|status> <name>");
         serial_print("usage: service <start|stop|restart|kill|status> <name>");

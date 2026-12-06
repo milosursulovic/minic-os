@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 // Real network-device dispatch layer (real-hardware driver arc item
 // 5/5, Phase 7) - same shape as this arc's own kernel/fs/blockdev/
@@ -20,8 +22,8 @@
 
 #pragma GCC visibility push(hidden)
 
-bool netdev_send(const u8* eth_frame, u32 len);
-u16 netdev_receive(u8* buf, u16 max_len);
+bool netdev_send(const uint8_t* eth_frame, uint32_t len);
+uint16_t netdev_receive(uint8_t* buf, uint16_t max_len);
 
 // Real, necessary consequence of dispatching between two physically
 // different links (not in the original e1000_send/receive-only call
@@ -31,6 +33,6 @@ u16 netdev_receive(u8* buf, u16 max_len);
 // this session's real rtw89 MAC (g_rtw89_our_mac), not e1000's,  or
 // outgoing frames would claim the wrong source address. Same
 // fallback rule as netdev_send/receive: e1000's real MAC otherwise.
-void netdev_get_mac(u8* mac_out);
+void netdev_get_mac(uint8_t* mac_out);
 
 #pragma GCC visibility pop

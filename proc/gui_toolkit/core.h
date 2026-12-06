@@ -1,5 +1,7 @@
 #pragma once
-#include "../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 // Low-level primitives every other proc/gui_toolkit/*.h file builds on:
 // the raw int 0x80 syscall trampoline, a self-contained hex formatter
@@ -7,12 +9,12 @@
 // each is its own standalone-linked blob, see proc/ring3.ld), and a
 // debug-print wrapper. Split out of the former single gui_toolkit.h.
 
-static u64 gt_syscall(u64 num, u64 arg1, u64 arg2, u64 arg3) {
-    u64 result;
-    register u64 r_num __asm__("rax") = num;
-    register u64 r_arg1 __asm__("rdi") = arg1;
-    register u64 r_arg2 __asm__("rsi") = arg2;
-    register u64 r_arg3 __asm__("rdx") = arg3;
+static uint64_t gt_syscall(uint64_t num, uint64_t arg1, uint64_t arg2, uint64_t arg3) {
+    uint64_t result;
+    register uint64_t r_num __asm__("rax") = num;
+    register uint64_t r_arg1 __asm__("rdi") = arg1;
+    register uint64_t r_arg2 __asm__("rsi") = arg2;
+    register uint64_t r_arg3 __asm__("rdx") = arg3;
     __asm__ volatile("int $0x80"
                       : "+r"(r_num)
                       : "r"(r_arg1), "r"(r_arg2), "r"(r_arg3)
@@ -30,7 +32,7 @@ static u64 gt_syscall(u64 num, u64 arg1, u64 arg2, u64 arg3) {
 // above 0xF - desktop_shell's tick counts and File Manager's sizes
 // happened to stay in the 0-9 range in every case tested so far, masking
 // this until now).
-static __attribute__((unused)) int gt_format_hex(u64 value, char* out) {
+static __attribute__((unused)) int gt_format_hex(uint64_t value, char* out) {
     const char* digits = "0123456789ABCDEF";
     if (value == 0) {
         out[0] = '0';
@@ -58,12 +60,12 @@ static __attribute__((unused)) int gt_format_hex(u64 value, char* out) {
 // investigation ([[project_button_poll_crash_bug]] in project memory) -
 // wraps syscall 1 (message + one hex value, tagged with task/process
 // index kernel-side). Remove once that bug is root-caused.
-static __attribute__((unused)) void gt_debug_print(const char* msg, u64 value) {
-    gt_syscall(1, (u64) msg, value, 0);
+static __attribute__((unused)) void gt_debug_print(const char* msg, uint64_t value) {
+    gt_syscall(1, (uint64_t) msg, value, 0);
 }
 
 // Closes any handle (syscall 13) - frees the caller's handle slot and the
 // object behind it. True on success.
 static __attribute__((unused)) bool gt_handle_close(int handle) {
-    return gt_syscall(13, (u64) handle, 0, 0) == 0;
+    return gt_syscall(13, (uint64_t) handle, 0, 0) == 0;
 }

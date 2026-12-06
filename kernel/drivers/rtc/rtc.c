@@ -19,7 +19,7 @@
 #define STATUS_B_24_HOUR_MODE 0x02
 #define HOUR_PM_BIT 0x80
 
-static u8 cmos_read(u8 reg) {
+static uint8_t cmos_read(uint8_t reg) {
     outb(CMOS_INDEX_PORT, reg);
     return inb(CMOS_DATA_PORT);
 }
@@ -31,21 +31,21 @@ static u8 cmos_read(u8 reg) {
 // index-select outb() and the following inb() are two separate
 // instructions - the timer ISR preempting between them (or another task's
 // own CMOS read interleaving) would read the wrong register.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
-static u8 bcd_to_binary(u8 value) {
-    return (u8) (((value >> 4) * 10) + (value & 0x0F));
+static uint8_t bcd_to_binary(uint8_t value) {
+    return (uint8_t) (((value >> 4) * 10) + (value & 0x0F));
 }
 
-void rtc_read_time(u8* hour, u8* minute, u8* second) {
+void rtc_read_time(uint8_t* hour, uint8_t* minute, uint8_t* second) {
     // Reading mid-update returns garbage - wait for the Update-In-Progress
     // bit to clear first. Bounded, not an infinite poll, in case something
     // is genuinely wrong with the RTC.
@@ -55,17 +55,17 @@ void rtc_read_time(u8* hour, u8* minute, u8* second) {
         wait_iterations = wait_iterations + 1;
     }
 
-    u64 saved_flags = disable_interrupts();
-    u8 raw_seconds = cmos_read(CMOS_REG_SECONDS);
-    u8 raw_minutes = cmos_read(CMOS_REG_MINUTES);
-    u8 raw_hours = cmos_read(CMOS_REG_HOURS);
-    u8 status_b = cmos_read(CMOS_REG_STATUS_B);
+    uint64_t saved_flags = disable_interrupts();
+    uint8_t raw_seconds = cmos_read(CMOS_REG_SECONDS);
+    uint8_t raw_minutes = cmos_read(CMOS_REG_MINUTES);
+    uint8_t raw_hours = cmos_read(CMOS_REG_HOURS);
+    uint8_t status_b = cmos_read(CMOS_REG_STATUS_B);
     restore_interrupts(saved_flags);
 
     bool is_pm = (raw_hours & HOUR_PM_BIT) != 0;
-    u8 hour_value = (u8) (raw_hours & ~HOUR_PM_BIT);
-    u8 minute_value = raw_minutes;
-    u8 second_value = raw_seconds;
+    uint8_t hour_value = (uint8_t) (raw_hours & ~HOUR_PM_BIT);
+    uint8_t minute_value = raw_minutes;
+    uint8_t second_value = raw_seconds;
 
     if ((status_b & STATUS_B_BINARY_MODE) == 0) {  // BCD mode
         hour_value = bcd_to_binary(hour_value);
@@ -75,7 +75,7 @@ void rtc_read_time(u8* hour, u8* minute, u8* second) {
 
     if ((status_b & STATUS_B_24_HOUR_MODE) == 0) {  // 12-hour mode - convert to 24-hour
         if (is_pm && hour_value != 12) {
-            hour_value = (u8) (hour_value + 12);
+            hour_value = (uint8_t) (hour_value + 12);
         } else if (!is_pm && hour_value == 12) {
             hour_value = 0;
         }
@@ -86,23 +86,23 @@ void rtc_read_time(u8* hour, u8* minute, u8* second) {
     *second = second_value;
 }
 
-void rtc_read_date(u8* day, u8* month, u16* year) {
+void rtc_read_date(uint8_t* day, uint8_t* month, uint16_t* year) {
     int wait_iterations = 0;
     while ((cmos_read(CMOS_REG_STATUS_A) & STATUS_A_UPDATE_IN_PROGRESS) != 0
            && wait_iterations < 100000) {
         wait_iterations = wait_iterations + 1;
     }
 
-    u64 saved_flags = disable_interrupts();
-    u8 raw_day = cmos_read(CMOS_REG_DAY);
-    u8 raw_month = cmos_read(CMOS_REG_MONTH);
-    u8 raw_year = cmos_read(CMOS_REG_YEAR);
-    u8 status_b = cmos_read(CMOS_REG_STATUS_B);
+    uint64_t saved_flags = disable_interrupts();
+    uint8_t raw_day = cmos_read(CMOS_REG_DAY);
+    uint8_t raw_month = cmos_read(CMOS_REG_MONTH);
+    uint8_t raw_year = cmos_read(CMOS_REG_YEAR);
+    uint8_t status_b = cmos_read(CMOS_REG_STATUS_B);
     restore_interrupts(saved_flags);
 
-    u8 day_value = raw_day;
-    u8 month_value = raw_month;
-    u8 year_value = raw_year;
+    uint8_t day_value = raw_day;
+    uint8_t month_value = raw_month;
+    uint8_t year_value = raw_year;
 
     if ((status_b & STATUS_B_BINARY_MODE) == 0) {  // BCD mode
         day_value = bcd_to_binary(day_value);
@@ -112,5 +112,5 @@ void rtc_read_date(u8* day, u8* month, u16* year) {
 
     *day = day_value;
     *month = month_value;
-    *year = (u16) (2000 + year_value);  // no century register read - see rtc.h
+    *year = (uint16_t) (2000 + year_value);  // no century register read - see rtc.h
 }

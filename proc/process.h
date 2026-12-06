@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../kernel/mm/mmap/mmap.h"
 #include "../kernel/security/manifest/manifest.h"
 
@@ -26,20 +28,20 @@ typedef struct {
 
 typedef struct {
     bool used;
-    u64 cr3;
+    uint64_t cr3;
     int task_index;
     // Defaults to 0 (root) for every process - see kernel/syscall/syscall.c
     // syscall 49 (sys_setuid), a real but deliberately unhardened test/demo
     // primitive for now (any process can change its own uid arbitrarily).
     // Real per-file enforcement lives in proc/ipc/file/file.c.
-    u8 uid;
+    uint8_t uid;
     // Real Threads (syscall 71 thread_create) share this process's own cr3
     // instead of getting a freshly cloned address space - each one still
     // needs its own private stack page though, so these track where the
     // main thread's stack sits and where to place the next thread's,
     // never overlapping. See object.h's OBJ_THREAD.
-    u64 main_stack_vaddr;
-    u64 next_thread_stack_vaddr;
+    uint64_t main_stack_vaddr;
+    uint64_t next_thread_stack_vaddr;
     env_var env[ENV_MAX_VARS];
     mem_region regions[MEM_MAX_REGIONS];  // Memory.map regions - see kernel/mm/mmap/mmap.h
 } process;
@@ -59,7 +61,7 @@ void process_entry_trampoline(void);
 // this manifest instead of the default one; NULL = default. Whatever the
 // spawning process's own sandbox policies are, the child inherits copies
 // of them too - and if any policy can't be granted, nothing runs (-1).
-int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vaddr, bool sandboxed,
+int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr, uint64_t stack_vaddr, bool sandboxed,
                   const app_manifest* manifest);
 // Frees every handle the process holds and the objects behind them
 // (including sandbox policies) - process exit, and aborted spawns/forks.
@@ -70,19 +72,19 @@ void process_release_handles(int process_index);
 // released. If the caller is one of its threads it must yield() right
 // after and never return to ring3.
 void process_terminate(int process_index);
-int spawn_process_from_path(const char* path, u64 load_vaddr, u64 stack_vaddr);
+int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stack_vaddr);
 
 // Replaces child's whole environment with a copy of parent's (parent < 0
 // = no parent process, e.g. spawned by the kernel itself: empty env).
 void env_inherit(int child_process, int parent_process);
 // Copies key's value into out (NUL-terminated); returns its length, or
 // -1 if unset or it doesn't fit in out_len.
-int env_get(int process_index, const char* key, char* out, u32 out_len);
+int env_get(int process_index, const char* key, char* out, uint32_t out_len);
 // value == NULL unsets key. False on a malformed key (empty, contains '=',
 // too long), an over-long value, or a full table.
 bool env_set(int process_index, const char* key, const char* value);
 // Writes the index-th set variable as "KEY=VALUE" into out; returns its
 // length, or -1 past the last one / if it doesn't fit.
-int env_entry(int process_index, int index, char* out, u32 out_len);
+int env_entry(int process_index, int index, char* out, uint32_t out_len);
 
 #pragma GCC visibility pop

@@ -56,7 +56,7 @@
 #define TLS_MAX_RECORD_LEN 1200
 #define TLS_RECORD_BUF_LEN (5 + TLS_MAX_RECORD_LEN + 96)
 
-static bool bytes_equal(const u8* a, const u8* b, int len) {
+static bool bytes_equal(const uint8_t* a, const uint8_t* b, int len) {
     int i = 0;
     while (i < len) {
         if (a[i] != b[i]) {
@@ -67,20 +67,20 @@ static bool bytes_equal(const u8* a, const u8* b, int len) {
     return true;
 }
 
-static u8 random_byte(void) {
-    static u32 cache = 0;
+static uint8_t random_byte(void) {
+    static uint32_t cache = 0;
     static int cache_bytes_left = 0;
     if (cache_bytes_left == 0) {
         cache = rand_next();
         cache_bytes_left = 4;
     }
-    u8 b = (u8) (cache & 0xFF);
+    uint8_t b = (uint8_t) (cache & 0xFF);
     cache = cache >> 8;
     cache_bytes_left = cache_bytes_left - 1;
     return b;
 }
 
-static void fill_random(u8* out, int len) {
+static void fill_random(uint8_t* out, int len) {
     int i = 0;
     while (i < len) {
         out[i] = random_byte();
@@ -106,13 +106,13 @@ static void sha256_ctx_copy(sha256_ctx* dst, const sha256_ctx* src) {
 // RFC 5246 5.: P_hash(secret,seed) = HMAC(A(1)+seed) || HMAC(A(2)+seed) || ...,
 // A(0) = seed, A(i) = HMAC(secret, A(i-1)). `label` is concatenated in
 // front of `seed_data` to form the actual PRF seed.
-static void tls_prf(const u8* secret, int secret_len, const char* label,
-                     const u8* seed_data, int seed_data_len, u8* out, int out_len) {
-    u8 seed[128];
+static void tls_prf(const uint8_t* secret, int secret_len, const char* label,
+                     const uint8_t* seed_data, int seed_data_len, uint8_t* out, int out_len) {
+    uint8_t seed[128];
     int seed_len = 0;
     int i = 0;
     while (label[i] != '\0') {
-        seed[seed_len] = (u8) label[i];
+        seed[seed_len] = (uint8_t) label[i];
         seed_len = seed_len + 1;
         i = i + 1;
     }
@@ -123,12 +123,12 @@ static void tls_prf(const u8* secret, int secret_len, const char* label,
         i = i + 1;
     }
 
-    u8 a[32];
-    hmac_sha256(secret, (u32) secret_len, seed, (u32) seed_len, a);
+    uint8_t a[32];
+    hmac_sha256(secret, (uint32_t) secret_len, seed, (uint32_t) seed_len, a);
 
     int produced = 0;
     while (produced < out_len) {
-        u8 input[32 + 128];
+        uint8_t input[32 + 128];
         int input_len = 0;
         int j = 0;
         while (j < 32) {
@@ -142,8 +142,8 @@ static void tls_prf(const u8* secret, int secret_len, const char* label,
             input_len = input_len + 1;
             j = j + 1;
         }
-        u8 hmac_out[32];
-        hmac_sha256(secret, (u32) secret_len, input, (u32) input_len, hmac_out);
+        uint8_t hmac_out[32];
+        hmac_sha256(secret, (uint32_t) secret_len, input, (uint32_t) input_len, hmac_out);
 
         int copy_len = 32;
         if (produced + copy_len > out_len) {
@@ -156,8 +156,8 @@ static void tls_prf(const u8* secret, int secret_len, const char* label,
         }
         produced = produced + copy_len;
 
-        u8 next_a[32];
-        hmac_sha256(secret, (u32) secret_len, a, 32, next_a);
+        uint8_t next_a[32];
+        hmac_sha256(secret, (uint32_t) secret_len, a, 32, next_a);
         j = 0;
         while (j < 32) {
             a[j] = next_a[j];
@@ -166,29 +166,29 @@ static void tls_prf(const u8* secret, int secret_len, const char* label,
     }
 }
 
-static bool tcp_read_exact(tcp_conn_t* tcp, u8* buf, u16 len, u64 timeout_ticks) {
-    u16 got = 0;
-    u64 deadline = g_tick_count + timeout_ticks;
+static bool tcp_read_exact(tcp_conn_t* tcp, uint8_t* buf, uint16_t len, uint64_t timeout_ticks) {
+    uint16_t got = 0;
+    uint64_t deadline = g_tick_count + timeout_ticks;
     while (got < len) {
-        u64 remaining = (deadline > g_tick_count) ? (deadline - g_tick_count) : 0;
+        uint64_t remaining = (deadline > g_tick_count) ? (deadline - g_tick_count) : 0;
         if (remaining == 0) {
             return false;
         }
-        u16 chunk;
-        if (!tcp_stream_receive(tcp, &buf[got], (u16) (len - got), remaining, &chunk)) {
+        uint16_t chunk;
+        if (!tcp_stream_receive(tcp, &buf[got], (uint16_t) (len - got), remaining, &chunk)) {
             return false;
         }
-        got = (u16) (got + chunk);
+        got = (uint16_t) (got + chunk);
     }
     return true;
 }
 
-static bool tls_read_record(tls_conn_t* conn, u8* type_out, u8* payload_buf, u16 max_payload_len, u16* payload_len_out) {
-    u8 header[5];
+static bool tls_read_record(tls_conn_t* conn, uint8_t* type_out, uint8_t* payload_buf, uint16_t max_payload_len, uint16_t* payload_len_out) {
+    uint8_t header[5];
     if (!tcp_read_exact(&conn->tcp, header, 5, TLS_TIMEOUT_TICKS)) {
         return false;
     }
-    u16 length = (u16) ((((u16) header[3]) << 8) | (u16) header[4]);
+    uint16_t length = (uint16_t) ((((uint16_t) header[3]) << 8) | (uint16_t) header[4]);
     if (length > max_payload_len) {
         return false;
     }
@@ -203,34 +203,34 @@ static bool tls_read_record(tls_conn_t* conn, u8* type_out, u8* payload_buf, u16
 // Frames+sends `data` as one record. Used for genuinely plaintext handshake
 // messages (ClientHello, ClientKeyExchange) AND for already-encrypted
 // fragments (post-ChangeCipherSpec) - framing itself never changes.
-static bool tls_send_record(tls_conn_t* conn, u8 content_type, const u8* data, u16 len) {
-    u8 record[TLS_RECORD_BUF_LEN];
+static bool tls_send_record(tls_conn_t* conn, uint8_t content_type, const uint8_t* data, uint16_t len) {
+    uint8_t record[TLS_RECORD_BUF_LEN];
     record[0] = content_type;
     record[1] = 0x03;
     record[2] = 0x03;
-    record[3] = (u8) (len >> 8);
-    record[4] = (u8) (len & 0xFF);
+    record[3] = (uint8_t) (len >> 8);
+    record[4] = (uint8_t) (len & 0xFF);
     int i = 0;
     while (i < (int) len) {
         record[5 + i] = data[i];
         i = i + 1;
     }
-    return tcp_stream_send(&conn->tcp, record, (u16) (5 + len));
+    return tcp_stream_send(&conn->tcp, record, (uint16_t) (5 + len));
 }
 
-static void generate_iv(u8 iv[16]) {
+static void generate_iv(uint8_t iv[16]) {
     fill_random(iv, 16);
 }
 
 // RFC 5246 6.2.3.1 - MAC-then-encrypt: MAC = HMAC(mac_key, seq_num(8) ||
 // type(1) || version(2) || length(2) || content).
-static void compute_record_mac(const u8 mac_key[32], u64 seq_num, u8 content_type,
-                                u16 content_len, const u8* content, u8 mac_out[32]) {
-    u8 mac_input[13 + TLS_MAX_RECORD_LEN];
+static void compute_record_mac(const uint8_t mac_key[32], uint64_t seq_num, uint8_t content_type,
+                                uint16_t content_len, const uint8_t* content, uint8_t mac_out[32]) {
+    uint8_t mac_input[13 + TLS_MAX_RECORD_LEN];
     int p = 0;
     int i = 7;
     while (i >= 0) {
-        mac_input[p] = (u8) ((seq_num >> (i * 8)) & 0xFF);
+        mac_input[p] = (uint8_t) ((seq_num >> (i * 8)) & 0xFF);
         p = p + 1;
         i = i - 1;
     }
@@ -240,9 +240,9 @@ static void compute_record_mac(const u8 mac_key[32], u64 seq_num, u8 content_typ
     p = p + 1;
     mac_input[p] = 0x03;
     p = p + 1;
-    mac_input[p] = (u8) (content_len >> 8);
+    mac_input[p] = (uint8_t) (content_len >> 8);
     p = p + 1;
-    mac_input[p] = (u8) (content_len & 0xFF);
+    mac_input[p] = (uint8_t) (content_len & 0xFF);
     p = p + 1;
     i = 0;
     while (i < (int) content_len) {
@@ -250,14 +250,14 @@ static void compute_record_mac(const u8 mac_key[32], u64 seq_num, u8 content_typ
         i = i + 1;
     }
     p = p + content_len;
-    hmac_sha256(mac_key, 32, mac_input, (u32) p, mac_out);
+    hmac_sha256(mac_key, 32, mac_input, (uint32_t) p, mac_out);
 }
 
-static bool send_encrypted_record(tls_conn_t* conn, u8 content_type, const u8* content, u16 content_len) {
-    u8 mac[32];
+static bool send_encrypted_record(tls_conn_t* conn, uint8_t content_type, const uint8_t* content, uint16_t content_len) {
+    uint8_t mac[32];
     compute_record_mac(conn->client_write_mac_key, conn->client_seq_num, content_type, content_len, content, mac);
 
-    u8 plain[TLS_MAX_RECORD_LEN + 32];
+    uint8_t plain[TLS_MAX_RECORD_LEN + 32];
     int i = 0;
     while (i < (int) content_len) {
         plain[i] = content[i];
@@ -270,17 +270,17 @@ static bool send_encrypted_record(tls_conn_t* conn, u8 content_type, const u8* c
     }
     int plain_len = content_len + 32;
 
-    u8 iv[16];
+    uint8_t iv[16];
     generate_iv(iv);
 
-    u8 ciphertext[TLS_MAX_RECORD_LEN + 64];
+    uint8_t ciphertext[TLS_MAX_RECORD_LEN + 64];
     int cipher_len = aes128_cbc_encrypt_tls(conn->client_round_keys, iv, plain, plain_len,
                                              ciphertext, (int) sizeof(ciphertext));
     if (cipher_len < 0) {
         return false;
     }
 
-    u8 fragment[16 + TLS_MAX_RECORD_LEN + 64];
+    uint8_t fragment[16 + TLS_MAX_RECORD_LEN + 64];
     i = 0;
     while (i < 16) {
         fragment[i] = iv[i];
@@ -293,34 +293,34 @@ static bool send_encrypted_record(tls_conn_t* conn, u8 content_type, const u8* c
     }
 
     conn->client_seq_num = conn->client_seq_num + 1;
-    return tls_send_record(conn, content_type, fragment, (u16) (16 + cipher_len));
+    return tls_send_record(conn, content_type, fragment, (uint16_t) (16 + cipher_len));
 }
 
-static bool receive_encrypted_record(tls_conn_t* conn, u8* type_out, u8* content_out,
-                                      u16 max_content_len, u16* content_len_out) {
-    u8 raw[16 + TLS_MAX_RECORD_LEN + 64];
-    u16 raw_len;
-    if (!tls_read_record(conn, type_out, raw, (u16) sizeof(raw), &raw_len)) {
+static bool receive_encrypted_record(tls_conn_t* conn, uint8_t* type_out, uint8_t* content_out,
+                                      uint16_t max_content_len, uint16_t* content_len_out) {
+    uint8_t raw[16 + TLS_MAX_RECORD_LEN + 64];
+    uint16_t raw_len;
+    if (!tls_read_record(conn, type_out, raw, (uint16_t) sizeof(raw), &raw_len)) {
         return false;
     }
     if (raw_len < 32) {  // need at least a 16-byte IV + one 16-byte AES block
         return false;
     }
-    u8* iv = &raw[0];
-    u8* ciphertext = &raw[16];
+    uint8_t* iv = &raw[0];
+    uint8_t* ciphertext = &raw[16];
     int ciphertext_len = raw_len - 16;
 
-    u8 decrypted[TLS_MAX_RECORD_LEN + 64];
+    uint8_t decrypted[TLS_MAX_RECORD_LEN + 64];
     int plain_len = aes128_cbc_decrypt_tls(conn->server_round_keys, iv, ciphertext, ciphertext_len, decrypted);
     if (plain_len < 32) {
         return false;  // must at least contain the 32-byte HMAC-SHA256 MAC
     }
     int content_len = plain_len - 32;
-    const u8* mac_received = &decrypted[content_len];
+    const uint8_t* mac_received = &decrypted[content_len];
 
-    u8 mac_expected[32];
+    uint8_t mac_expected[32];
     compute_record_mac(conn->server_write_mac_key, conn->server_seq_num, *type_out,
-                        (u16) content_len, decrypted, mac_expected);
+                        (uint16_t) content_len, decrypted, mac_expected);
     if (!bytes_equal(mac_received, mac_expected, 32)) {
         return false;
     }
@@ -334,14 +334,14 @@ static bool receive_encrypted_record(tls_conn_t* conn, u8* type_out, u8* content
         content_out[i] = decrypted[i];
         i = i + 1;
     }
-    *content_len_out = (u16) content_len;
+    *content_len_out = (uint16_t) content_len;
     return true;
 }
 
 static bool send_client_hello(tls_conn_t* conn) {
     fill_random(conn->client_random, 32);
 
-    u8 body[64];
+    uint8_t body[64];
     int p = 0;
     body[p] = 0x03; p = p + 1;
     body[p] = 0x03; p = p + 1;
@@ -378,19 +378,19 @@ static bool send_client_hello(tls_conn_t* conn) {
     body[p] = 0x04; p = p + 1;  // hash = sha256
     body[p] = 0x01; p = p + 1;  // signature = rsa
 
-    u16 body_len = (u16) p;
+    uint16_t body_len = (uint16_t) p;
 
-    u8 msg[4 + 64];
+    uint8_t msg[4 + 64];
     msg[0] = TLS_HANDSHAKE_CLIENT_HELLO;
-    msg[1] = (u8) (body_len >> 16);
-    msg[2] = (u8) (body_len >> 8);
-    msg[3] = (u8) (body_len & 0xFF);
+    msg[1] = (uint8_t) (body_len >> 16);
+    msg[2] = (uint8_t) (body_len >> 8);
+    msg[3] = (uint8_t) (body_len & 0xFF);
     i = 0;
     while (i < body_len) {
         msg[4 + i] = body[i];
         i = i + 1;
     }
-    u16 msg_len = (u16) (4 + body_len);
+    uint16_t msg_len = (uint16_t) (4 + body_len);
 
     sha256_update(&conn->transcript, msg, msg_len);
     return tls_send_record(conn, TLS_CONTENT_HANDSHAKE, msg, msg_len);
@@ -398,14 +398,14 @@ static bool send_client_hello(tls_conn_t* conn) {
 
 // Reads Handshake-type records until ServerHelloDone, extracting
 // server_random and (from the leaf certificate) the RSA public key.
-static bool receive_server_flight(tls_conn_t* conn, bignum_t* server_modulus, u32* server_exponent) {
+static bool receive_server_flight(tls_conn_t* conn, bignum_t* server_modulus, uint32_t* server_exponent) {
     bool got_done = false;
     bool got_cert = false;
-    u8 record_buf[TLS_MAX_RECORD_LEN];
+    uint8_t record_buf[TLS_MAX_RECORD_LEN];
 
     while (!got_done) {
-        u8 type;
-        u16 len;
+        uint8_t type;
+        uint16_t len;
         if (!tls_read_record(conn, &type, record_buf, TLS_MAX_RECORD_LEN, &len)) {
             return false;
         }
@@ -417,7 +417,7 @@ static bool receive_server_flight(tls_conn_t* conn, bignum_t* server_modulus, u3
             if (offset + 4 > (int) len) {
                 return false;
             }
-            u8 hs_type = record_buf[offset];
+            uint8_t hs_type = record_buf[offset];
             int hs_len = (((int) record_buf[offset + 1]) << 16)
                 | (((int) record_buf[offset + 2]) << 8)
                 | (int) record_buf[offset + 3];
@@ -425,7 +425,7 @@ static bool receive_server_flight(tls_conn_t* conn, bignum_t* server_modulus, u3
             if (offset + hs_total > (int) len) {
                 return false;
             }
-            sha256_update(&conn->transcript, &record_buf[offset], (u32) hs_total);
+            sha256_update(&conn->transcript, &record_buf[offset], (uint32_t) hs_total);
 
             if (hs_type == TLS_HANDSHAKE_SERVER_HELLO) {
                 int body_off = offset + 4;
@@ -439,7 +439,7 @@ static bool receive_server_flight(tls_conn_t* conn, bignum_t* server_modulus, u3
                 int first_cert_len = (((int) record_buf[body_off + 3]) << 16)
                     | (((int) record_buf[body_off + 4]) << 8)
                     | (int) record_buf[body_off + 5];
-                const u8* cert_der = &record_buf[body_off + 6];
+                const uint8_t* cert_der = &record_buf[body_off + 6];
                 if (!x509_extract_rsa_pubkey(cert_der, first_cert_len, server_modulus, server_exponent)) {
                     return false;
                 }
@@ -454,20 +454,20 @@ static bool receive_server_flight(tls_conn_t* conn, bignum_t* server_modulus, u3
 }
 
 static bool send_client_key_exchange(tls_conn_t* conn, const bignum_t* server_modulus,
-                                      u32 server_exponent, const u8 pre_master_secret[48]) {
+                                      uint32_t server_exponent, const uint8_t pre_master_secret[48]) {
     int modulus_len = (bignum_bit_length(server_modulus) + 7) / 8;
     if (modulus_len < 3 + 48 + 8 || modulus_len > 512) {
         return false;  // too small for PKCS#1 v1.5 padding, or beyond bignum's 4096-bit capacity
     }
 
     // PKCS#1 v1.5: 0x00 0x02 <nonzero random padding> 0x00 <pre_master_secret>
-    u8 block[512];
+    uint8_t block[512];
     block[0] = 0x00;
     block[1] = 0x02;
     int ps_len = modulus_len - 3 - 48;
     int i = 0;
     while (i < ps_len) {
-        u8 b;
+        uint8_t b;
         do {
             b = random_byte();
         } while (b == 0);
@@ -486,37 +486,37 @@ static bool send_client_key_exchange(tls_conn_t* conn, const bignum_t* server_mo
     bignum_set_u32(&exponent_bn, server_exponent);
     bignum_modexp(&result, &base, &exponent_bn, server_modulus);
 
-    u8 ciphertext[512];
+    uint8_t ciphertext[512];
     bignum_to_bytes_be(&result, ciphertext, modulus_len);
 
-    u8 body[2 + 512];
-    body[0] = (u8) (modulus_len >> 8);
-    body[1] = (u8) (modulus_len & 0xFF);
+    uint8_t body[2 + 512];
+    body[0] = (uint8_t) (modulus_len >> 8);
+    body[1] = (uint8_t) (modulus_len & 0xFF);
     i = 0;
     while (i < modulus_len) {
         body[2 + i] = ciphertext[i];
         i = i + 1;
     }
-    u16 body_len = (u16) (2 + modulus_len);
+    uint16_t body_len = (uint16_t) (2 + modulus_len);
 
-    u8 msg[4 + 2 + 512];
+    uint8_t msg[4 + 2 + 512];
     msg[0] = TLS_HANDSHAKE_CLIENT_KEY_EXCHANGE;
-    msg[1] = (u8) (body_len >> 16);
-    msg[2] = (u8) (body_len >> 8);
-    msg[3] = (u8) (body_len & 0xFF);
+    msg[1] = (uint8_t) (body_len >> 16);
+    msg[2] = (uint8_t) (body_len >> 8);
+    msg[3] = (uint8_t) (body_len & 0xFF);
     i = 0;
     while (i < body_len) {
         msg[4 + i] = body[i];
         i = i + 1;
     }
-    u16 msg_len = (u16) (4 + body_len);
+    uint16_t msg_len = (uint16_t) (4 + body_len);
 
     sha256_update(&conn->transcript, msg, msg_len);
     return tls_send_record(conn, TLS_CONTENT_HANDSHAKE, msg, msg_len);
 }
 
-static void derive_keys(tls_conn_t* conn, const u8 pre_master_secret[48]) {
-    u8 seed_master[64];
+static void derive_keys(tls_conn_t* conn, const uint8_t pre_master_secret[48]) {
+    uint8_t seed_master[64];
     int i = 0;
     while (i < 32) {
         seed_master[i] = conn->client_random[i];
@@ -528,7 +528,7 @@ static void derive_keys(tls_conn_t* conn, const u8 pre_master_secret[48]) {
     }
     tls_prf(pre_master_secret, 48, "master secret", seed_master, 64, conn->master_secret, 48);
 
-    u8 seed_keys[64];
+    uint8_t seed_keys[64];
     i = 0;
     while (i < 32) {
         seed_keys[i] = conn->server_random[i];
@@ -538,7 +538,7 @@ static void derive_keys(tls_conn_t* conn, const u8 pre_master_secret[48]) {
         seed_keys[i] = conn->client_random[i - 32];
         i = i + 1;
     }
-    u8 key_block[96];
+    uint8_t key_block[96];
     tls_prf(conn->master_secret, 48, "key expansion", seed_keys, 64, key_block, 96);
 
     i = 0;
@@ -567,20 +567,20 @@ static void derive_keys(tls_conn_t* conn, const u8 pre_master_secret[48]) {
 }
 
 static bool send_change_cipher_spec(tls_conn_t* conn) {
-    u8 payload = 0x01;
+    uint8_t payload = 0x01;
     return tls_send_record(conn, TLS_CONTENT_CHANGE_CIPHER_SPEC, &payload, 1);
 }
 
 static bool send_finished(tls_conn_t* conn) {
     sha256_ctx snapshot;
     sha256_ctx_copy(&snapshot, &conn->transcript);
-    u8 transcript_hash[32];
+    uint8_t transcript_hash[32];
     sha256_final(&snapshot, transcript_hash);
 
-    u8 verify_data[12];
+    uint8_t verify_data[12];
     tls_prf(conn->master_secret, 48, "client finished", transcript_hash, 32, verify_data, 12);
 
-    u8 msg[16];
+    uint8_t msg[16];
     msg[0] = TLS_HANDSHAKE_FINISHED;
     msg[1] = 0x00;
     msg[2] = 0x00;
@@ -596,9 +596,9 @@ static bool send_finished(tls_conn_t* conn) {
 }
 
 static bool receive_server_change_cipher_spec_and_finished(tls_conn_t* conn) {
-    u8 type;
-    u8 payload[8];
-    u16 len;
+    uint8_t type;
+    uint8_t payload[8];
+    uint16_t len;
     if (!tls_read_record(conn, &type, payload, sizeof(payload), &len)) {
         return false;
     }
@@ -610,13 +610,13 @@ static bool receive_server_change_cipher_spec_and_finished(tls_conn_t* conn) {
     // the CLIENT's own Finished message (already fed in by send_finished()).
     sha256_ctx snapshot;
     sha256_ctx_copy(&snapshot, &conn->transcript);
-    u8 transcript_hash[32];
+    uint8_t transcript_hash[32];
     sha256_final(&snapshot, transcript_hash);
-    u8 expected_verify_data[12];
+    uint8_t expected_verify_data[12];
     tls_prf(conn->master_secret, 48, "server finished", transcript_hash, 32, expected_verify_data, 12);
 
-    u8 content[64];
-    u16 content_len;
+    uint8_t content[64];
+    uint16_t content_len;
     if (!receive_encrypted_record(conn, &type, content, sizeof(content), &content_len)) {
         return false;
     }
@@ -629,7 +629,7 @@ static bool receive_server_change_cipher_spec_and_finished(tls_conn_t* conn) {
     return bytes_equal(&content[4], expected_verify_data, 12);
 }
 
-bool tls_connect(u8* ip, u16 port, tls_conn_t* conn) {
+bool tls_connect(uint8_t* ip, uint16_t port, tls_conn_t* conn) {
     if (!tcp_stream_open(ip, port, &conn->tcp)) {
         return false;
     }
@@ -643,13 +643,13 @@ bool tls_connect(u8* ip, u16 port, tls_conn_t* conn) {
     }
 
     bignum_t server_modulus;
-    u32 server_exponent;
+    uint32_t server_exponent;
     if (!receive_server_flight(conn, &server_modulus, &server_exponent)) {
         tcp_stream_close(&conn->tcp);
         return false;
     }
 
-    u8 pre_master_secret[48];
+    uint8_t pre_master_secret[48];
     pre_master_secret[0] = 0x03;
     pre_master_secret[1] = 0x03;
     fill_random(&pre_master_secret[2], 46);
@@ -677,18 +677,18 @@ bool tls_connect(u8* ip, u16 port, tls_conn_t* conn) {
     return true;
 }
 
-bool tls_send(tls_conn_t* conn, const u8* data, u16 len) {
+bool tls_send(tls_conn_t* conn, const uint8_t* data, uint16_t len) {
     if (len > TLS_MAX_RECORD_LEN) {
         return false;
     }
     return send_encrypted_record(conn, TLS_CONTENT_APPLICATION_DATA, data, len);
 }
 
-bool tls_receive(tls_conn_t* conn, u8* buf, u16 max_len, u64 timeout_ticks, u16* len_out) {
-    u64 deadline = g_tick_count + timeout_ticks;
+bool tls_receive(tls_conn_t* conn, uint8_t* buf, uint16_t max_len, uint64_t timeout_ticks, uint16_t* len_out) {
+    uint64_t deadline = g_tick_count + timeout_ticks;
     while (g_tick_count < deadline) {
-        u8 type;
-        u16 content_len;
+        uint8_t type;
+        uint16_t content_len;
         if (receive_encrypted_record(conn, &type, buf, max_len, &content_len)) {
             if (type == TLS_CONTENT_APPLICATION_DATA) {
                 *len_out = content_len;

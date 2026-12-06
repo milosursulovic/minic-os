@@ -13,9 +13,9 @@
 
 typedef struct {
     int window_id;
-    u32 x, y;
+    uint32_t x, y;
     char* text;
-    u32 fg_color, bg_color;
+    uint32_t fg_color, bg_color;
 } label;
 
 static __attribute__((unused)) void label_draw(label* self) {
@@ -26,11 +26,11 @@ static __attribute__((unused)) void label_draw(label* self) {
     args.fg_color = self->fg_color;
     args.bg_color = self->bg_color;
     args.text = self->text;
-    gt_syscall(32, (u64) &args, 0, 0);
+    gt_syscall(32, (uint64_t) &args, 0, 0);
 }
 
-static __attribute__((unused)) void label_init(label* self, int window_id, u32 x, u32 y,
-                         char* text, u32 fg_color, u32 bg_color) {
+static __attribute__((unused)) void label_init(label* self, int window_id, uint32_t x, uint32_t y,
+                         char* text, uint32_t fg_color, uint32_t bg_color) {
     self->window_id = window_id;
     self->x = x;
     self->y = y;

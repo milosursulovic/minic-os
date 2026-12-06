@@ -14,17 +14,17 @@
 #include "../blockdev/blockdev.h"
 #include "../../lib/strings.h"
 
-static const u32 SUPERBLOCK_LBA = 500;
-static const u32 ROOT_LBA = 501;
-static const u32 DATA_START_LBA = 502;
-static const u32 MAX_FILES = 16;
-static const u32 MAX_PATH_DEPTH = 8;
-static const u32 MINIFS_MAGIC = 0x3153464D;  // "MFS1"
+static const uint32_t SUPERBLOCK_LBA = 500;
+static const uint32_t ROOT_LBA = 501;
+static const uint32_t DATA_START_LBA = 502;
+static const uint32_t MAX_FILES = 16;
+static const uint32_t MAX_PATH_DEPTH = 8;
+static const uint32_t MINIFS_MAGIC = 0x3153464D;  // "MFS1"
 
 typedef struct {
-    u32 magic;
-    u32 file_count;
-    u32 next_free_lba;
+    uint32_t magic;
+    uint32_t file_count;
+    uint32_t next_free_lba;
 } superblock;
 
 // Exactly 32 bytes so 16 entries exactly fill one 512-byte sector:
@@ -39,15 +39,15 @@ typedef struct {
 // real backward-compatibility constraint, not just a default.
 typedef struct {
     char name[20];
-    u32 start_lba;    // file: first data sector. directory: its own directory sector.
-    u32 size_bytes;    // file: byte length. directory: unused (0).
+    uint32_t start_lba;    // file: first data sector. directory: its own directory sector.
+    uint32_t size_bytes;    // file: byte length. directory: unused (0).
     bool used;
     bool is_dir;
-    u8 owner_uid;
-    u8 mode;
+    uint8_t owner_uid;
+    uint8_t mode;
 } dir_entry;
 
-static u32 sectors_for(u32 bytes) {
+static uint32_t sectors_for(uint32_t bytes) {
     return (bytes + 511) / 512;
 }
 
@@ -66,7 +66,7 @@ void copy_name(char* dst, const char* src) {
 // Writes superblock + zeroed root directory; old data/subdirectory
 // sectors are left in place but unreachable.
 bool mkfs(void) {
-    u8 sb_buf[512];
+    uint8_t sb_buf[512];
     int i = 0;
     while (i < 512) {
         sb_buf[i] = 0;
@@ -80,7 +80,7 @@ bool mkfs(void) {
         return false;
     }
 
-    u8 dir_buf[512];
+    uint8_t dir_buf[512];
     i = 0;
     while (i < 512) {
         dir_buf[i] = 0;
@@ -127,16 +127,16 @@ static int split_path(const char* path, char components[][20]) {
 // final component. A bare name with no '/' (every existing flat caller -
 // "file0.mfs", "testprog.bin", etc.) resolves straight to the root
 // directory - fully backward compatible.
-static bool resolve_parent_dir(const char* path, u32* parent_lba_out, char* last_component_out) {
+static bool resolve_parent_dir(const char* path, uint32_t* parent_lba_out, char* last_component_out) {
     char components[MAX_PATH_DEPTH][20];
     int count = split_path(path, components);
     if (count == 0) {
         return false;
     }
-    u32 current_lba = ROOT_LBA;
+    uint32_t current_lba = ROOT_LBA;
     int i = 0;
     while (i < count - 1) {
-        u8 dir_buf[512];
+        uint8_t dir_buf[512];
         if (!blockdev_read_sector(BLOCKDEV_SYSTEM, current_lba, dir_buf)) {
             return false;
         }
@@ -156,13 +156,13 @@ static bool resolve_parent_dir(const char* path, u32* parent_lba_out, char* last
 // Walks EVERY component (including the last) as a directory - used for
 // listing, since fs_list_entry lists an arbitrary directory's own
 // contents, not just root's. Empty path resolves to root.
-static bool resolve_dir(const char* path, u32* dir_lba_out) {
+static bool resolve_dir(const char* path, uint32_t* dir_lba_out) {
     char components[MAX_PATH_DEPTH][20];
     int count = split_path(path, components);
-    u32 current_lba = ROOT_LBA;
+    uint32_t current_lba = ROOT_LBA;
     int i = 0;
     while (i < count) {
-        u8 dir_buf[512];
+        uint8_t dir_buf[512];
         if (!blockdev_read_sector(BLOCKDEV_SYSTEM, current_lba, dir_buf)) {
             return false;
         }
@@ -178,8 +178,8 @@ static bool resolve_dir(const char* path, u32* dir_lba_out) {
     return true;
 }
 
-static bool alloc_lba(u32 sector_count, u32* lba_out) {
-    u8 sb_buf[512];
+static bool alloc_lba(uint32_t sector_count, uint32_t* lba_out) {
+    uint8_t sb_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, SUPERBLOCK_LBA, sb_buf)) {
         return false;
     }
@@ -199,23 +199,23 @@ static bool alloc_lba(u32 sector_count, u32* lba_out) {
 }
 
 static bool bump_file_count(int delta) {
-    u8 sb_buf[512];
+    uint8_t sb_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, SUPERBLOCK_LBA, sb_buf)) {
         return false;
     }
     superblock* sb = (superblock*) &sb_buf[0];
-    sb->file_count = (u32) ((int) sb->file_count + delta);
+    sb->file_count = (uint32_t) ((int) sb->file_count + delta);
     return blockdev_write_sector(BLOCKDEV_SYSTEM, SUPERBLOCK_LBA, sb_buf);
 }
 
 // No create/open/write/close split; fails if the name already exists.
-bool fs_write_file(const char* path, u8* data, u32 len) {
-    u32 parent_lba;
+bool fs_write_file(const char* path, uint8_t* data, uint32_t len) {
+    uint32_t parent_lba;
     char name[20];
     if (!resolve_parent_dir(path, &parent_lba, name)) {
         return false;
     }
-    u8 dir_buf[512];
+    uint8_t dir_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, parent_lba, dir_buf)) {
         return false;
     }
@@ -236,19 +236,19 @@ bool fs_write_file(const char* path, u8* data, u32 len) {
         return false;
     }
 
-    u32 sector_count = sectors_for(len);
-    u32 start_lba;
+    uint32_t sector_count = sectors_for(len);
+    uint32_t start_lba;
     if (!alloc_lba(sector_count, &start_lba)) {
         return false;
     }
 
-    u8 sector_buf[512];
-    u32 written = 0;
-    u32 s = 0;
+    uint8_t sector_buf[512];
+    uint32_t written = 0;
+    uint32_t s = 0;
     while (s < sector_count) {
         int b = 0;
         while (b < 512) {
-            u32 offset = written + (u32) b;
+            uint32_t offset = written + (uint32_t) b;
             if (offset < len) {
                 sector_buf[b] = data[offset];
             } else {
@@ -277,12 +277,12 @@ bool fs_write_file(const char* path, u8* data, u32 len) {
 }
 
 bool fs_create_dir(const char* path) {
-    u32 parent_lba;
+    uint32_t parent_lba;
     char name[20];
     if (!resolve_parent_dir(path, &parent_lba, name)) {
         return false;
     }
-    u8 dir_buf[512];
+    uint8_t dir_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, parent_lba, dir_buf)) {
         return false;
     }
@@ -303,11 +303,11 @@ bool fs_create_dir(const char* path) {
         return false;
     }
 
-    u32 new_dir_lba;
+    uint32_t new_dir_lba;
     if (!alloc_lba(1, &new_dir_lba)) {
         return false;
     }
-    u8 zero_buf[512];
+    uint8_t zero_buf[512];
     i = 0;
     while (i < 512) {
         zero_buf[i] = 0;
@@ -331,12 +331,12 @@ bool fs_create_dir(const char* path) {
 }
 
 bool fs_delete_file(const char* path) {
-    u32 parent_lba;
+    uint32_t parent_lba;
     char name[20];
     if (!resolve_parent_dir(path, &parent_lba, name)) {
         return false;
     }
-    u8 dir_buf[512];
+    uint8_t dir_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, parent_lba, dir_buf)) {
         return false;
     }
@@ -352,8 +352,8 @@ bool fs_delete_file(const char* path) {
     return bump_file_count(-1);
 }
 
-bool fs_superblock_info(u32* file_count_out) {
-    u8 sb_buf[512];
+bool fs_superblock_info(uint32_t* file_count_out) {
+    uint8_t sb_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, SUPERBLOCK_LBA, sb_buf)) {
         return false;
     }
@@ -362,12 +362,12 @@ bool fs_superblock_info(u32* file_count_out) {
     return true;
 }
 
-bool fs_list_entry(const char* dir_path, int index, char* name_out, u32* size_out, bool* is_dir_out) {
-    u32 dir_lba;
+bool fs_list_entry(const char* dir_path, int index, char* name_out, uint32_t* size_out, bool* is_dir_out) {
+    uint32_t dir_lba;
     if (!resolve_dir(dir_path, &dir_lba)) {
         return false;
     }
-    u8 dir_buf[512];
+    uint8_t dir_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, dir_lba, dir_buf)) {
         return false;
     }
@@ -384,13 +384,13 @@ bool fs_list_entry(const char* dir_path, int index, char* name_out, u32* size_ou
 // Returns byte count read, -1 if not found (or path resolves to a
 // directory - reading a directory as a file fails the same way), -2 if
 // too big for max_len.
-int fs_read_file(const char* path, u8* out_buffer, u32 max_len) {
-    u32 parent_lba;
+int fs_read_file(const char* path, uint8_t* out_buffer, uint32_t max_len) {
+    uint32_t parent_lba;
     char name[20];
     if (!resolve_parent_dir(path, &parent_lba, name)) {
         return -1;
     }
-    u8 dir_buf[512];
+    uint8_t dir_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, parent_lba, dir_buf)) {
         return -1;
     }
@@ -399,22 +399,22 @@ int fs_read_file(const char* path, u8* out_buffer, u32 max_len) {
     if (slot < 0 || entries[slot].is_dir) {
         return -1;
     }
-    u32 size = entries[slot].size_bytes;
+    uint32_t size = entries[slot].size_bytes;
     if (size > max_len) {
         return -2;
     }
 
-    u32 sector_count = sectors_for(size);
-    u8 sector_buf[512];
-    u32 read = 0;
-    u32 s = 0;
+    uint32_t sector_count = sectors_for(size);
+    uint8_t sector_buf[512];
+    uint32_t read = 0;
+    uint32_t s = 0;
     while (s < sector_count) {
         if (!blockdev_read_sector(BLOCKDEV_SYSTEM, entries[slot].start_lba + s, sector_buf)) {
             return -1;
         }
         int b = 0;
         while (b < 512) {
-            u32 offset = read + (u32) b;
+            uint32_t offset = read + (uint32_t) b;
             if (offset < size) {
                 out_buffer[offset] = sector_buf[b];
             }
@@ -426,13 +426,13 @@ int fs_read_file(const char* path, u8* out_buffer, u32 max_len) {
     return (int) size;
 }
 
-bool fs_get_owner_mode(const char* path, u8* owner_uid_out, u8* mode_out) {
-    u32 parent_lba;
+bool fs_get_owner_mode(const char* path, uint8_t* owner_uid_out, uint8_t* mode_out) {
+    uint32_t parent_lba;
     char name[20];
     if (!resolve_parent_dir(path, &parent_lba, name)) {
         return false;
     }
-    u8 dir_buf[512];
+    uint8_t dir_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, parent_lba, dir_buf)) {
         return false;
     }
@@ -446,13 +446,13 @@ bool fs_get_owner_mode(const char* path, u8* owner_uid_out, u8* mode_out) {
     return true;
 }
 
-bool fs_stat_file(const char* path, u32* size_out, bool* is_dir_out, u8* owner_uid_out, u8* mode_out) {
-    u32 parent_lba;
+bool fs_stat_file(const char* path, uint32_t* size_out, bool* is_dir_out, uint8_t* owner_uid_out, uint8_t* mode_out) {
+    uint32_t parent_lba;
     char name[20];
     if (!resolve_parent_dir(path, &parent_lba, name)) {
         return false;
     }
-    u8 dir_buf[512];
+    uint8_t dir_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, parent_lba, dir_buf)) {
         return false;
     }
@@ -468,13 +468,13 @@ bool fs_stat_file(const char* path, u32* size_out, bool* is_dir_out, u8* owner_u
     return true;
 }
 
-bool fs_set_owner(const char* path, u8 uid, u8 caller_uid) {
-    u32 parent_lba;
+bool fs_set_owner(const char* path, uint8_t uid, uint8_t caller_uid) {
+    uint32_t parent_lba;
     char name[20];
     if (!resolve_parent_dir(path, &parent_lba, name)) {
         return false;
     }
-    u8 dir_buf[512];
+    uint8_t dir_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, parent_lba, dir_buf)) {
         return false;
     }
@@ -490,13 +490,13 @@ bool fs_set_owner(const char* path, u8 uid, u8 caller_uid) {
     return blockdev_write_sector(BLOCKDEV_SYSTEM, parent_lba, dir_buf);
 }
 
-bool fs_set_mode(const char* path, u8 mode, u8 caller_uid) {
-    u32 parent_lba;
+bool fs_set_mode(const char* path, uint8_t mode, uint8_t caller_uid) {
+    uint32_t parent_lba;
     char name[20];
     if (!resolve_parent_dir(path, &parent_lba, name)) {
         return false;
     }
-    u8 dir_buf[512];
+    uint8_t dir_buf[512];
     if (!blockdev_read_sector(BLOCKDEV_SYSTEM, parent_lba, dir_buf)) {
         return false;
     }

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -32,36 +34,36 @@
 
 typedef struct {
     bool used;
-    u8 type;
-    u8 state;
+    uint8_t type;
+    uint8_t state;
     int tcp_slot;    // LISTENING: g_tcp_listeners[]; ACCEPTED: g_tcp_connections[]
-    u16 local_port;  // bound/listening port (STREAM), local port (DGRAM, 0 = not yet)
+    uint16_t local_port;  // bound/listening port (STREAM), local port (DGRAM, 0 = not yet)
     bool has_peer;   // DGRAM: connect() set a default peer
-    u8 peer_ip[4];
-    u16 peer_port;
+    uint8_t peer_ip[4];
+    uint16_t peer_port;
 } socket_entry;
 
 extern socket_entry g_sockets[SOCKET_SLOTS];
 
-int socket_create(u8 type);
+int socket_create(uint8_t type);
 // Original one-call listener (syscall 59): create + bind + listen.
-int socket_create_listener(u16 port);
+int socket_create_listener(uint16_t port);
 // port 0 on a DGRAM socket picks an ephemeral port.
-bool socket_bind(int socket_slot, u16 port);
+bool socket_bind(int socket_slot, uint16_t port);
 bool socket_listen(int socket_slot);
 // STREAM: real TCP handshake. DGRAM: records the default peer.
-bool socket_connect(int socket_slot, u8* ip, u16 port);
+bool socket_connect(int socket_slot, uint8_t* ip, uint16_t port);
 // Blocks up to timeout_ticks for a real client; returns a NEW socket
 // slot for the accepted (established) connection, or -1.
-int socket_accept(int socket_slot, u64 timeout_ticks, u8* remote_ip_out, u16* remote_port_out);
+int socket_accept(int socket_slot, uint64_t timeout_ticks, uint8_t* remote_ip_out, uint16_t* remote_port_out);
 // Byte count sent, or -1. DGRAM needs a connect()ed peer.
-int socket_send(int socket_slot, const u8* data, u32 len);
+int socket_send(int socket_slot, const uint8_t* data, uint32_t len);
 // DGRAM only - to an explicit destination.
-int socket_sendto(int socket_slot, const u8* data, u32 len, u8* ip, u16 port);
+int socket_sendto(int socket_slot, const uint8_t* data, uint32_t len, uint8_t* ip, uint16_t port);
 // Bytes received (> 0), 0 on a TCP peer's FIN, SOCKET_TIMEOUT, or -1.
 // src_ip_out/src_port_out (may be NULL) report the sender for DGRAM.
-int socket_receive(int socket_slot, u8* buf, u32 max_len, u64 timeout_ticks,
-                   u8* src_ip_out, u16* src_port_out);
+int socket_receive(int socket_slot, uint8_t* buf, uint32_t max_len, uint64_t timeout_ticks,
+                   uint8_t* src_ip_out, uint16_t* src_port_out);
 // Orderly close (TCP FIN exchange) - needs interrupts on.
 void socket_close(int socket_slot);
 // Teardown with no wire traffic - process exit (interrupts off).

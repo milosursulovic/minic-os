@@ -8,40 +8,40 @@ typedef struct __attribute__((packed)) {
     char* dir_path;
     int index;
     char* name_out;
-    u32* size_out;
+    uint32_t* size_out;
     bool* is_dir_out;
 } fs_list_args;
 
 typedef struct __attribute__((packed)) {
     char* path;
-    u32* size_out;
+    uint32_t* size_out;
     bool* is_dir_out;
-    u8* owner_uid_out;
-    u8* mode_out;
+    uint8_t* owner_uid_out;
+    uint8_t* mode_out;
 } vfs_stat_args;
 
-bool syscall_vfs(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
+bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     if (num == 4) {
         int caller_process = g_tasks[g_current_task].process_index;
-        u8 caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
+        uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
         char* path = (char*) a1;
-        u8* buf = (u8*) a2;
-        int n = vfs_read(path, buf, (u32) a3, caller_uid);
+        uint8_t* buf = (uint8_t*) a2;
+        int n = vfs_read(path, buf, (uint32_t) a3, caller_uid);
         if (n < 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
-        *result = (u64) n;
+        *result = (uint64_t) n;
         return true;
     }
     if (num == 5) {
         int caller_process = g_tasks[g_current_task].process_index;
-        u8 caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
+        uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
         char* path = (char*) a1;
-        u8* buf = (u8*) a2;
-        bool ok = vfs_write(path, buf, (u32) a3, caller_uid);
+        uint8_t* buf = (uint8_t*) a2;
+        bool ok = vfs_write(path, buf, (uint32_t) a3, caller_uid);
         if (!ok) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         *result = a3;
@@ -56,50 +56,50 @@ bool syscall_vfs(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         fs_list_args* args = (fs_list_args*) a1;
         bool ok = vfs_list_entry(args->dir_path, args->index, args->name_out,
                                   args->size_out, args->is_dir_out);
-        *result = (u64) ok;
+        *result = (uint64_t) ok;
         return true;
     }
     if (num == 38) {
         char* path = (char*) a1;
         bool ok = fs_delete_file(path);
-        *result = (u64) ok;
+        *result = (uint64_t) ok;
         return true;
     }
     if (num == 39) {
         char* path = (char*) a1;
         bool ok = fs_create_dir(path);
-        *result = (u64) ok;
+        *result = (uint64_t) ok;
         return true;
     }
     if (num == 50) {
         int caller_process = g_tasks[g_current_task].process_index;
-        u8 caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
+        uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
         char* path = (char*) a1;
-        bool ok = fs_set_owner(path, (u8) a2, caller_uid);
-        *result = ok ? 0 : (u64) -1;
+        bool ok = fs_set_owner(path, (uint8_t) a2, caller_uid);
+        *result = ok ? 0 : (uint64_t) -1;
         return true;
     }
     if (num == 51) {
         int caller_process = g_tasks[g_current_task].process_index;
-        u8 caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
+        uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
         char* path = (char*) a1;
-        bool ok = fs_set_mode(path, (u8) a2, caller_uid);
-        *result = ok ? 0 : (u64) -1;
+        bool ok = fs_set_mode(path, (uint8_t) a2, caller_uid);
+        *result = ok ? 0 : (uint64_t) -1;
         return true;
     }
     if (num == 97) {
         vfs_stat_args* args = (vfs_stat_args*) a1;
         bool ok = vfs_stat(args->path, args->size_out, args->is_dir_out,
                             args->owner_uid_out, args->mode_out);
-        *result = ok ? 0 : (u64) -1;
+        *result = ok ? 0 : (uint64_t) -1;
         return true;
     }
     if (num == 98) {
         int caller_process = g_tasks[g_current_task].process_index;
-        u8 caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
+        uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
         char* path = (char*) a1;
         bool ok = vfs_delete(path, caller_uid);
-        *result = ok ? 0 : (u64) -1;
+        *result = ok ? 0 : (uint64_t) -1;
         return true;
     }
     return false;

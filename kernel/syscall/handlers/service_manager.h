@@ -1,10 +1,12 @@
 #pragma once
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
 // Real Service Manager (crash-restart supervision) - 65-68. Distinct
 // from handlers/process.c's 14/15 registry.
-bool syscall_service_manager(u64 num, u64 a1, u64 a2, u64 a3, u64* result);
+bool syscall_service_manager(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result);
 
 #pragma GCC visibility pop

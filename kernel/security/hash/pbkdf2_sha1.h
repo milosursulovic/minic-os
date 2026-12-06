@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 // Hand-written PBKDF2 (RFC 2898) over hmac_sha1.h - the standard,
 // published key-derivation construction. Needed for real WPA2-PSK: a
@@ -14,7 +16,7 @@
 // `out_len` in bytes (WPA2-PSK always uses 32 - 256 bits - but this
 // stays general, matching PBKDF2's own real definition rather than
 // hardcoding the one caller's constant here).
-void pbkdf2_sha1(const u8* passphrase, u32 passphrase_len, const u8* salt, u32 salt_len,
-                  u32 iterations, u8* out, u32 out_len);
+void pbkdf2_sha1(const uint8_t* passphrase, uint32_t passphrase_len, const uint8_t* salt, uint32_t salt_len,
+                  uint32_t iterations, uint8_t* out, uint32_t out_len);
 
 #pragma GCC visibility pop

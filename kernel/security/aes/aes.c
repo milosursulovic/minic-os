@@ -8,7 +8,7 @@
 #define AES_ROUNDS 10
 #define AES_PKCS7_MAX_LEN 4096
 
-static const u8 SBOX[256] = {
+static const uint8_t SBOX[256] = {
     0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
     0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
     0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
@@ -27,7 +27,7 @@ static const u8 SBOX[256] = {
     0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16
 };
 
-static const u8 INV_SBOX[256] = {
+static const uint8_t INV_SBOX[256] = {
     0x52,0x09,0x6a,0xd5,0x30,0x36,0xa5,0x38,0xbf,0x40,0xa3,0x9e,0x81,0xf3,0xd7,0xfb,
     0x7c,0xe3,0x39,0x82,0x9b,0x2f,0xff,0x87,0x34,0x8e,0x43,0x44,0xc4,0xde,0xe9,0xcb,
     0x54,0x7b,0x94,0x32,0xa6,0xc2,0x23,0x3d,0xee,0x4c,0x95,0x0b,0x42,0xfa,0xc3,0x4e,
@@ -46,29 +46,29 @@ static const u8 INV_SBOX[256] = {
     0x17,0x2b,0x04,0x7e,0xba,0x77,0xd6,0x26,0xe1,0x69,0x14,0x63,0x55,0x21,0x0c,0x7d
 };
 
-static const u8 RCON[11] = { 0x00,0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1B,0x36 };
+static const uint8_t RCON[11] = { 0x00,0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1B,0x36 };
 
-static u8 gf_mul(u8 a, u8 b) {
-    u8 result = 0;
-    u8 aa = a;
-    u8 bb = b;
+static uint8_t gf_mul(uint8_t a, uint8_t b) {
+    uint8_t result = 0;
+    uint8_t aa = a;
+    uint8_t bb = b;
     int i = 0;
     while (i < 8) {
         if (bb & 1) {
             result = result ^ aa;
         }
-        u8 hi = (u8) (aa & 0x80);
-        aa = (u8) (aa << 1);
+        uint8_t hi = (uint8_t) (aa & 0x80);
+        aa = (uint8_t) (aa << 1);
         if (hi) {
             aa = aa ^ 0x1B;
         }
-        bb = (u8) (bb >> 1);
+        bb = (uint8_t) (bb >> 1);
         i = i + 1;
     }
     return result;
 }
 
-static void sub_bytes(u8 state[16]) {
+static void sub_bytes(uint8_t state[16]) {
     int i = 0;
     while (i < 16) {
         state[i] = SBOX[state[i]];
@@ -76,7 +76,7 @@ static void sub_bytes(u8 state[16]) {
     }
 }
 
-static void inv_sub_bytes(u8 state[16]) {
+static void inv_sub_bytes(uint8_t state[16]) {
     int i = 0;
     while (i < 16) {
         state[i] = INV_SBOX[state[i]];
@@ -86,8 +86,8 @@ static void inv_sub_bytes(u8 state[16]) {
 
 // state[r + 4*c] addressing (FIPS-197's column-major state, matching how
 // the 16 input bytes fill the state a column at a time).
-static void shift_rows(u8 state[16]) {
-    u8 tmp[16];
+static void shift_rows(uint8_t state[16]) {
+    uint8_t tmp[16];
     int r = 0;
     while (r < 4) {
         int c = 0;
@@ -104,8 +104,8 @@ static void shift_rows(u8 state[16]) {
     }
 }
 
-static void inv_shift_rows(u8 state[16]) {
-    u8 tmp[16];
+static void inv_shift_rows(uint8_t state[16]) {
+    uint8_t tmp[16];
     int r = 0;
     while (r < 4) {
         int c = 0;
@@ -122,46 +122,46 @@ static void inv_shift_rows(u8 state[16]) {
     }
 }
 
-static void mix_columns(u8 state[16]) {
+static void mix_columns(uint8_t state[16]) {
     int c = 0;
     while (c < 4) {
-        u8 a0 = state[4 * c + 0];
-        u8 a1 = state[4 * c + 1];
-        u8 a2 = state[4 * c + 2];
-        u8 a3 = state[4 * c + 3];
-        state[4 * c + 0] = (u8) (gf_mul(a0, 2) ^ gf_mul(a1, 3) ^ a2 ^ a3);
-        state[4 * c + 1] = (u8) (a0 ^ gf_mul(a1, 2) ^ gf_mul(a2, 3) ^ a3);
-        state[4 * c + 2] = (u8) (a0 ^ a1 ^ gf_mul(a2, 2) ^ gf_mul(a3, 3));
-        state[4 * c + 3] = (u8) (gf_mul(a0, 3) ^ a1 ^ a2 ^ gf_mul(a3, 2));
+        uint8_t a0 = state[4 * c + 0];
+        uint8_t a1 = state[4 * c + 1];
+        uint8_t a2 = state[4 * c + 2];
+        uint8_t a3 = state[4 * c + 3];
+        state[4 * c + 0] = (uint8_t) (gf_mul(a0, 2) ^ gf_mul(a1, 3) ^ a2 ^ a3);
+        state[4 * c + 1] = (uint8_t) (a0 ^ gf_mul(a1, 2) ^ gf_mul(a2, 3) ^ a3);
+        state[4 * c + 2] = (uint8_t) (a0 ^ a1 ^ gf_mul(a2, 2) ^ gf_mul(a3, 3));
+        state[4 * c + 3] = (uint8_t) (gf_mul(a0, 3) ^ a1 ^ a2 ^ gf_mul(a3, 2));
         c = c + 1;
     }
 }
 
-static void inv_mix_columns(u8 state[16]) {
+static void inv_mix_columns(uint8_t state[16]) {
     int c = 0;
     while (c < 4) {
-        u8 a0 = state[4 * c + 0];
-        u8 a1 = state[4 * c + 1];
-        u8 a2 = state[4 * c + 2];
-        u8 a3 = state[4 * c + 3];
-        state[4 * c + 0] = (u8) (gf_mul(a0, 14) ^ gf_mul(a1, 11) ^ gf_mul(a2, 13) ^ gf_mul(a3, 9));
-        state[4 * c + 1] = (u8) (gf_mul(a0, 9) ^ gf_mul(a1, 14) ^ gf_mul(a2, 11) ^ gf_mul(a3, 13));
-        state[4 * c + 2] = (u8) (gf_mul(a0, 13) ^ gf_mul(a1, 9) ^ gf_mul(a2, 14) ^ gf_mul(a3, 11));
-        state[4 * c + 3] = (u8) (gf_mul(a0, 11) ^ gf_mul(a1, 13) ^ gf_mul(a2, 9) ^ gf_mul(a3, 14));
+        uint8_t a0 = state[4 * c + 0];
+        uint8_t a1 = state[4 * c + 1];
+        uint8_t a2 = state[4 * c + 2];
+        uint8_t a3 = state[4 * c + 3];
+        state[4 * c + 0] = (uint8_t) (gf_mul(a0, 14) ^ gf_mul(a1, 11) ^ gf_mul(a2, 13) ^ gf_mul(a3, 9));
+        state[4 * c + 1] = (uint8_t) (gf_mul(a0, 9) ^ gf_mul(a1, 14) ^ gf_mul(a2, 11) ^ gf_mul(a3, 13));
+        state[4 * c + 2] = (uint8_t) (gf_mul(a0, 13) ^ gf_mul(a1, 9) ^ gf_mul(a2, 14) ^ gf_mul(a3, 11));
+        state[4 * c + 3] = (uint8_t) (gf_mul(a0, 11) ^ gf_mul(a1, 13) ^ gf_mul(a2, 9) ^ gf_mul(a3, 14));
         c = c + 1;
     }
 }
 
-static void add_round_key(u8 state[16], const u8* round_key) {
+static void add_round_key(uint8_t state[16], const uint8_t* round_key) {
     int i = 0;
     while (i < 16) {
-        state[i] = (u8) (state[i] ^ round_key[i]);
+        state[i] = (uint8_t) (state[i] ^ round_key[i]);
         i = i + 1;
     }
 }
 
-void aes128_key_expand(const u8 key[16], u8 round_keys[AES128_ROUND_KEY_BYTES]) {
-    u8 w[44][4];
+void aes128_key_expand(const uint8_t key[16], uint8_t round_keys[AES128_ROUND_KEY_BYTES]) {
+    uint8_t w[44][4];
     int i = 0;
     while (i < 4) {
         w[i][0] = key[4 * i + 0];
@@ -172,26 +172,26 @@ void aes128_key_expand(const u8 key[16], u8 round_keys[AES128_ROUND_KEY_BYTES]) 
     }
     i = 4;
     while (i < 44) {
-        u8 temp[4];
+        uint8_t temp[4];
         temp[0] = w[i - 1][0];
         temp[1] = w[i - 1][1];
         temp[2] = w[i - 1][2];
         temp[3] = w[i - 1][3];
         if (i % 4 == 0) {
-            u8 rotated[4];
+            uint8_t rotated[4];
             rotated[0] = temp[1];
             rotated[1] = temp[2];
             rotated[2] = temp[3];
             rotated[3] = temp[0];
-            temp[0] = (u8) (SBOX[rotated[0]] ^ RCON[i / 4]);
+            temp[0] = (uint8_t) (SBOX[rotated[0]] ^ RCON[i / 4]);
             temp[1] = SBOX[rotated[1]];
             temp[2] = SBOX[rotated[2]];
             temp[3] = SBOX[rotated[3]];
         }
-        w[i][0] = (u8) (w[i - 4][0] ^ temp[0]);
-        w[i][1] = (u8) (w[i - 4][1] ^ temp[1]);
-        w[i][2] = (u8) (w[i - 4][2] ^ temp[2]);
-        w[i][3] = (u8) (w[i - 4][3] ^ temp[3]);
+        w[i][0] = (uint8_t) (w[i - 4][0] ^ temp[0]);
+        w[i][1] = (uint8_t) (w[i - 4][1] ^ temp[1]);
+        w[i][2] = (uint8_t) (w[i - 4][2] ^ temp[2]);
+        w[i][3] = (uint8_t) (w[i - 4][3] ^ temp[3]);
         i = i + 1;
     }
     i = 0;
@@ -204,8 +204,8 @@ void aes128_key_expand(const u8 key[16], u8 round_keys[AES128_ROUND_KEY_BYTES]) 
     }
 }
 
-void aes128_encrypt_block(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 in[16], u8 out[16]) {
-    u8 state[16];
+void aes128_encrypt_block(const uint8_t round_keys[AES128_ROUND_KEY_BYTES], const uint8_t in[16], uint8_t out[16]) {
+    uint8_t state[16];
     int i = 0;
     while (i < 16) {
         state[i] = in[i];
@@ -233,8 +233,8 @@ void aes128_encrypt_block(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 
     }
 }
 
-void aes128_decrypt_block(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 in[16], u8 out[16]) {
-    u8 state[16];
+void aes128_decrypt_block(const uint8_t round_keys[AES128_ROUND_KEY_BYTES], const uint8_t in[16], uint8_t out[16]) {
+    uint8_t state[16];
     int i = 0;
     while (i < 16) {
         state[i] = in[i];
@@ -262,9 +262,9 @@ void aes128_decrypt_block(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 
     }
 }
 
-void aes128_cbc_encrypt(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 iv[16],
-                         const u8* in, int in_len, u8* out) {
-    u8 prev[16];
+void aes128_cbc_encrypt(const uint8_t round_keys[AES128_ROUND_KEY_BYTES], const uint8_t iv[16],
+                         const uint8_t* in, int in_len, uint8_t* out) {
+    uint8_t prev[16];
     int i = 0;
     while (i < 16) {
         prev[i] = iv[i];
@@ -273,10 +273,10 @@ void aes128_cbc_encrypt(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 iv
     int blocks = in_len / 16;
     int b = 0;
     while (b < blocks) {
-        u8 block[16];
+        uint8_t block[16];
         i = 0;
         while (i < 16) {
-            block[i] = (u8) (in[16 * b + i] ^ prev[i]);
+            block[i] = (uint8_t) (in[16 * b + i] ^ prev[i]);
             i = i + 1;
         }
         aes128_encrypt_block(round_keys, block, &out[16 * b]);
@@ -289,9 +289,9 @@ void aes128_cbc_encrypt(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 iv
     }
 }
 
-void aes128_cbc_decrypt(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 iv[16],
-                         const u8* in, int in_len, u8* out) {
-    u8 prev[16];
+void aes128_cbc_decrypt(const uint8_t round_keys[AES128_ROUND_KEY_BYTES], const uint8_t iv[16],
+                         const uint8_t* in, int in_len, uint8_t* out) {
+    uint8_t prev[16];
     int i = 0;
     while (i < 16) {
         prev[i] = iv[i];
@@ -300,11 +300,11 @@ void aes128_cbc_decrypt(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 iv
     int blocks = in_len / 16;
     int b = 0;
     while (b < blocks) {
-        u8 decrypted[16];
+        uint8_t decrypted[16];
         aes128_decrypt_block(round_keys, &in[16 * b], decrypted);
         i = 0;
         while (i < 16) {
-            out[16 * b + i] = (u8) (decrypted[i] ^ prev[i]);
+            out[16 * b + i] = (uint8_t) (decrypted[i] ^ prev[i]);
             i = i + 1;
         }
         i = 0;
@@ -316,37 +316,37 @@ void aes128_cbc_decrypt(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 iv
     }
 }
 
-int aes128_cbc_encrypt_tls(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 iv[16],
-                            const u8* in, int in_len, u8* out, int out_capacity) {
+int aes128_cbc_encrypt_tls(const uint8_t round_keys[AES128_ROUND_KEY_BYTES], const uint8_t iv[16],
+                            const uint8_t* in, int in_len, uint8_t* out, int out_capacity) {
     int pad_len = (16 - ((in_len + 1) % 16)) % 16;  // 0..15
     int total = in_len + pad_len + 1;
     if (total > out_capacity || total > AES_PKCS7_MAX_LEN) {
         return -1;
     }
-    u8 padded[AES_PKCS7_MAX_LEN];
+    uint8_t padded[AES_PKCS7_MAX_LEN];
     int i = 0;
     while (i < in_len) {
         padded[i] = in[i];
         i = i + 1;
     }
     while (i < total - 1) {
-        padded[i] = (u8) pad_len;
+        padded[i] = (uint8_t) pad_len;
         i = i + 1;
     }
-    padded[total - 1] = (u8) pad_len;
+    padded[total - 1] = (uint8_t) pad_len;
     aes128_cbc_encrypt(round_keys, iv, padded, total, out);
     return total;
 }
 
-int aes128_cbc_decrypt_tls(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 iv[16],
-                            const u8* in, int in_len, u8* out) {
+int aes128_cbc_decrypt_tls(const uint8_t round_keys[AES128_ROUND_KEY_BYTES], const uint8_t iv[16],
+                            const uint8_t* in, int in_len, uint8_t* out) {
     if (in_len <= 0 || (in_len % 16) != 0 || in_len > AES_PKCS7_MAX_LEN) {
         return -1;
     }
-    u8 decrypted[AES_PKCS7_MAX_LEN];
+    uint8_t decrypted[AES_PKCS7_MAX_LEN];
     aes128_cbc_decrypt(round_keys, iv, in, in_len, decrypted);
 
-    u8 pad_len = decrypted[in_len - 1];
+    uint8_t pad_len = decrypted[in_len - 1];
     if (pad_len > 15 || (int) pad_len + 1 > in_len) {
         return -1;
     }

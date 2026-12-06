@@ -14,9 +14,9 @@
 typedef struct __attribute__((packed)) {
     bool used;
     char ssid[33];
-    u8 ssid_len;
-    u8 bssid[6];
-    u8 channel;
+    uint8_t ssid_len;
+    uint8_t bssid[6];
+    uint8_t channel;
     bool has_rsn;
 } wifi_network_info;
 
@@ -36,19 +36,19 @@ static __attribute__((unused)) int gt_wifi_scan_start(void) {
     return (int) gt_syscall(101, 0, 0, 0);
 }
 
-static __attribute__((unused)) int gt_wifi_scan_wait(int handle, wifi_network_info* out_buf, u32 max_count) {
-    return (int) gt_syscall(102, (u64) handle, (u64) out_buf, (u64) max_count);
+static __attribute__((unused)) int gt_wifi_scan_wait(int handle, wifi_network_info* out_buf, uint32_t max_count) {
+    return (int) gt_syscall(102, (uint64_t) handle, (uint64_t) out_buf, (uint64_t) max_count);
 }
 
 static __attribute__((unused)) int gt_wifi_connect_start(const char* ssid, const char* passphrase,
-                                                            u32 passphrase_len) {
-    return (int) gt_syscall(103, (u64) ssid, (u64) passphrase, (u64) passphrase_len);
+                                                            uint32_t passphrase_len) {
+    return (int) gt_syscall(103, (uint64_t) ssid, (uint64_t) passphrase, (uint64_t) passphrase_len);
 }
 
 static __attribute__((unused)) int gt_wifi_connect_wait(int handle) {
-    return (int) gt_syscall(104, (u64) handle, 0, 0);
+    return (int) gt_syscall(104, (uint64_t) handle, 0, 0);
 }
 
-static __attribute__((unused)) int gt_wifi_status(char* ssid_out, u32 max_len) {
-    return (int) gt_syscall(105, (u64) ssid_out, (u64) max_len, 0);
+static __attribute__((unused)) int gt_wifi_status(char* ssid_out, uint32_t max_len) {
+    return (int) gt_syscall(105, (uint64_t) ssid_out, (uint64_t) max_len, 0);
 }

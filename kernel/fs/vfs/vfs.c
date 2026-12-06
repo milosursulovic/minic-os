@@ -9,16 +9,16 @@
 #include "../fat32/fat32.h"
 #include "../../lib/strings.h"
 
-const u32 BACKEND_MINIFS = 1;
-const u32 BACKEND_DEVICE = 2;
-const u32 BACKEND_PROCFS = 3;
-const u32 BACKEND_TMPFS = 4;
-const u32 BACKEND_MOUNTS = 5;
-const u32 BACKEND_FAT32 = 6;
+const uint32_t BACKEND_MINIFS = 1;
+const uint32_t BACKEND_DEVICE = 2;
+const uint32_t BACKEND_PROCFS = 3;
+const uint32_t BACKEND_TMPFS = 4;
+const uint32_t BACKEND_MOUNTS = 5;
+const uint32_t BACKEND_FAT32 = 6;
 
 typedef struct {
     char prefix[16];
-    u32 backend;
+    uint32_t backend;
     char backend_root[16];  // "" = the backend's own root (every mount before this existed)
     bool used;
 } mount;
@@ -40,7 +40,7 @@ static void copy_prefix(char* dst, const char* src) {
     }
 }
 
-bool vfs_mount_at(const char* prefix, u32 backend, const char* backend_root) {
+bool vfs_mount_at(const char* prefix, uint32_t backend, const char* backend_root) {
     if (g_mount_count >= 8) {
         return false;
     }
@@ -52,7 +52,7 @@ bool vfs_mount_at(const char* prefix, u32 backend, const char* backend_root) {
     return true;
 }
 
-bool vfs_mount(const char* prefix, u32 backend) {
+bool vfs_mount(const char* prefix, uint32_t backend) {
     return vfs_mount_at(prefix, backend, "");
 }
 
@@ -104,7 +104,7 @@ static const char* vfs_strip_prefix(const char* path, int mount_index) {
     return rest;
 }
 
-int vfs_read(const char* path, u8* buf, u32 max_len, u8 caller_uid) {
+int vfs_read(const char* path, uint8_t* buf, uint32_t max_len, uint8_t caller_uid) {
     int m = vfs_find_mount(path);
     if (m < 0) {
         return -1;
@@ -113,8 +113,8 @@ int vfs_read(const char* path, u8* buf, u32 max_len, u8 caller_uid) {
     if (g_mounts[m].backend == BACKEND_MINIFS) {
         char full[200];
         combine_backend_path(full, g_mounts[m].backend_root, rest);
-        u8 owner_uid;
-        u8 mode;
+        uint8_t owner_uid;
+        uint8_t mode;
         if (fs_get_owner_mode(full, &owner_uid, &mode)) {
             if ((mode & MODE_OWNER_ONLY_READ) != 0 && caller_uid != owner_uid && caller_uid != 0) {
                 return -1;
@@ -139,7 +139,7 @@ int vfs_read(const char* path, u8* buf, u32 max_len, u8 caller_uid) {
 
 // Device/process/mount-listing pseudo-files are read-only; MiniFS- and
 // tmpfs-backed mounts accept writes.
-bool vfs_write(const char* path, u8* data, u32 len, u8 caller_uid) {
+bool vfs_write(const char* path, uint8_t* data, uint32_t len, uint8_t caller_uid) {
     int m = vfs_find_mount(path);
     if (m < 0) {
         return false;
@@ -148,8 +148,8 @@ bool vfs_write(const char* path, u8* data, u32 len, u8 caller_uid) {
     if (g_mounts[m].backend == BACKEND_MINIFS) {
         char full[200];
         combine_backend_path(full, g_mounts[m].backend_root, rest);
-        u8 owner_uid;
-        u8 mode;
+        uint8_t owner_uid;
+        uint8_t mode;
         if (fs_get_owner_mode(full, &owner_uid, &mode)) {
             if ((mode & MODE_OWNER_ONLY_WRITE) != 0 && caller_uid != owner_uid && caller_uid != 0) {
                 return false;
@@ -171,7 +171,7 @@ bool vfs_write(const char* path, u8* data, u32 len, u8 caller_uid) {
 // (dir_path == ""), and (Faza I point 6, item 12) literally the same
 // content /volumes shows (BACKEND_MOUNTS below) - one real listing, two
 // places it's reachable from.
-static bool list_mount_entries(int index, char* name_out, u32* size_out, bool* is_dir_out) {
+static bool list_mount_entries(int index, char* name_out, uint32_t* size_out, bool* is_dir_out) {
     if (index < 0 || index >= g_mount_count || !g_mounts[index].used) {
         return false;
     }
@@ -189,7 +189,7 @@ static bool list_mount_entries(int index, char* name_out, u32* size_out, bool* i
 // dir_path == "" is the real VFS root - see list_mount_entries() above.
 // Otherwise resolve to the owning mount and delegate to that backend's
 // own listing.
-bool vfs_list_entry(const char* dir_path, int index, char* name_out, u32* size_out, bool* is_dir_out) {
+bool vfs_list_entry(const char* dir_path, int index, char* name_out, uint32_t* size_out, bool* is_dir_out) {
     if (dir_path[0] == '\0') {
         return list_mount_entries(index, name_out, size_out, is_dir_out);
     }
@@ -222,7 +222,7 @@ bool vfs_list_entry(const char* dir_path, int index, char* name_out, u32* size_o
     return false;
 }
 
-bool vfs_stat(const char* path, u32* size_out, bool* is_dir_out, u8* owner_uid_out, u8* mode_out) {
+bool vfs_stat(const char* path, uint32_t* size_out, bool* is_dir_out, uint8_t* owner_uid_out, uint8_t* mode_out) {
     int m = vfs_find_mount(path);
     if (m < 0) {
         return false;
@@ -250,7 +250,7 @@ bool vfs_stat(const char* path, u32* size_out, bool* is_dir_out, u8* owner_uid_o
     return false;
 }
 
-bool vfs_delete(const char* path, u8 caller_uid) {
+bool vfs_delete(const char* path, uint8_t caller_uid) {
     int m = vfs_find_mount(path);
     if (m < 0) {
         return false;
@@ -259,8 +259,8 @@ bool vfs_delete(const char* path, u8 caller_uid) {
     if (g_mounts[m].backend == BACKEND_MINIFS) {
         char full[200];
         combine_backend_path(full, g_mounts[m].backend_root, rest);
-        u8 owner_uid;
-        u8 mode;
+        uint8_t owner_uid;
+        uint8_t mode;
         if (fs_get_owner_mode(full, &owner_uid, &mode)) {
             if ((mode & MODE_OWNER_ONLY_WRITE) != 0 && caller_uid != owner_uid && caller_uid != 0) {
                 return false;

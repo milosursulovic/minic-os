@@ -4,18 +4,18 @@
 #include "../io/io.h"
 
 typedef struct __attribute__((packed)) {
-    u16 offset_low;
-    u16 selector;
-    u8 ist;
-    u8 type_attr;
-    u16 offset_mid;
-    u32 offset_high;
-    u32 zero;
+    uint16_t offset_low;
+    uint16_t selector;
+    uint8_t ist;
+    uint8_t type_attr;
+    uint16_t offset_mid;
+    uint32_t offset_high;
+    uint32_t zero;
 } idt_entry;
 
 typedef struct __attribute__((packed)) {
-    u16 limit;
-    u64 base;
+    uint16_t limit;
+    uint64_t base;
 } idt_pointer;
 
 #pragma GCC visibility push(hidden)
@@ -32,27 +32,27 @@ static idt_entry g_idt[256];
 static idt_pointer g_idt_ptr;
 
 // dpl is the minimum privilege allowed to reach this gate via `int n` (3 only for syscall).
-static void set_idt_entry(int vector, u64 handler_addr, u8 dpl) {
-    g_idt[vector].offset_low = (u16) handler_addr;
+static void set_idt_entry(int vector, uint64_t handler_addr, uint8_t dpl) {
+    g_idt[vector].offset_low = (uint16_t) handler_addr;
     g_idt[vector].selector = 0x08;  // the code64 selector from boot.s's GDT
     g_idt[vector].ist = 0;
-    g_idt[vector].type_attr = 0x8E | (u8) (dpl << 5);  // present, DPL, 64-bit interrupt gate
-    g_idt[vector].offset_mid = (u16) (handler_addr >> 16);
-    g_idt[vector].offset_high = (u32) (handler_addr >> 32);
+    g_idt[vector].type_attr = 0x8E | (uint8_t) (dpl << 5);  // present, DPL, 64-bit interrupt gate
+    g_idt[vector].offset_mid = (uint16_t) (handler_addr >> 16);
+    g_idt[vector].offset_high = (uint32_t) (handler_addr >> 32);
     g_idt[vector].zero = 0;
 }
 
 void idt_init(void) {
-    set_idt_entry(0, (u64) &isr0, 0);
-    set_idt_entry(13, (u64) &isr13, 0);
-    set_idt_entry(14, (u64) &isr14, 0);
-    set_idt_entry(32, (u64) &irq0, 0);
-    set_idt_entry(33, (u64) &irq1, 0);
-    set_idt_entry(44, (u64) &irq12, 0);
-    set_idt_entry(0x80, (u64) &isr_syscall, 3);
+    set_idt_entry(0, (uint64_t) &isr0, 0);
+    set_idt_entry(13, (uint64_t) &isr13, 0);
+    set_idt_entry(14, (uint64_t) &isr14, 0);
+    set_idt_entry(32, (uint64_t) &irq0, 0);
+    set_idt_entry(33, (uint64_t) &irq1, 0);
+    set_idt_entry(44, (uint64_t) &irq12, 0);
+    set_idt_entry(0x80, (uint64_t) &isr_syscall, 3);
 
-    g_idt_ptr.limit = (u16) (sizeof(idt_entry) * 256 - 1);
-    g_idt_ptr.base = (u64) &g_idt[0];
+    g_idt_ptr.limit = (uint16_t) (sizeof(idt_entry) * 256 - 1);
+    g_idt_ptr.base = (uint64_t) &g_idt[0];
     __asm__ volatile("lidt %0" : : "m"(g_idt_ptr));
 }
 
@@ -72,8 +72,8 @@ void pic_remap(void) {
 
 // ~100Hz (1193182Hz base / 100); default ~18.2Hz is too slow to observe in a short test.
 void pit_init(void) {
-    u16 divisor = 11932;
+    uint16_t divisor = 11932;
     outb(0x43, 0x36);
-    outb(0x40, (u8) divisor);
-    outb(0x40, (u8) (divisor >> 8));
+    outb(0x40, (uint8_t) divisor);
+    outb(0x40, (uint8_t) (divisor >> 8));
 }

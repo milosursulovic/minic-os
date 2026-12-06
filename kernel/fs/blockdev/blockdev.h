@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -17,7 +19,7 @@
 // drive 0/1 exactly as every existing disk.img/fat32.img QEMU test and
 // VirtualBox already use - zero regression when no NVMe is present.
 void blockdev_init(void);
-bool blockdev_read_sector(u8 dev, u32 lba, u8* buffer);
-bool blockdev_write_sector(u8 dev, u32 lba, u8* buffer);
+bool blockdev_read_sector(uint8_t dev, uint32_t lba, uint8_t* buffer);
+bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer);
 
 #pragma GCC visibility pop

@@ -7,17 +7,17 @@
 #define ASN1_TAG_SEQUENCE 0x30
 #define ASN1_TAG_CONTEXT0_CONSTRUCTED 0xA0  // [0] EXPLICIT, e.g. tbsCertificate's optional version
 
-bool asn1_read_tlv(const u8* data, int offset, int total_len,
-                    u8* tag_out, int* len_out, int* value_offset_out) {
+bool asn1_read_tlv(const uint8_t* data, int offset, int total_len,
+                    uint8_t* tag_out, int* len_out, int* value_offset_out) {
     if (offset < 0 || offset >= total_len) {
         return false;
     }
-    u8 tag = data[offset];
+    uint8_t tag = data[offset];
     int pos = offset + 1;
     if (pos >= total_len) {
         return false;
     }
-    u8 first_len = data[pos];
+    uint8_t first_len = data[pos];
     pos = pos + 1;
 
     int length;
@@ -54,8 +54,8 @@ bool asn1_read_tlv(const u8* data, int offset, int total_len,
 // sign-padding byte if present (DER prepends 0x00 whenever the true
 // magnitude's first byte has its high bit set, to keep the value positive -
 // bignum_from_bytes_be wants pure unsigned magnitude bytes).
-static bool read_integer_bignum(const u8* data, int offset, int total_len, bignum_t* out) {
-    u8 tag;
+static bool read_integer_bignum(const uint8_t* data, int offset, int total_len, bignum_t* out) {
+    uint8_t tag;
     int len;
     int value_offset;
     if (!asn1_read_tlv(data, offset, total_len, &tag, &len, &value_offset)) {
@@ -64,7 +64,7 @@ static bool read_integer_bignum(const u8* data, int offset, int total_len, bignu
     if (tag != ASN1_TAG_INTEGER) {
         return false;
     }
-    const u8* bytes = &data[value_offset];
+    const uint8_t* bytes = &data[value_offset];
     if (len > 1 && bytes[0] == 0x00) {
         bytes = &bytes[1];
         len = len - 1;
@@ -76,10 +76,10 @@ static bool read_integer_bignum(const u8* data, int offset, int total_len, bignu
     return true;
 }
 
-// Reads one small INTEGER's value into a u32 (the RSA public exponent -
+// Reads one small INTEGER's value into a uint32_t (the RSA public exponent -
 // always tiny in practice, e.g. 65537 = 3 bytes).
-static bool read_integer_u32(const u8* data, int offset, int total_len, u32* out) {
-    u8 tag;
+static bool read_integer_u32(const uint8_t* data, int offset, int total_len, uint32_t* out) {
+    uint8_t tag;
     int len;
     int value_offset;
     if (!asn1_read_tlv(data, offset, total_len, &tag, &len, &value_offset)) {
@@ -88,7 +88,7 @@ static bool read_integer_u32(const u8* data, int offset, int total_len, u32* out
     if (tag != ASN1_TAG_INTEGER) {
         return false;
     }
-    const u8* bytes = &data[value_offset];
+    const uint8_t* bytes = &data[value_offset];
     if (len > 1 && bytes[0] == 0x00) {
         bytes = &bytes[1];
         len = len - 1;
@@ -96,19 +96,19 @@ static bool read_integer_u32(const u8* data, int offset, int total_len, u32* out
     if (len <= 0 || len > 4) {
         return false;
     }
-    u32 value = 0;
+    uint32_t value = 0;
     int i = 0;
     while (i < len) {
-        value = (value << 8) | (u32) bytes[i];
+        value = (value << 8) | (uint32_t) bytes[i];
         i = i + 1;
     }
     *out = value;
     return true;
 }
 
-bool x509_extract_rsa_pubkey(const u8* cert_der, int cert_len,
-                              bignum_t* modulus_out, u32* exponent_out) {
-    u8 tag;
+bool x509_extract_rsa_pubkey(const uint8_t* cert_der, int cert_len,
+                              bignum_t* modulus_out, uint32_t* exponent_out) {
+    uint8_t tag;
     int len;
     int value_offset;
 

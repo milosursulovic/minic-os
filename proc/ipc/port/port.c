@@ -6,20 +6,20 @@
 
 port g_ports[PORT_SLOTS];
 static port_call g_port_calls[PORT_CALL_SLOTS];
-static u32 g_port_sequence;
+static uint32_t g_port_sequence;
 
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
-static void copy_bytes(u8* dst, const u8* src, u32 len) {
-    u32 i = 0;
+static void copy_bytes(uint8_t* dst, const uint8_t* src, uint32_t len) {
+    uint32_t i = 0;
     while (i < len) {
         dst[i] = src[i];
         i = i + 1;
@@ -91,11 +91,11 @@ static void fail_call(port_call* c) {
     c->done = true;
 }
 
-int port_create(int owner_process, const char* name, u32 gate_syscall) {
+int port_create(int owner_process, const char* name, uint32_t gate_syscall) {
     if (!valid_name(name)) {
         return -1;
     }
-    u64 flags = disable_interrupts();
+    uint64_t flags = disable_interrupts();
     if (find_by_name(name) >= 0) {
         restore_interrupts(flags);
         return -1;  // first come, first served - and only services can come
@@ -125,11 +125,11 @@ int port_create(int owner_process, const char* name, u32 gate_syscall) {
 }
 
 int port_lookup(int caller_process, const char* name) {
-    u64 flags = disable_interrupts();
+    uint64_t flags = disable_interrupts();
     int slot = find_by_name(name);
     int result = -1;
     if (slot >= 0) {
-        u32 gate = g_ports[slot].gate_syscall;
+        uint32_t gate = g_ports[slot].gate_syscall;
         if (gate == 0 || !sandbox_denies(caller_process, gate)) {
             result = encode(slot);
         }
@@ -138,12 +138,12 @@ int port_lookup(int caller_process, const char* name) {
     return result;
 }
 
-int port_call_sync(int caller_process, int encoded, const u8* request, u32 request_len,
-                   u8* reply_out, u32 reply_max) {
+int port_call_sync(int caller_process, int encoded, const uint8_t* request, uint32_t request_len,
+                   uint8_t* reply_out, uint32_t reply_max) {
     if (request_len > PORT_MSG_MAX) {
         return -1;
     }
-    u64 flags = disable_interrupts();
+    uint64_t flags = disable_interrupts();
     int slot = port_resolve(encoded);
     if (slot < 0) {
         restore_interrupts(flags);
@@ -182,7 +182,7 @@ int port_call_sync(int caller_process, int encoded, const u8* request, u32 reque
     flags = disable_interrupts();
     int result = -1;
     if (!c->failed) {
-        u32 n = c->reply_len < reply_max ? c->reply_len : reply_max;
+        uint32_t n = c->reply_len < reply_max ? c->reply_len : reply_max;
         copy_bytes(reply_out, &c->reply[0], n);  // back in the caller's address space
         result = (int) n;
     }
@@ -191,10 +191,10 @@ int port_call_sync(int caller_process, int encoded, const u8* request, u32 reque
     return result;
 }
 
-int port_receive(int caller_process, int encoded, u8* buf, u32 max_len, u32* call_id_out,
+int port_receive(int caller_process, int encoded, uint8_t* buf, uint32_t max_len, uint32_t* call_id_out,
                  int* client_process_out) {
     for (;;) {
-        u64 flags = disable_interrupts();
+        uint64_t flags = disable_interrupts();
         int slot = port_resolve(encoded);
         if (slot < 0 || g_ports[slot].owner_process != caller_process) {
             restore_interrupts(flags);
@@ -207,7 +207,7 @@ int port_receive(int caller_process, int encoded, u8* buf, u32 max_len, u32* cal
             port_call* c = &g_port_calls[i];
             if (c->state == PORT_CALL_QUEUED && c->port_slot == slot
                 && c->port_generation == g_ports[slot].generation
-                && (oldest == NULL || (i32) (c->sequence - oldest->sequence) < 0)) {
+                && (oldest == NULL || (int32_t) (c->sequence - oldest->sequence) < 0)) {
                 oldest = c;
                 oldest_index = i;
             }
@@ -215,9 +215,9 @@ int port_receive(int caller_process, int encoded, u8* buf, u32 max_len, u32* cal
         }
         if (oldest != NULL) {
             oldest->state = PORT_CALL_TAKEN;
-            u32 n = oldest->request_len < max_len ? oldest->request_len : max_len;
+            uint32_t n = oldest->request_len < max_len ? oldest->request_len : max_len;
             copy_bytes(buf, &oldest->request[0], n);  // server's address space is live here
-            *call_id_out = (u32) oldest_index | (oldest->id_generation << 8);
+            *call_id_out = (uint32_t) oldest_index | (oldest->id_generation << 8);
             *client_process_out = oldest->client_process;
             restore_interrupts(flags);
             return (int) n;
@@ -231,15 +231,15 @@ int port_receive(int caller_process, int encoded, u8* buf, u32 max_len, u32* cal
     }
 }
 
-bool port_reply(int caller_process, int encoded, u32 call_id, const u8* reply, u32 reply_len) {
+bool port_reply(int caller_process, int encoded, uint32_t call_id, const uint8_t* reply, uint32_t reply_len) {
     if (reply_len > PORT_MSG_MAX) {
         return false;
     }
-    u32 index = call_id & 0xFF;
+    uint32_t index = call_id & 0xFF;
     if (index >= PORT_CALL_SLOTS) {
         return false;
     }
-    u64 flags = disable_interrupts();
+    uint64_t flags = disable_interrupts();
     int slot = port_resolve(encoded);
     port_call* c = &g_port_calls[index];
     bool ok = slot >= 0 && g_ports[slot].owner_process == caller_process
@@ -277,7 +277,7 @@ static void destroy_slot(int slot) {
 }
 
 void port_destroy(int encoded) {
-    u64 flags = disable_interrupts();
+    uint64_t flags = disable_interrupts();
     int slot = port_resolve(encoded);
     if (slot >= 0) {
         destroy_slot(slot);
@@ -286,7 +286,7 @@ void port_destroy(int encoded) {
 }
 
 void port_process_exit(int process_index) {
-    u64 flags = disable_interrupts();
+    uint64_t flags = disable_interrupts();
     int i = 0;
     while (i < PORT_SLOTS) {
         if (g_ports[i].used && g_ports[i].owner_process == process_index) {

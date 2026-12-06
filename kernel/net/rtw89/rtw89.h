@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -35,7 +37,7 @@ bool rtw89_init(void);
 // fail,4=CV mismatch,6=WCPU_FWDL_RDY,7=WCPU_FW_INIT_RDY (success).
 // Exposed so a shell command can print the real, decisive result
 // rather than just "didn't crash".
-extern u8 g_rtw89_fwdl_status;
+extern uint8_t g_rtw89_fwdl_status;
 
 // ---- Phase 2+ - real 802.11 hardware primitives, built on top of
 // Phase 1's chip bring-up. Everything above this line is Phase 1
@@ -55,14 +57,14 @@ extern u8 g_rtw89_fwdl_status;
 // AP does not validate STA MAC vendor OUIs) - a real efuse read would
 // be a strict improvement, not a correctness requirement, if ever
 // revisited.
-extern u8 g_rtw89_our_mac[6];
+extern uint8_t g_rtw89_our_mac[6];
 
 // Sends one real management frame (already a complete 802.11 frame,
 // header through FCS-less body) via the CH8 management queue - wraps
 // it in the real 48-byte TX WD header this queue requires (unlike
 // Phase 1's CH12/FWCMD path, which correctly skips it). Returns false
 // if the chip was never brought up.
-bool rtw89_mgmt_send(const u8* frame, u32 len);
+bool rtw89_mgmt_send(const uint8_t* frame, uint32_t len);
 
 // Same shape, ACH0 (AC0/BE data queue) - used both for the WPA2
 // handshake's own (real, spec-mandated unencrypted) EAPOL frames and
@@ -70,7 +72,7 @@ bool rtw89_mgmt_send(const u8* frame, u32 len);
 // whether `frame`'s body is already CCMP-encrypted before calling
 // this - this function only handles the TX WD/BD plumbing, never
 // touches encryption itself.
-bool rtw89_data_send(const u8* frame, u32 len);
+bool rtw89_data_send(const uint8_t* frame, uint32_t len);
 
 // Real RPKT_TYPE values (RX descriptor dword0 bits 27:24) this driver
 // distinguishes - 0 is every real over-the-air 802.11 frame this
@@ -86,14 +88,14 @@ bool rtw89_data_send(const u8* frame, u32 len);
 // only ever returns one frame (matching this whole codebase's
 // one-thing-at-a-time synchronous driver style) - callers needing to
 // drain multiple call this in a loop.
-u32 rtw89_rx_poll(u8* buf, u32 max_len);
+uint32_t rtw89_rx_poll(uint8_t* buf, uint32_t max_len);
 
 // Real host-side channel switch for 2.4GHz channels 1-13 (confirmed
 // pure register writes via the RF SWSI bridge - no H2C, no firmware
 // involvement - see the plan file). Returns false if the chip was
 // never brought up, or the real PLL-lock poll never clears (a real,
 // bounded wait, not `while(true)`).
-bool rtw89_set_channel(u8 channel);
+bool rtw89_set_channel(uint8_t channel);
 
 // ---- Phase 6 - real CCMP data-frame encryption + PN tracking, once
 // a WPA2 handshake (kernel/net/rtw89/wpa2.c) has produced a real TK.
@@ -104,14 +106,14 @@ bool rtw89_set_channel(u8 channel);
 // An OPEN network (no WPA2) never calls this - `rtw89_send_data_frame`
 // then sends real, unencrypted QoS-Data frames instead (the real,
 // honest behavior for an open network, not a missing feature).
-void rtw89_install_ccmp_key(const u8 bssid[6], const u8 tk[16]);
+void rtw89_install_ccmp_key(const uint8_t bssid[6], const uint8_t tk[16]);
 
 // Real associated-BSSID storage for an OPEN network (no WPA2 handshake
 // ever runs, so rtw89_install_ccmp_key never fires) - `rtw89_send_
 // data_frame`'s addr1 needs a real BSSID either way. A network that
 // does go through the handshake calls rtw89_install_ccmp_key instead,
 // which sets both the BSSID and the key together.
-void rtw89_set_bssid(const u8 bssid[6]);
+void rtw89_set_bssid(const uint8_t bssid[6]);
 
 // Real per-direction 48-bit PN (802.11i replay protection) - TX is one
 // global monotonic counter, RX is tracked per-TID (this driver only
@@ -119,13 +121,13 @@ void rtw89_set_bssid(const u8 bssid[6]);
 // below) and real receives with a PN not strictly greater than the
 // last-accepted one for that TID are rejected (a real security floor,
 // not decorative - see the plan file's "production direction" note).
-bool rtw89_send_data_frame(const u8 dst_mac[6], const u8* payload, u32 len);
+bool rtw89_send_data_frame(const uint8_t dst_mac[6], const uint8_t* payload, uint32_t len);
 // `src_mac_out` receives the real transmitter address (addr2) of
 // whatever frame was received - the caller (kernel/net/rtw89/
 // wifi_manager.c) uses this to reconstruct a plain Ethernet frame's
 // source-MAC position. Returns the real decrypted (or, for an open
 // network, plain) payload length, 0 if nothing new/valid arrived.
-u32 rtw89_recv_data_frame(u8 src_mac_out[6], u8* payload_out, u32 max_len);
+uint32_t rtw89_recv_data_frame(uint8_t src_mac_out[6], uint8_t* payload_out, uint32_t max_len);
 
 // True once rtw89_install_ccmp_key has run - kernel/net/rtw89/
 // wifi_manager.c's own session-state machine checks this before

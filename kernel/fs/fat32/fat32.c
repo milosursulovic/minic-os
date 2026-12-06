@@ -18,51 +18,51 @@
 typedef struct __attribute__((packed)) {
     char name[8];
     char ext[3];
-    u8 attr;
-    u8 reserved1;
-    u8 create_time_tenth;
-    u16 create_time;
-    u16 create_date;
-    u16 access_date;
-    u16 first_cluster_high;
-    u16 write_time;
-    u16 write_date;
-    u16 first_cluster_low;
-    u32 file_size;
+    uint8_t attr;
+    uint8_t reserved1;
+    uint8_t create_time_tenth;
+    uint16_t create_time;
+    uint16_t create_date;
+    uint16_t access_date;
+    uint16_t first_cluster_high;
+    uint16_t write_time;
+    uint16_t write_date;
+    uint16_t first_cluster_low;
+    uint32_t file_size;
 } fat32_dir_entry;
 
 typedef struct {
     bool initialized;
-    u16 bytes_per_sector;
-    u8 sectors_per_cluster;
-    u16 reserved_sector_count;
-    u8 num_fats;
-    u32 fat_size;
-    u32 root_cluster;
-    u32 first_fat_lba;
-    u32 first_data_lba;
-    u32 total_clusters;
+    uint16_t bytes_per_sector;
+    uint8_t sectors_per_cluster;
+    uint16_t reserved_sector_count;
+    uint8_t num_fats;
+    uint32_t fat_size;
+    uint32_t root_cluster;
+    uint32_t first_fat_lba;
+    uint32_t first_data_lba;
+    uint32_t total_clusters;
 } fat32_state;
 
 static fat32_state g_fat32;
 
-static u16 read_u16(const u8* p) {
-    return (u16) (p[0] | ((u16) p[1] << 8));
+static uint16_t read_u16(const uint8_t* p) {
+    return (uint16_t) (p[0] | ((uint16_t) p[1] << 8));
 }
 
-static u32 read_u32(const u8* p) {
-    return (u32) p[0] | ((u32) p[1] << 8) | ((u32) p[2] << 16) | ((u32) p[3] << 24);
+static uint32_t read_u32(const uint8_t* p) {
+    return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
 }
 
-static void write_u32(u8* p, u32 value) {
-    p[0] = (u8) (value & 0xFF);
-    p[1] = (u8) ((value >> 8) & 0xFF);
-    p[2] = (u8) ((value >> 16) & 0xFF);
-    p[3] = (u8) ((value >> 24) & 0xFF);
+static void write_u32(uint8_t* p, uint32_t value) {
+    p[0] = (uint8_t) (value & 0xFF);
+    p[1] = (uint8_t) ((value >> 8) & 0xFF);
+    p[2] = (uint8_t) ((value >> 16) & 0xFF);
+    p[3] = (uint8_t) ((value >> 24) & 0xFF);
 }
 
 bool fat32_init(void) {
-    u8 sector[512];
+    uint8_t sector[512];
     if (!blockdev_read_sector(BLOCKDEV_FAT32, 0, sector)) {
         return false;
     }
@@ -76,9 +76,9 @@ bool fat32_init(void) {
     g_fat32.fat_size = read_u32(&sector[36]);
     g_fat32.root_cluster = read_u32(&sector[44]);
     g_fat32.first_fat_lba = g_fat32.reserved_sector_count;
-    g_fat32.first_data_lba = g_fat32.reserved_sector_count + ((u32) g_fat32.num_fats * g_fat32.fat_size);
-    u32 total_sectors_32 = read_u32(&sector[32]);
-    u32 data_sectors = total_sectors_32 - g_fat32.first_data_lba;
+    g_fat32.first_data_lba = g_fat32.reserved_sector_count + ((uint32_t) g_fat32.num_fats * g_fat32.fat_size);
+    uint32_t total_sectors_32 = read_u32(&sector[32]);
+    uint32_t data_sectors = total_sectors_32 - g_fat32.first_data_lba;
     g_fat32.total_clusters = data_sectors / g_fat32.sectors_per_cluster;
     if (g_fat32.bytes_per_sector != 512 || g_fat32.sectors_per_cluster == 0
         || g_fat32.fat_size == 0 || g_fat32.root_cluster < 2) {
@@ -88,47 +88,47 @@ bool fat32_init(void) {
     return true;
 }
 
-static u32 cluster_to_lba(u32 cluster) {
-    return g_fat32.first_data_lba + (cluster - 2) * (u32) g_fat32.sectors_per_cluster;
+static uint32_t cluster_to_lba(uint32_t cluster) {
+    return g_fat32.first_data_lba + (cluster - 2) * (uint32_t) g_fat32.sectors_per_cluster;
 }
 
-static u32 get_fat_entry(u32 cluster) {
-    u32 fat_offset = cluster * 4;
-    u32 fat_sector = g_fat32.first_fat_lba + (fat_offset / g_fat32.bytes_per_sector);
-    u32 offset_in_sector = fat_offset % g_fat32.bytes_per_sector;
-    u8 sector[512];
+static uint32_t get_fat_entry(uint32_t cluster) {
+    uint32_t fat_offset = cluster * 4;
+    uint32_t fat_sector = g_fat32.first_fat_lba + (fat_offset / g_fat32.bytes_per_sector);
+    uint32_t offset_in_sector = fat_offset % g_fat32.bytes_per_sector;
+    uint8_t sector[512];
     if (!blockdev_read_sector(BLOCKDEV_FAT32, fat_sector, sector)) {
         return FAT32_EOC;
     }
     return read_u32(&sector[offset_in_sector]) & FAT_ENTRY_MASK;
 }
 
-static void set_fat_entry(u32 cluster, u32 value) {
-    u32 fat_offset = cluster * 4;
-    u32 fat_sector = g_fat32.first_fat_lba + (fat_offset / g_fat32.bytes_per_sector);
-    u32 offset_in_sector = fat_offset % g_fat32.bytes_per_sector;
-    u8 sector[512];
+static void set_fat_entry(uint32_t cluster, uint32_t value) {
+    uint32_t fat_offset = cluster * 4;
+    uint32_t fat_sector = g_fat32.first_fat_lba + (fat_offset / g_fat32.bytes_per_sector);
+    uint32_t offset_in_sector = fat_offset % g_fat32.bytes_per_sector;
+    uint8_t sector[512];
     if (!blockdev_read_sector(BLOCKDEV_FAT32, fat_sector, sector)) {
         return;
     }
-    u32 preserved_top = read_u32(&sector[offset_in_sector]) & ~FAT_ENTRY_MASK;
+    uint32_t preserved_top = read_u32(&sector[offset_in_sector]) & ~FAT_ENTRY_MASK;
     write_u32(&sector[offset_in_sector], (value & FAT_ENTRY_MASK) | preserved_top);
     blockdev_write_sector(BLOCKDEV_FAT32, fat_sector, sector);
 }
 
-static bool cluster_in_use(u32 entry) {
+static bool cluster_in_use(uint32_t entry) {
     return entry != FAT32_FREE;
 }
 
 // Real O(n) scan from cluster 2 - no FSInfo-sector caching (see fat32.h).
 // Marks the found cluster EOC immediately to claim it. Returns 0 on
 // failure (0/1 are never valid data cluster numbers).
-static u32 alloc_cluster(void) {
-    u32 cluster = 2;
+static uint32_t alloc_cluster(void) {
+    uint32_t cluster = 2;
     while (cluster < g_fat32.total_clusters + 2) {
         if (!cluster_in_use(get_fat_entry(cluster))) {
             set_fat_entry(cluster, FAT32_EOC);
-            u8 zero[512];
+            uint8_t zero[512];
             int i = 0;
             while (i < 512) {
                 zero[i] = 0;
@@ -136,7 +136,7 @@ static u32 alloc_cluster(void) {
             }
             int s = 0;
             while (s < g_fat32.sectors_per_cluster) {
-                blockdev_write_sector(BLOCKDEV_FAT32, cluster_to_lba(cluster) + (u32) s, zero);
+                blockdev_write_sector(BLOCKDEV_FAT32, cluster_to_lba(cluster) + (uint32_t) s, zero);
                 s = s + 1;
             }
             return cluster;
@@ -146,10 +146,10 @@ static u32 alloc_cluster(void) {
     return 0;
 }
 
-static void free_cluster_chain(u32 start_cluster) {
-    u32 cluster = start_cluster;
+static void free_cluster_chain(uint32_t start_cluster) {
+    uint32_t cluster = start_cluster;
     while (cluster >= 2 && cluster < FAT32_EOC - 8) {
-        u32 next = get_fat_entry(cluster);
+        uint32_t next = get_fat_entry(cluster);
         set_fat_entry(cluster, FAT32_FREE);
         if (next < 2 || next >= FAT32_EOC - 8) {
             break;
@@ -226,13 +226,13 @@ static void entry_to_display_name(const fat32_dir_entry* e, char* out) {
     out[out_i] = '\0';
 }
 
-static u32 entry_first_cluster(const fat32_dir_entry* e) {
-    return ((u32) e->first_cluster_high << 16) | (u32) e->first_cluster_low;
+static uint32_t entry_first_cluster(const fat32_dir_entry* e) {
+    return ((uint32_t) e->first_cluster_high << 16) | (uint32_t) e->first_cluster_low;
 }
 
-static void set_entry_first_cluster(fat32_dir_entry* e, u32 cluster) {
-    e->first_cluster_high = (u16) ((cluster >> 16) & 0xFFFF);
-    e->first_cluster_low = (u16) (cluster & 0xFFFF);
+static void set_entry_first_cluster(fat32_dir_entry* e, uint32_t cluster) {
+    e->first_cluster_high = (uint16_t) ((cluster >> 16) & 0xFFFF);
+    e->first_cluster_low = (uint16_t) (cluster & 0xFFFF);
 }
 
 static int split_path(const char* path, char components[][12]) {
@@ -258,24 +258,24 @@ static int split_path(const char* path, char components[][12]) {
 // Scans one directory's whole cluster chain for name_83. On success,
 // fills *entry and the exact on-disk location (*lba, *offset) so a
 // caller can update it in place (delete/rewrite).
-static bool find_entry_in_dir(u32 dir_cluster, const char name_83[11], fat32_dir_entry* out,
-                                u32* out_lba, u32* out_offset) {
-    u32 cluster = dir_cluster;
+static bool find_entry_in_dir(uint32_t dir_cluster, const char name_83[11], fat32_dir_entry* out,
+                                uint32_t* out_lba, uint32_t* out_offset) {
+    uint32_t cluster = dir_cluster;
     while (cluster >= 2 && cluster < FAT32_EOC - 8) {
-        u32 s = 0;
+        uint32_t s = 0;
         while (s < g_fat32.sectors_per_cluster) {
-            u32 lba = cluster_to_lba(cluster) + s;
-            u8 sector[512];
+            uint32_t lba = cluster_to_lba(cluster) + s;
+            uint8_t sector[512];
             if (!blockdev_read_sector(BLOCKDEV_FAT32, lba, sector)) {
                 return false;
             }
-            u32 off = 0;
+            uint32_t off = 0;
             while (off < 512) {
                 fat32_dir_entry* e = (fat32_dir_entry*) &sector[off];
                 if (e->name[0] == 0x00) {
                     return false;  // end of valid entries in this directory
                 }
-                if ((u8) e->name[0] != 0xE5 && (e->attr & ATTR_LONG_NAME) != ATTR_LONG_NAME
+                if ((uint8_t) e->name[0] != 0xE5 && (e->attr & ATTR_LONG_NAME) != ATTR_LONG_NAME
                     && (e->attr & ATTR_VOLUME_ID) == 0) {
                     if (name_matches_83(e, name_83)) {
                         *out = *e;
@@ -296,22 +296,22 @@ static bool find_entry_in_dir(u32 dir_cluster, const char name_83[11], fat32_dir
 // Finds a never-used or deleted slot in a directory's chain, growing the
 // chain by one cluster (real directory growth) if every existing slot
 // is taken.
-static bool find_free_dir_slot(u32 dir_cluster, u32* out_lba, u32* out_offset) {
-    u32 cluster = dir_cluster;
-    u32 last_cluster = dir_cluster;
+static bool find_free_dir_slot(uint32_t dir_cluster, uint32_t* out_lba, uint32_t* out_offset) {
+    uint32_t cluster = dir_cluster;
+    uint32_t last_cluster = dir_cluster;
     while (cluster >= 2 && cluster < FAT32_EOC - 8) {
         last_cluster = cluster;
-        u32 s = 0;
+        uint32_t s = 0;
         while (s < g_fat32.sectors_per_cluster) {
-            u32 lba = cluster_to_lba(cluster) + s;
-            u8 sector[512];
+            uint32_t lba = cluster_to_lba(cluster) + s;
+            uint8_t sector[512];
             if (!blockdev_read_sector(BLOCKDEV_FAT32, lba, sector)) {
                 return false;
             }
-            u32 off = 0;
+            uint32_t off = 0;
             while (off < 512) {
                 fat32_dir_entry* e = (fat32_dir_entry*) &sector[off];
-                if (e->name[0] == 0x00 || (u8) e->name[0] == 0xE5) {
+                if (e->name[0] == 0x00 || (uint8_t) e->name[0] == 0xE5) {
                     *out_lba = lba;
                     *out_offset = off;
                     return true;
@@ -322,7 +322,7 @@ static bool find_free_dir_slot(u32 dir_cluster, u32* out_lba, u32* out_offset) {
         }
         cluster = get_fat_entry(cluster);
     }
-    u32 new_cluster = alloc_cluster();
+    uint32_t new_cluster = alloc_cluster();
     if (new_cluster == 0) {
         return false;
     }
@@ -332,8 +332,8 @@ static bool find_free_dir_slot(u32 dir_cluster, u32* out_lba, u32* out_offset) {
     return true;
 }
 
-static void write_entry_at(u32 lba, u32 offset, const fat32_dir_entry* entry) {
-    u8 sector[512];
+static void write_entry_at(uint32_t lba, uint32_t offset, const fat32_dir_entry* entry) {
+    uint8_t sector[512];
     if (!blockdev_read_sector(BLOCKDEV_FAT32, lba, sector)) {
         return;
     }
@@ -345,17 +345,17 @@ static void write_entry_at(u32 lba, u32 offset, const fat32_dir_entry* entry) {
 // Walks every component except the last, returns the directory cluster
 // that should hold the final component plus that component's own 8.3
 // name. A bare name (no '/') resolves against the root directory.
-static bool resolve_parent_dir(const char* path, u32* parent_cluster_out, char last_name_out[11]) {
+static bool resolve_parent_dir(const char* path, uint32_t* parent_cluster_out, char last_name_out[11]) {
     char components[MAX_PATH_DEPTH][12];
     int count = split_path(path, components);
     if (count == 0) {
         return false;
     }
-    u32 current = g_fat32.root_cluster;
+    uint32_t current = g_fat32.root_cluster;
     int i = 0;
     while (i < count - 1) {
         fat32_dir_entry e;
-        u32 lba, off;
+        uint32_t lba, off;
         if (!find_entry_in_dir(current, components[i], &e, &lba, &off) || (e.attr & ATTR_DIRECTORY) == 0) {
             return false;
         }
@@ -373,14 +373,14 @@ static bool resolve_parent_dir(const char* path, u32* parent_cluster_out, char l
 
 // Walks every component INCLUDING the last as a directory - for listing
 // an arbitrary directory's own contents. Empty path resolves to root.
-static bool resolve_dir(const char* path, u32* dir_cluster_out) {
+static bool resolve_dir(const char* path, uint32_t* dir_cluster_out) {
     char components[MAX_PATH_DEPTH][12];
     int count = split_path(path, components);
-    u32 current = g_fat32.root_cluster;
+    uint32_t current = g_fat32.root_cluster;
     int i = 0;
     while (i < count) {
         fat32_dir_entry e;
-        u32 lba, off;
+        uint32_t lba, off;
         if (!find_entry_in_dir(current, components[i], &e, &lba, &off) || (e.attr & ATTR_DIRECTORY) == 0) {
             return false;
         }
@@ -391,33 +391,33 @@ static bool resolve_dir(const char* path, u32* dir_cluster_out) {
     return true;
 }
 
-int fat32_read_file(const char* path, u8* out_buffer, u32 max_len) {
+int fat32_read_file(const char* path, uint8_t* out_buffer, uint32_t max_len) {
     if (!g_fat32.initialized) {
         return -1;
     }
-    u32 parent_cluster;
+    uint32_t parent_cluster;
     char name_83[11];
     if (!resolve_parent_dir(path, &parent_cluster, name_83)) {
         return -1;
     }
     fat32_dir_entry e;
-    u32 lba, off;
+    uint32_t lba, off;
     if (!find_entry_in_dir(parent_cluster, name_83, &e, &lba, &off) || (e.attr & ATTR_DIRECTORY) != 0) {
         return -1;
     }
     if (e.file_size > max_len) {
         return -2;
     }
-    u32 cluster = entry_first_cluster(&e);
-    u32 read_total = 0;
+    uint32_t cluster = entry_first_cluster(&e);
+    uint32_t read_total = 0;
     while (cluster >= 2 && cluster < FAT32_EOC - 8 && read_total < e.file_size) {
-        u32 s = 0;
+        uint32_t s = 0;
         while (s < g_fat32.sectors_per_cluster && read_total < e.file_size) {
-            u8 sector[512];
+            uint8_t sector[512];
             if (!blockdev_read_sector(BLOCKDEV_FAT32, cluster_to_lba(cluster) + s, sector)) {
                 return -1;
             }
-            u32 b = 0;
+            uint32_t b = 0;
             while (b < 512 && read_total < e.file_size) {
                 out_buffer[read_total] = sector[b];
                 read_total = read_total + 1;
@@ -430,27 +430,27 @@ int fat32_read_file(const char* path, u8* out_buffer, u32 max_len) {
     return (int) read_total;
 }
 
-bool fat32_write_file(const char* path, u8* data, u32 len) {
+bool fat32_write_file(const char* path, uint8_t* data, uint32_t len) {
     if (!g_fat32.initialized) {
         return false;
     }
-    u32 parent_cluster;
+    uint32_t parent_cluster;
     char name_83[11];
     if (!resolve_parent_dir(path, &parent_cluster, name_83)) {
         return false;
     }
     fat32_dir_entry existing;
-    u32 existing_lba, existing_off;
+    uint32_t existing_lba, existing_off;
     if (find_entry_in_dir(parent_cluster, name_83, &existing, &existing_lba, &existing_off)) {
         return false;  // create-only - see fat32.h's own doc comment
     }
 
-    u32 first_cluster = 0;
-    u32 prev_cluster = 0;
-    u32 written = 0;
+    uint32_t first_cluster = 0;
+    uint32_t prev_cluster = 0;
+    uint32_t written = 0;
     if (len > 0) {
         while (written < len) {
-            u32 c = alloc_cluster();
+            uint32_t c = alloc_cluster();
             if (c == 0) {
                 if (first_cluster != 0) {
                     free_cluster_chain(first_cluster);
@@ -464,15 +464,15 @@ bool fat32_write_file(const char* path, u8* data, u32 len) {
             }
             prev_cluster = c;
 
-            u32 s = 0;
+            uint32_t s = 0;
             while (s < g_fat32.sectors_per_cluster && written < len) {
-                u8 sector[512];
+                uint8_t sector[512];
                 int i = 0;
                 while (i < 512) {
                     sector[i] = 0;
                     i = i + 1;
                 }
-                u32 b = 0;
+                uint32_t b = 0;
                 while (b < 512 && written < len) {
                     sector[b] = data[written];
                     written = written + 1;
@@ -484,7 +484,7 @@ bool fat32_write_file(const char* path, u8* data, u32 len) {
         }
     }
 
-    u32 slot_lba, slot_off;
+    uint32_t slot_lba, slot_off;
     if (!find_free_dir_slot(parent_cluster, &slot_lba, &slot_off)) {
         if (first_cluster != 0) {
             free_cluster_chain(first_cluster);
@@ -493,7 +493,7 @@ bool fat32_write_file(const char* path, u8* data, u32 len) {
     }
     fat32_dir_entry entry;
     int z = 0;
-    u8* entry_bytes = (u8*) &entry;
+    uint8_t* entry_bytes = (uint8_t*) &entry;
     while (z < (int) sizeof(entry)) {
         entry_bytes[z] = 0;
         z = z + 1;
@@ -518,23 +518,23 @@ bool fat32_delete_file(const char* path) {
     if (!g_fat32.initialized) {
         return false;
     }
-    u32 parent_cluster;
+    uint32_t parent_cluster;
     char name_83[11];
     if (!resolve_parent_dir(path, &parent_cluster, name_83)) {
         return false;
     }
     fat32_dir_entry e;
-    u32 lba, off;
+    uint32_t lba, off;
     if (!find_entry_in_dir(parent_cluster, name_83, &e, &lba, &off)) {
         return false;
     }
-    u8 sector[512];
+    uint8_t sector[512];
     if (!blockdev_read_sector(BLOCKDEV_FAT32, lba, sector)) {
         return false;
     }
-    sector[off] = (u8) 0xE5;
+    sector[off] = (uint8_t) 0xE5;
     blockdev_write_sector(BLOCKDEV_FAT32, lba, sector);
-    u32 first = entry_first_cluster(&e);
+    uint32_t first = entry_first_cluster(&e);
     if (first >= 2) {
         free_cluster_chain(first);
     }
@@ -545,28 +545,28 @@ bool fat32_create_dir(const char* path) {
     if (!g_fat32.initialized) {
         return false;
     }
-    u32 parent_cluster;
+    uint32_t parent_cluster;
     char name_83[11];
     if (!resolve_parent_dir(path, &parent_cluster, name_83)) {
         return false;
     }
     fat32_dir_entry existing;
-    u32 existing_lba, existing_off;
+    uint32_t existing_lba, existing_off;
     if (find_entry_in_dir(parent_cluster, name_83, &existing, &existing_lba, &existing_off)) {
         return false;
     }
-    u32 new_cluster = alloc_cluster();
+    uint32_t new_cluster = alloc_cluster();
     if (new_cluster == 0) {
         return false;
     }
-    u32 slot_lba, slot_off;
+    uint32_t slot_lba, slot_off;
     if (!find_free_dir_slot(parent_cluster, &slot_lba, &slot_off)) {
         free_cluster_chain(new_cluster);
         return false;
     }
     fat32_dir_entry entry;
     int z = 0;
-    u8* entry_bytes = (u8*) &entry;
+    uint8_t* entry_bytes = (uint8_t*) &entry;
     while (z < (int) sizeof(entry)) {
         entry_bytes[z] = 0;
         z = z + 1;
@@ -587,30 +587,30 @@ bool fat32_create_dir(const char* path) {
     return true;
 }
 
-bool fat32_list_entry(const char* dir_path, int index, char* name_out, u32* size_out, bool* is_dir_out) {
+bool fat32_list_entry(const char* dir_path, int index, char* name_out, uint32_t* size_out, bool* is_dir_out) {
     if (!g_fat32.initialized) {
         return false;
     }
-    u32 dir_cluster;
+    uint32_t dir_cluster;
     if (!resolve_dir(dir_path, &dir_cluster)) {
         return false;
     }
     int seen = 0;
-    u32 cluster = dir_cluster;
+    uint32_t cluster = dir_cluster;
     while (cluster >= 2 && cluster < FAT32_EOC - 8) {
-        u32 s = 0;
+        uint32_t s = 0;
         while (s < g_fat32.sectors_per_cluster) {
-            u8 sector[512];
+            uint8_t sector[512];
             if (!blockdev_read_sector(BLOCKDEV_FAT32, cluster_to_lba(cluster) + s, sector)) {
                 return false;
             }
-            u32 off = 0;
+            uint32_t off = 0;
             while (off < 512) {
                 fat32_dir_entry* e = (fat32_dir_entry*) &sector[off];
                 if (e->name[0] == 0x00) {
                     return false;
                 }
-                if ((u8) e->name[0] != 0xE5 && (e->attr & ATTR_LONG_NAME) != ATTR_LONG_NAME
+                if ((uint8_t) e->name[0] != 0xE5 && (e->attr & ATTR_LONG_NAME) != ATTR_LONG_NAME
                     && (e->attr & ATTR_VOLUME_ID) == 0) {
                     if (seen == index) {
                         entry_to_display_name(e, name_out);
@@ -629,17 +629,17 @@ bool fat32_list_entry(const char* dir_path, int index, char* name_out, u32* size
     return false;
 }
 
-bool fat32_stat_file(const char* path, u32* size_out, bool* is_dir_out) {
+bool fat32_stat_file(const char* path, uint32_t* size_out, bool* is_dir_out) {
     if (!g_fat32.initialized) {
         return false;
     }
-    u32 parent_cluster;
+    uint32_t parent_cluster;
     char name_83[11];
     if (!resolve_parent_dir(path, &parent_cluster, name_83)) {
         return false;
     }
     fat32_dir_entry e;
-    u32 lba, off;
+    uint32_t lba, off;
     if (!find_entry_in_dir(parent_cluster, name_83, &e, &lba, &off)) {
         return false;
     }

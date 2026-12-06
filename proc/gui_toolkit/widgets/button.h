@@ -8,16 +8,16 @@
 
 typedef struct {
     int window_id;
-    u32 x, y, width, height;  // body-local rect, passed to window_id at init
+    uint32_t x, y, width, height;  // body-local rect, passed to window_id at init
     char* label;
-    u32 normal_color, pressed_color, label_color;
+    uint32_t normal_color, pressed_color, label_color;
     bool was_down;  // last-poll left-button state, for click edge detection
     bool last_rendered_pressed;  // what button_draw() last actually drew -
                                   // button_poll() only redraws on a change
 } button;
 
 static __attribute__((unused)) void button_draw(button* self, bool pressed) {
-    u32 color = pressed ? self->pressed_color : self->normal_color;
+    uint32_t color = pressed ? self->pressed_color : self->normal_color;
 
     gt_window_fill_rect_args fill_args;
     fill_args.id = self->window_id;
@@ -26,7 +26,7 @@ static __attribute__((unused)) void button_draw(button* self, bool pressed) {
     fill_args.width = self->width;
     fill_args.height = self->height;
     fill_args.color = color;
-    gt_syscall(30, (u64) &fill_args, 0, 0);
+    gt_syscall(30, (uint64_t) &fill_args, 0, 0);
 
     // Small left/vertical padding, not true centering - real text-width
     // measurement (label centering) is a natural next toolkit addition,
@@ -38,11 +38,11 @@ static __attribute__((unused)) void button_draw(button* self, bool pressed) {
     text_args.fg_color = self->label_color;
     text_args.bg_color = color;
     text_args.text = self->label;
-    gt_syscall(32, (u64) &text_args, 0, 0);
+    gt_syscall(32, (uint64_t) &text_args, 0, 0);
 }
 
-static __attribute__((unused)) void button_init(button* self, int window_id, u32 x, u32 y, u32 width, u32 height,
-                         char* label, u32 normal_color, u32 pressed_color, u32 label_color) {
+static __attribute__((unused)) void button_init(button* self, int window_id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+                         char* label, uint32_t normal_color, uint32_t pressed_color, uint32_t label_color) {
     self->window_id = window_id;
     self->x = x;
     self->y = y;
@@ -85,23 +85,23 @@ static __attribute__((unused)) bool button_poll(button* self) {
     // site and landing here, not a bug in *this* function. Logs and
     // bails out instead of dereferencing garbage, so the kernel survives
     // long enough to read the log.
-    if ((u64) self < 0x80000000 || (u64) self > 0x80220000) {
-        gt_debug_print("button_poll: BAD self ptr 0x", (u64) self);
+    if ((uint64_t) self < 0x80000000 || (uint64_t) self > 0x80220000) {
+        gt_debug_print("button_poll: BAD self ptr 0x", (uint64_t) self);
         return false;
     }
-    i32 win_x, win_y;
-    u32 win_width, win_height;
+    int32_t win_x, win_y;
+    uint32_t win_width, win_height;
     if (!gt_window_query(self->window_id, &win_x, &win_y, &win_width, &win_height)) {
         return false;
     }
-    i32 mouse_x, mouse_y;
-    u8 buttons;
+    int32_t mouse_x, mouse_y;
+    uint8_t buttons;
     gt_mouse_query(&mouse_x, &mouse_y, &buttons);
 
-    u32 screen_x = (u32) win_x + self->x;
-    u32 screen_y = (u32) win_y + self->y;
-    bool inside = (u32) mouse_x >= screen_x && (u32) mouse_x < screen_x + self->width
-        && (u32) mouse_y >= screen_y && (u32) mouse_y < screen_y + self->height;
+    uint32_t screen_x = (uint32_t) win_x + self->x;
+    uint32_t screen_y = (uint32_t) win_y + self->y;
+    bool inside = (uint32_t) mouse_x >= screen_x && (uint32_t) mouse_x < screen_x + self->width
+        && (uint32_t) mouse_y >= screen_y && (uint32_t) mouse_y < screen_y + self->height;
     bool left_down = (buttons & 1) != 0;
     bool clicked = inside && left_down && !self->was_down;
     self->was_down = left_down;

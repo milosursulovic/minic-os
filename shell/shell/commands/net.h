@@ -1,5 +1,7 @@
 #pragma once
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -16,6 +18,6 @@ void cmd_httpserve(void);
 
 // Shared with commands/hardware.c's cmd_nic - both print a 6-byte MAC in
 // the same colon-hex form.
-void print_mac(u8* mac);
+void print_mac(uint8_t* mac);
 
 #pragma GCC visibility pop

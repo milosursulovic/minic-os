@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 // The one, single embedded HMAC key for exec_sign.h's signature scheme -
 // this file is #included by BOTH the kernel build and tools/sign_exec.c's
@@ -23,7 +25,7 @@
 // signer and the sole verifier here - there is no second party this key
 // needs to keep a secret from in the threat model this item addresses.
 #define EXEC_SIGNING_KEY_LEN 32
-static const u8 EXEC_SIGNING_KEY[EXEC_SIGNING_KEY_LEN] = {
+static const uint8_t EXEC_SIGNING_KEY[EXEC_SIGNING_KEY_LEN] = {
     0x26, 0xc3, 0x14, 0xa3, 0x85, 0xcd, 0x1b, 0xf2,
     0xf1, 0x79, 0x59, 0xdb, 0x49, 0x84, 0x69, 0x78,
     0xf0, 0xac, 0xcf, 0x9a, 0xf5, 0xc9, 0x44, 0xc4,

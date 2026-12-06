@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "dot11.h"
 
 // Real, hand-written WPA2-PSK/CCMP 4-way handshake (real-hardware
@@ -24,9 +26,9 @@
 
 // Real PRF-384 (802.11i 8.5.1.1: HMAC-SHA1-based key expansion) over
 // PBKDF2-SHA1's own PMK - `ptk_out` is `WPA2_PTK_LEN` bytes.
-void wpa2_derive_ptk(const char* passphrase, u32 passphrase_len, const char* ssid, u32 ssid_len,
-                      const u8 aa[6], const u8 spa[6], const u8 anonce[32], const u8 snonce[32],
-                      u8 ptk_out[WPA2_PTK_LEN]);
+void wpa2_derive_ptk(const char* passphrase, uint32_t passphrase_len, const char* ssid, uint32_t ssid_len,
+                      const uint8_t aa[6], const uint8_t spa[6], const uint8_t anonce[32], const uint8_t snonce[32],
+                      uint8_t ptk_out[WPA2_PTK_LEN]);
 
 // Real 802.1X EAPOL-Key wire format is fixed-field, big-endian (unlike
 // 802.11's own little-endian frame_control/seq_ctrl, which happen to
@@ -48,7 +50,7 @@ typedef enum {
 // use. WPA2_HANDSHAKE_MIC_FAIL specifically means the passphrase was
 // wrong (the real, decisive distinction the GUI surfaces, per the plan
 // file) - WPA2_HANDSHAKE_TIMEOUT means the AP never responded at all.
-wpa2_status rtw89_wpa2_handshake(const wifi_network* net, const u8 bssid[6], const u8 our_mac[6],
-                                  const char* passphrase, u32 passphrase_len, u8 tk_out[16]);
+wpa2_status rtw89_wpa2_handshake(const wifi_network* net, const uint8_t bssid[6], const uint8_t our_mac[6],
+                                  const char* passphrase, uint32_t passphrase_len, uint8_t tk_out[16]);
 
 #pragma GCC visibility pop

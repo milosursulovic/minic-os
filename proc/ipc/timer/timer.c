@@ -6,7 +6,7 @@
 
 timer g_timers[TIMER_SLOTS];
 
-int timer_create(u64 duration_ticks) {
+int timer_create(uint64_t duration_ticks) {
     int i = 0;
     while (i < TIMER_SLOTS) {
         if (!g_timers[i].used) {

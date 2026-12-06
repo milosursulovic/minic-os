@@ -12,31 +12,31 @@ void cmd_pci(void) {
     pci_enumerate();
     vga_print("pci devices: 0x");
     serial_print("pci devices: 0x");
-    print_hex((u64) g_pci_device_count);
+    print_hex((uint64_t) g_pci_device_count);
     int i = 0;
     while (i < g_pci_device_count) {
         pci_device* d = &g_pci_devices[i];
         vga_print(" ");
         serial_print(" ");
-        print_hex((u64) d->bus);
+        print_hex((uint64_t) d->bus);
         vga_print(":");
         serial_print(":");
-        print_hex((u64) d->device);
+        print_hex((uint64_t) d->device);
         vga_print(".");
         serial_print(".");
-        print_hex((u64) d->function);
+        print_hex((uint64_t) d->function);
         vga_print(" vendor=0x");
         serial_print(" vendor=0x");
-        print_hex((u64) d->vendor_id);
+        print_hex((uint64_t) d->vendor_id);
         vga_print(" device=0x");
         serial_print(" device=0x");
-        print_hex((u64) d->device_id);
+        print_hex((uint64_t) d->device_id);
         vga_print(" class=0x");
         serial_print(" class=0x");
-        print_hex((u64) d->class_code);
+        print_hex((uint64_t) d->class_code);
         vga_print(" subclass=0x");
         serial_print(" subclass=0x");
-        print_hex((u64) d->subclass);
+        print_hex((uint64_t) d->subclass);
         i = i + 1;
     }
 }
@@ -51,7 +51,7 @@ void cmd_devices(void) {
     while (i < MAX_DEVICES) {
         char name[32];
         int category;
-        u32 info;
+        uint32_t info;
         if (device_manager_get(i, name, &category, &info)) {
             vga_print(name);
             serial_print(name);
@@ -67,7 +67,7 @@ void cmd_devices(void) {
             }
             vga_print(" info=0x");
             serial_print(" info=0x");
-            print_hex((u64) info);
+            print_hex((uint64_t) info);
             vga_print("  ");
             serial_print("  ");
             shown = shown + 1;
@@ -87,7 +87,7 @@ void cmd_nic(void) {
         serial_print("e1000 init failed - device not found at 0:3.0");
         return;
     }
-    u8 mac[6];
+    uint8_t mac[6];
     e1000_get_mac(&mac[0]);
     vga_print("e1000 mac=");
     serial_print("e1000 mac=");
@@ -95,7 +95,7 @@ void cmd_nic(void) {
     bool link_up = e1000_link_up();
     vga_print(" link_up=0x");
     serial_print(" link_up=0x");
-    print_hex((u64) link_up);
+    print_hex((uint64_t) link_up);
 }
 
 // Real, hand-checkable window into kernel/drivers/usb/usb_hid.c's own
@@ -106,37 +106,37 @@ void cmd_nic(void) {
 void cmd_usbinfo(void) {
     vga_print("usb mouse present=0x");
     serial_print("usb mouse present=0x");
-    print_hex((u64) g_usb_mouse_present);
+    print_hex((uint64_t) g_usb_mouse_present);
     vga_print(" x=0x");
     serial_print(" x=0x");
-    print_hex((u64) g_usb_mouse_x);
+    print_hex((uint64_t) g_usb_mouse_x);
     vga_print(" y=0x");
     serial_print(" y=0x");
-    print_hex((u64) g_usb_mouse_y);
+    print_hex((uint64_t) g_usb_mouse_y);
     vga_print(" buttons=0x");
     serial_print(" buttons=0x");
-    print_hex((u64) g_usb_mouse_buttons);
+    print_hex((uint64_t) g_usb_mouse_buttons);
     vga_print(" reports=0x");
     serial_print(" reports=0x");
-    print_hex((u64) g_usb_mouse_report_count);
+    print_hex((uint64_t) g_usb_mouse_report_count);
     vga_print("  usb keyboard present=0x");
     serial_print("  usb keyboard present=0x");
-    print_hex((u64) g_usb_keyboard_present);
+    print_hex((uint64_t) g_usb_keyboard_present);
     vga_print(" modifiers=0x");
     serial_print(" modifiers=0x");
-    print_hex((u64) g_usb_key_modifiers);
+    print_hex((uint64_t) g_usb_key_modifiers);
     vga_print(" keycodes=0x");
     serial_print(" keycodes=0x");
     int i = 0;
     while (i < 6) {
-        print_hex((u64) g_usb_last_keycodes[i]);
+        print_hex((uint64_t) g_usb_last_keycodes[i]);
         vga_print(" ");
         serial_print(" ");
         i = i + 1;
     }
     vga_print("events=0x");
     serial_print("events=0x");
-    print_hex((u64) g_usb_key_event_count);
+    print_hex((uint64_t) g_usb_key_event_count);
 }
 
 // Real, hand-checkable window into kernel/net/rtw89/rtw89.c's own
@@ -148,5 +148,5 @@ void cmd_usbinfo(void) {
 void cmd_wifi(void) {
     vga_print("rtw89 fwdl_status=0x");
     serial_print("rtw89 fwdl_status=0x");
-    print_hex((u64) g_rtw89_fwdl_status);
+    print_hex((uint64_t) g_rtw89_fwdl_status);
 }

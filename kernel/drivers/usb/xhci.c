@@ -72,32 +72,32 @@
 #define RING_SIZE 32  // 31 usable entries + 1 Link TRB
 
 typedef struct __attribute__((packed, aligned(16))) {
-    u64 parameter;
-    u32 status;
-    u32 control;
+    uint64_t parameter;
+    uint32_t status;
+    uint32_t control;
 } xhci_trb;
 
 typedef struct __attribute__((packed, aligned(16))) {
-    u64 ring_segment_base;
-    u32 ring_segment_size;  // bits0-15 valid, rest reserved
-    u32 reserved;
+    uint64_t ring_segment_base;
+    uint32_t ring_segment_size;  // bits0-15 valid, rest reserved
+    uint32_t reserved;
 } xhci_erst_entry;
 
-static u64 g_mmio_base;
-static u64 g_op_base;
-static u64 g_rt_base;
-static u64 g_db_base;
-static u32 g_context_size;  // 32 or 64, from HCCPARAMS1.CSZ
+static uint64_t g_mmio_base;
+static uint64_t g_op_base;
+static uint64_t g_rt_base;
+static uint64_t g_db_base;
+static uint32_t g_context_size;  // 32 or 64, from HCCPARAMS1.CSZ
 static int g_max_ports;
 
 static xhci_trb g_cmd_ring[RING_SIZE] __attribute__((aligned(64)));
-static u32 g_cmd_enqueue;
-static u32 g_cmd_cycle = 1;
+static uint32_t g_cmd_enqueue;
+static uint32_t g_cmd_cycle = 1;
 
 static xhci_trb g_event_ring[RING_SIZE] __attribute__((aligned(64)));
 static xhci_erst_entry g_erst[1] __attribute__((aligned(64)));
-static u32 g_evt_dequeue;
-static u32 g_evt_cycle = 1;
+static uint32_t g_evt_dequeue;
+static uint32_t g_evt_cycle = 1;
 
 static void* g_dcbaa;  // one page: DCBAA[0]=scratchpad array ptr (if any), [1..XHCI_MAX_SLOTS]=per-slot output context ptr
 
@@ -105,58 +105,58 @@ static void* g_dcbaa;  // one page: DCBAA[0]=scratchpad array ptr (if any), [1..
 
 typedef struct {
     bool used;
-    u8 speed;  // PORTSC Port Speed value at enumeration (1=FS,2=LS,3=HS) - reused by Configure Endpoint's Slot Context rewrite
-    u8 root_hub_port;
+    uint8_t speed;  // PORTSC Port Speed value at enumeration (1=FS,2=LS,3=HS) - reused by Configure Endpoint's Slot Context rewrite
+    uint8_t root_hub_port;
     void* output_ctx;
     xhci_trb* ep0_ring;
-    u32 ep0_enqueue;
-    u32 ep0_cycle;
+    uint32_t ep0_enqueue;
+    uint32_t ep0_cycle;
     xhci_trb* hid_ring;
-    u32 hid_enqueue;
-    u32 hid_cycle;
-    u8 hid_dci;
+    uint32_t hid_enqueue;
+    uint32_t hid_cycle;
+    uint8_t hid_dci;
 } xhci_slot_state;
 static xhci_slot_state g_slot_state[XHCI_MAX_SLOTS + 1];  // index 1..XHCI_MAX_SLOTS (real hw slot ids); 0 unused
 
 // usbhc.c's own fixed periodic-slot convention (0=mouse,1=keyboard) ->
 // which real hw slot id that device ended up on, and its own
 // last-polled-report bookkeeping.
-static u8 g_periodic_hw_slot[2];
+static uint8_t g_periodic_hw_slot[2];
 static bool g_periodic_ready[2];
-static u32 g_periodic_actual_len[2];
-static u8* g_periodic_buf[2];
-static u8 g_periodic_max_packet[2];
+static uint32_t g_periodic_actual_len[2];
+static uint8_t* g_periodic_buf[2];
+static uint8_t g_periodic_max_packet[2];
 
-static u64 phys_of(void* p) {
-    return (u64) p;
+static uint64_t phys_of(void* p) {
+    return (uint64_t) p;
 }
 
-static u32 reg_read32(u64 addr) {
-    return *(volatile u32*) addr;
+static uint32_t reg_read32(uint64_t addr) {
+    return *(volatile uint32_t*) addr;
 }
 
-static void reg_write32(u64 addr, u32 value) {
-    *(volatile u32*) addr = value;
+static void reg_write32(uint64_t addr, uint32_t value) {
+    *(volatile uint32_t*) addr = value;
 }
 
-static void reg_write64(u64 addr, u64 value) {
-    reg_write32(addr, (u32) value);
-    reg_write32(addr + 4, (u32) (value >> 32));
+static void reg_write64(uint64_t addr, uint64_t value) {
+    reg_write32(addr, (uint32_t) value);
+    reg_write32(addr + 4, (uint32_t) (value >> 32));
 }
 
 static void zero_page(void* page) {
-    u8* p = (u8*) page;
-    u32 i = 0;
+    uint8_t* p = (uint8_t*) page;
+    uint32_t i = 0;
     while (i < 4096) {
         p[i] = 0;
         i = i + 1;
     }
 }
 
-static bool bounded_wait_bits(u64 addr, u32 mask, bool want_set) {
-    u32 spins = 0;
+static bool bounded_wait_bits(uint64_t addr, uint32_t mask, bool want_set) {
+    uint32_t spins = 0;
     while (spins < 2000000) {
-        u32 v = reg_read32(addr);
+        uint32_t v = reg_read32(addr);
         bool set = (v & mask) != 0;
         if (set == want_set) {
             return true;
@@ -174,14 +174,14 @@ static bool bounded_wait_bits(u64 addr, u32 mask, bool want_set) {
 // array index (N+1) in BOTH layouts (bit0=slot, bit(dci)=EP dci) -
 // this falls out of the Input array's own index-1 offset from flags.
 static void* ctx_at(void* base, int array_index) {
-    return (u8*) base + (u64) array_index * g_context_size;
+    return (uint8_t*) base + (uint64_t) array_index * g_context_size;
 }
 
-static void ctx_write(void* ctx, int dword_index, u32 value) {
-    *(u32*) ((u8*) ctx + dword_index * 4) = value;
+static void ctx_write(void* ctx, int dword_index, uint32_t value) {
+    *(uint32_t*) ((uint8_t*) ctx + dword_index * 4) = value;
 }
 
-static void set_trb(xhci_trb* trb, u64 parameter, u32 status, u32 control) {
+static void set_trb(xhci_trb* trb, uint64_t parameter, uint32_t status, uint32_t control) {
     trb->parameter = parameter;
     trb->status = status;
     trb->control = control;
@@ -192,20 +192,20 @@ static void set_trb(xhci_trb* trb, u64 parameter, u32 status, u32 control) {
 // Command Ring and every per-endpoint Transfer Ring.
 static void init_ring_link(xhci_trb* ring) {
     set_trb(&ring[RING_SIZE - 1], phys_of(&ring[0]), 0,
-            ((u32) TRB_LINK << TRB_TYPE_SHIFT) | TRB_TC);
+            ((uint32_t) TRB_LINK << TRB_TYPE_SHIFT) | TRB_TC);
 }
 
 // Enqueues one TRB onto a software-managed ring (Command Ring or a
 // Transfer Ring), handling wraparound via the ring's own Link TRB -
 // returns the physical address of the slot used (so the caller can
 // match it against a later completion event).
-static u64 ring_enqueue(xhci_trb* ring, u32* enqueue, u32* cycle, u64 parameter, u32 status, u32 control_no_cycle) {
+static uint64_t ring_enqueue(xhci_trb* ring, uint32_t* enqueue, uint32_t* cycle, uint64_t parameter, uint32_t status, uint32_t control_no_cycle) {
     xhci_trb* slot = &ring[*enqueue];
-    u64 my_phys = phys_of(slot);
+    uint64_t my_phys = phys_of(slot);
     set_trb(slot, parameter, status, control_no_cycle | *cycle);
     *enqueue = *enqueue + 1;
     if (*enqueue == RING_SIZE - 1) {
-        ring[RING_SIZE - 1].control = ((u32) TRB_LINK << TRB_TYPE_SHIFT) | TRB_TC | *cycle;
+        ring[RING_SIZE - 1].control = ((uint32_t) TRB_LINK << TRB_TYPE_SHIFT) | TRB_TC | *cycle;
         *enqueue = 0;
         *cycle = *cycle ^ 1;
     }
@@ -235,18 +235,18 @@ static bool try_consume_event(xhci_trb* out) {
 // specific source TRB pointer (0 = don't care) - any other event seen
 // along the way is a stray (this driver never has more than one
 // command/transfer genuinely outstanding) and is silently dropped.
-static bool wait_for_event(u8 want_type, u64 match_ptr, u32* status_out, u8* slot_out) {
-    u32 spins = 0;
+static bool wait_for_event(uint8_t want_type, uint64_t match_ptr, uint32_t* status_out, uint8_t* slot_out) {
+    uint32_t spins = 0;
     while (spins < 20000000) {
         xhci_trb entry;
         if (try_consume_event(&entry)) {
-            u8 type = (u8) ((entry.control >> TRB_TYPE_SHIFT) & 0x3F);
+            uint8_t type = (uint8_t) ((entry.control >> TRB_TYPE_SHIFT) & 0x3F);
             if (type == want_type && (match_ptr == 0 || entry.parameter == match_ptr)) {
                 if (status_out != 0) {
                     *status_out = entry.status;
                 }
                 if (slot_out != 0) {
-                    *slot_out = (u8) ((entry.control >> 24) & 0xFF);
+                    *slot_out = (uint8_t) ((entry.control >> 24) & 0xFF);
                 }
                 return true;
             }
@@ -256,17 +256,17 @@ static bool wait_for_event(u8 want_type, u64 match_ptr, u32* status_out, u8* slo
     return false;
 }
 
-static bool ring_command(u64 parameter, u32 status, u32 control_no_cycle, u32* status_out, u8* slot_out) {
-    u64 my_phys = ring_enqueue(g_cmd_ring, &g_cmd_enqueue, &g_cmd_cycle, parameter, status, control_no_cycle);
+static bool ring_command(uint64_t parameter, uint32_t status, uint32_t control_no_cycle, uint32_t* status_out, uint8_t* slot_out) {
+    uint64_t my_phys = ring_enqueue(g_cmd_ring, &g_cmd_enqueue, &g_cmd_cycle, parameter, status, control_no_cycle);
     reg_write32(g_db_base + 0, 0);
     return wait_for_event(TRB_CMD_COMPLETION_EVENT, my_phys, status_out, slot_out);
 }
 
-static bool completion_ok(u32 status) {
+static bool completion_ok(uint32_t status) {
     return ((status >> 24) & 0xFF) == 1;  // Completion Code 1 = Success
 }
 
-static bool find_xhci_controller(u8* bus_out, u8* device_out, u8* function_out) {
+static bool find_xhci_controller(uint8_t* bus_out, uint8_t* device_out, uint8_t* function_out) {
     pci_enumerate();
     int i = 0;
     while (i < g_pci_device_count) {
@@ -282,7 +282,7 @@ static bool find_xhci_controller(u8* bus_out, u8* device_out, u8* function_out) 
     return false;
 }
 
-static const u64 XHCI_MMIO_VADDR = 0x66000000;
+static const uint64_t XHCI_MMIO_VADDR = 0x66000000;
 // QEMU's own qemu-xhci reports a real BAR0 extent of exactly 0x4000
 // bytes (confirmed via monitor `info qtree`: "bar 0: mem at 0xfebb0000
 // [0xfebb3fff]") - mapping more than that (this driver originally tried
@@ -291,30 +291,30 @@ static const u64 XHCI_MMIO_VADDR = 0x66000000;
 // real hardware may need a proper BAR-sizing probe (write all-1s, read
 // back) instead of a fixed constant - out of scope while this item's
 // verification stays QEMU-only.
-static const u64 XHCI_MMIO_PAGES = 4;
+static const uint64_t XHCI_MMIO_PAGES = 4;
 
 int xhci_port_count(void) {
     return g_max_ports;
 }
 
 bool xhci_init(void) {
-    u8 bus, device, function;
+    uint8_t bus, device, function;
     if (!find_xhci_controller(&bus, &device, &function)) {
         return false;
     }
 
-    u32 command = pci_config_read_dword(bus, device, function, 0x04);
+    uint32_t command = pci_config_read_dword(bus, device, function, 0x04);
     command = command | 0x2 | 0x4;  // memory space + bus master
     pci_config_write_dword(bus, device, function, 0x04, command);
 
-    u32 bar0_lo = pci_config_read_dword(bus, device, function, 0x10) & ~((u32) 0xF);
-    u32 bar0_hi = pci_config_read_dword(bus, device, function, 0x14);
-    u64 mmio_phys = (((u64) bar0_hi) << 32) | (u64) bar0_lo;
+    uint32_t bar0_lo = pci_config_read_dword(bus, device, function, 0x10) & ~((uint32_t) 0xF);
+    uint32_t bar0_hi = pci_config_read_dword(bus, device, function, 0x14);
+    uint64_t mmio_phys = (((uint64_t) bar0_hi) << 32) | (uint64_t) bar0_lo;
     if (mmio_phys == 0) {
         return false;
     }
 
-    u64 page = 0;
+    uint64_t page = 0;
     while (page < XHCI_MMIO_PAGES) {
         if (!map_page(XHCI_MMIO_VADDR + page * 4096, mmio_phys + page * 4096, 0x02 | PAGE_NX)) {
             return false;
@@ -323,18 +323,18 @@ bool xhci_init(void) {
     }
     g_mmio_base = XHCI_MMIO_VADDR;
 
-    u8 cap_length = *(volatile u8*) g_mmio_base;
+    uint8_t cap_length = *(volatile uint8_t*) g_mmio_base;
     g_op_base = g_mmio_base + cap_length;
-    u32 dboff = reg_read32(g_mmio_base + 0x14) & ~0x3u;
-    u32 rtsoff = reg_read32(g_mmio_base + 0x18) & ~0x1Fu;
+    uint32_t dboff = reg_read32(g_mmio_base + 0x14) & ~0x3u;
+    uint32_t rtsoff = reg_read32(g_mmio_base + 0x18) & ~0x1Fu;
     g_db_base = g_mmio_base + dboff;
     g_rt_base = g_mmio_base + rtsoff;
 
-    u32 hcsparams1 = reg_read32(g_mmio_base + 0x04);
+    uint32_t hcsparams1 = reg_read32(g_mmio_base + 0x04);
     g_max_ports = (int) ((hcsparams1 >> 24) & 0xFF);
-    u32 hcsparams2 = reg_read32(g_mmio_base + 0x08);
-    u32 max_scratchpad = ((hcsparams2 >> 21 & 0x1F) << 5) | (hcsparams2 >> 27 & 0x1F);
-    u32 hccparams1 = reg_read32(g_mmio_base + 0x10);
+    uint32_t hcsparams2 = reg_read32(g_mmio_base + 0x08);
+    uint32_t max_scratchpad = ((hcsparams2 >> 21 & 0x1F) << 5) | (hcsparams2 >> 27 & 0x1F);
+    uint32_t hccparams1 = reg_read32(g_mmio_base + 0x10);
     g_context_size = ((hccparams1 & 0x4) != 0) ? 64 : 32;
 
     // Reset: HCRST, wait for it to self-clear AND CNR to drop.
@@ -361,16 +361,16 @@ bool xhci_init(void) {
             return false;
         }
         zero_page(scratch_array);
-        u32 s = 0;
+        uint32_t s = 0;
         while (s < max_scratchpad && s < 512) {  // one page of 64-bit pointers holds 512 entries - real headroom
             void* buf = alloc_frame();
             if (buf == 0) {
                 return false;
             }
-            ((u64*) scratch_array)[s] = phys_of(buf);
+            ((uint64_t*) scratch_array)[s] = phys_of(buf);
             s = s + 1;
         }
-        ((u64*) g_dcbaa)[0] = phys_of(scratch_array);
+        ((uint64_t*) g_dcbaa)[0] = phys_of(scratch_array);
     }
 
     init_ring_link(g_cmd_ring);
@@ -393,12 +393,12 @@ bool xhci_init(void) {
 }
 
 static bool port_reset(int port) {
-    u64 addr = g_op_base + OP_PORTSC(port);
-    u32 status = reg_read32(addr);
+    uint64_t addr = g_op_base + OP_PORTSC(port);
+    uint32_t status = reg_read32(addr);
     if ((status & PORTSC_CCS) == 0) {
         return false;
     }
-    u32 speed = (status >> PORTSC_SPEED_SHIFT) & 0xF;
+    uint32_t speed = (status >> PORTSC_SPEED_SHIFT) & 0xF;
     if (speed >= 4) {
         return false;  // SuperSpeed - documented scope limit, Low/Full-Speed only
     }
@@ -412,15 +412,15 @@ static bool port_reset(int port) {
     return (status & PORTSC_CCS) != 0 && (status & PORTSC_PED) != 0;
 }
 
-static void build_setup(u8* setup, u8 request_type, u8 request, u16 value, u16 index, u16 length) {
+static void build_setup(uint8_t* setup, uint8_t request_type, uint8_t request, uint16_t value, uint16_t index, uint16_t length) {
     setup[0] = request_type;
     setup[1] = request;
-    setup[2] = (u8) (value & 0xFF);
-    setup[3] = (u8) ((value >> 8) & 0xFF);
-    setup[4] = (u8) (index & 0xFF);
-    setup[5] = (u8) ((index >> 8) & 0xFF);
-    setup[6] = (u8) (length & 0xFF);
-    setup[7] = (u8) ((length >> 8) & 0xFF);
+    setup[2] = (uint8_t) (value & 0xFF);
+    setup[3] = (uint8_t) ((value >> 8) & 0xFF);
+    setup[4] = (uint8_t) (index & 0xFF);
+    setup[5] = (uint8_t) ((index >> 8) & 0xFF);
+    setup[6] = (uint8_t) (length & 0xFF);
+    setup[7] = (uint8_t) ((length >> 8) & 0xFF);
 }
 
 #define REQ_GET_DESCRIPTOR 0x06
@@ -433,32 +433,32 @@ static void build_setup(u8* setup, u8 request_type, u8 request, u16 value, u16 i
 // Data Stage + Status Stage (opposite direction, IOC set so we always
 // get an event to wait on). Returns actual bytes transferred (Data
 // Stage's own reported residual), or -1 on error/timeout.
-static int control_transfer(xhci_slot_state* st, u8 hw_slot_id, u8 setup[8], u8* data, u16 data_len, bool data_is_in) {
-    u64 setup_param;
-    u8* sp = (u8*) &setup_param;
+static int control_transfer(xhci_slot_state* st, uint8_t hw_slot_id, uint8_t setup[8], uint8_t* data, uint16_t data_len, bool data_is_in) {
+    uint64_t setup_param;
+    uint8_t* sp = (uint8_t*) &setup_param;
     int si = 0;
     while (si < 8) {
         sp[si] = setup[si];
         si = si + 1;
     }
-    u32 trt = data_len == 0 ? 0 : (data_is_in ? 3u : 2u);
+    uint32_t trt = data_len == 0 ? 0 : (data_is_in ? 3u : 2u);
     ring_enqueue(st->ep0_ring, &st->ep0_enqueue, &st->ep0_cycle, setup_param, 8,
-                 ((u32) TRB_SETUP_STAGE << TRB_TYPE_SHIFT) | TRB_IDT | (trt << 16));
+                 ((uint32_t) TRB_SETUP_STAGE << TRB_TYPE_SHIFT) | TRB_IDT | (trt << 16));
 
     if (data_len > 0) {
-        u32 dir = data_is_in ? TRB_DIR_IN : 0;
+        uint32_t dir = data_is_in ? TRB_DIR_IN : 0;
         ring_enqueue(st->ep0_ring, &st->ep0_enqueue, &st->ep0_cycle, phys_of(data), data_len,
-                     ((u32) TRB_DATA_STAGE << TRB_TYPE_SHIFT) | dir);
+                     ((uint32_t) TRB_DATA_STAGE << TRB_TYPE_SHIFT) | dir);
     }
 
-    u32 status_dir = data_len > 0 ? (data_is_in ? 0 : TRB_DIR_IN) : TRB_DIR_IN;
-    u64 status_phys = ring_enqueue(st->ep0_ring, &st->ep0_enqueue, &st->ep0_cycle, 0, 0,
-                                    ((u32) TRB_STATUS_STAGE << TRB_TYPE_SHIFT) | TRB_IOC | status_dir);
+    uint32_t status_dir = data_len > 0 ? (data_is_in ? 0 : TRB_DIR_IN) : TRB_DIR_IN;
+    uint64_t status_phys = ring_enqueue(st->ep0_ring, &st->ep0_enqueue, &st->ep0_cycle, 0, 0,
+                                    ((uint32_t) TRB_STATUS_STAGE << TRB_TYPE_SHIFT) | TRB_IOC | status_dir);
 
     // Doorbell value = Device Context Index; EP0 (control) is always DCI 1.
-    reg_write32(g_db_base + (u64) hw_slot_id * 4, 1);
+    reg_write32(g_db_base + (uint64_t) hw_slot_id * 4, 1);
 
-    u32 evt_status;
+    uint32_t evt_status;
     if (!wait_for_event(TRB_TRANSFER_EVENT, status_phys, &evt_status, 0)) {
         return -1;
     }
@@ -473,12 +473,12 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
     if (!port_reset(port)) {
         return false;
     }
-    u32 portsc = reg_read32(g_op_base + OP_PORTSC(port));
-    u8 speed = (u8) ((portsc >> PORTSC_SPEED_SHIFT) & 0xF);
+    uint32_t portsc = reg_read32(g_op_base + OP_PORTSC(port));
+    uint8_t speed = (uint8_t) ((portsc >> PORTSC_SPEED_SHIFT) & 0xF);
 
-    u32 slot_status;
-    u8 hw_slot_id = 0;
-    if (!ring_command(0, 0, (u32) TRB_ENABLE_SLOT << TRB_TYPE_SHIFT, &slot_status, &hw_slot_id)) {
+    uint32_t slot_status;
+    uint8_t hw_slot_id = 0;
+    if (!ring_command(0, 0, (uint32_t) TRB_ENABLE_SLOT << TRB_TYPE_SHIFT, &slot_status, &hw_slot_id)) {
         return false;
     }
     if (!completion_ok(slot_status) || hw_slot_id == 0 || hw_slot_id > XHCI_MAX_SLOTS) {
@@ -488,7 +488,7 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
     xhci_slot_state* st = &g_slot_state[hw_slot_id];
     st->used = true;
     st->speed = speed;
-    st->root_hub_port = (u8) port;
+    st->root_hub_port = (uint8_t) port;
     st->output_ctx = alloc_frame();
     st->ep0_ring = (xhci_trb*) alloc_frame();
     if (st->output_ctx == 0 || st->ep0_ring == 0) {
@@ -499,7 +499,7 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
     init_ring_link(st->ep0_ring);
     st->ep0_enqueue = 0;
     st->ep0_cycle = 1;
-    ((u64*) g_dcbaa)[hw_slot_id] = phys_of(st->output_ctx);
+    ((uint64_t*) g_dcbaa)[hw_slot_id] = phys_of(st->output_ctx);
 
     void* input = alloc_frame();
     if (input == 0) {
@@ -508,16 +508,16 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
     zero_page(input);
     ctx_write(ctx_at(input, 0), 1, 0x3);  // Add flags: bit0=slot, bit1=EP0(dci1)
     void* slot_ctx = ctx_at(input, 1);
-    ctx_write(slot_ctx, 0, ((u32) speed << 20) | (1u << 27));  // Route=0, Speed, Context Entries=1
-    ctx_write(slot_ctx, 1, (u32) port << 16);                   // Root Hub Port Number
+    ctx_write(slot_ctx, 0, ((uint32_t) speed << 20) | (1u << 27));  // Route=0, Speed, Context Entries=1
+    ctx_write(slot_ctx, 1, (uint32_t) port << 16);                   // Root Hub Port Number
     void* ep0_ctx = ctx_at(input, 2);
     ctx_write(ep0_ctx, 1, (3u << 1) | (4u << 3) | (8u << 16));  // CErr=3, Type=Control, MaxPacketSize=8 (initial guess)
     ctx_write(ep0_ctx, 2, (phys_of(st->ep0_ring) & ~0xFull) | 1);  // TR Dequeue Ptr lo + DCS=1
-    ctx_write(ep0_ctx, 3, (u32) (phys_of(st->ep0_ring) >> 32));
+    ctx_write(ep0_ctx, 3, (uint32_t) (phys_of(st->ep0_ring) >> 32));
     ctx_write(ep0_ctx, 4, 8);  // Average TRB Length
 
-    u32 addr_status;
-    if (!ring_command(phys_of(input), 0, ((u32) TRB_ADDRESS_DEVICE << TRB_TYPE_SHIFT) | ((u32) hw_slot_id << 24),
+    uint32_t addr_status;
+    if (!ring_command(phys_of(input), 0, ((uint32_t) TRB_ADDRESS_DEVICE << TRB_TYPE_SHIFT) | ((uint32_t) hw_slot_id << 24),
                        &addr_status, 0)) {
         return false;
     }
@@ -525,23 +525,23 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
         return false;
     }
 
-    u8 setup[8];
-    u8 buf[64];
-    build_setup(setup, 0x80, REQ_GET_DESCRIPTOR, (u16) (DESC_DEVICE << 8), 0, 8);
+    uint8_t setup[8];
+    uint8_t buf[64];
+    build_setup(setup, 0x80, REQ_GET_DESCRIPTOR, (uint16_t) (DESC_DEVICE << 8), 0, 8);
     if (control_transfer(st, hw_slot_id, setup, buf, 8, true) < 8) {
         return false;
     }
-    u8 real_max_packet = buf[7];
+    uint8_t real_max_packet = buf[7];
     if (real_max_packet != 0 && real_max_packet != 8) {
         zero_page(input);
         ctx_write(ctx_at(input, 0), 1, 0x2);  // Add flags: bit1=EP0 only
         void* ep0_ctx2 = ctx_at(input, 2);
-        ctx_write(ep0_ctx2, 1, (3u << 1) | (4u << 3) | ((u32) real_max_packet << 16));
+        ctx_write(ep0_ctx2, 1, (3u << 1) | (4u << 3) | ((uint32_t) real_max_packet << 16));
         ctx_write(ep0_ctx2, 2, (phys_of(st->ep0_ring) & ~0xFull) | 1);
-        ctx_write(ep0_ctx2, 3, (u32) (phys_of(st->ep0_ring) >> 32));
+        ctx_write(ep0_ctx2, 3, (uint32_t) (phys_of(st->ep0_ring) >> 32));
         ctx_write(ep0_ctx2, 4, real_max_packet);
-        u32 eval_status;
-        ring_command(phys_of(input), 0, ((u32) TRB_EVALUATE_CONTEXT << TRB_TYPE_SHIFT) | ((u32) hw_slot_id << 24),
+        uint32_t eval_status;
+        ring_command(phys_of(input), 0, ((uint32_t) TRB_EVALUATE_CONTEXT << TRB_TYPE_SHIFT) | ((uint32_t) hw_slot_id << 24),
                      &eval_status, 0);
         // A failed Evaluate Context here just means we keep using the
         // 8-byte guess - not fatal (every real LS/FS device's EP0 max
@@ -549,30 +549,30 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
         // devices that genuinely differ, not because it's commonly hit).
     }
 
-    build_setup(setup, 0x80, REQ_GET_DESCRIPTOR, (u16) (DESC_DEVICE << 8), 0, 18);
+    build_setup(setup, 0x80, REQ_GET_DESCRIPTOR, (uint16_t) (DESC_DEVICE << 8), 0, 18);
     if (control_transfer(st, hw_slot_id, setup, buf, 18, true) < 18) {
         return false;
     }
-    out->vendor_id = (u16) (buf[8] | (buf[9] << 8));
-    out->product_id = (u16) (buf[10] | (buf[11] << 8));
+    out->vendor_id = (uint16_t) (buf[8] | (buf[9] << 8));
+    out->product_id = (uint16_t) (buf[10] | (buf[11] << 8));
     out->device_class = buf[4];
     out->address = hw_slot_id;
     out->max_packet_size = real_max_packet != 0 ? real_max_packet : 8;
 
-    build_setup(setup, 0x80, REQ_GET_DESCRIPTOR, (u16) (DESC_CONFIGURATION << 8), 0, 9);
+    build_setup(setup, 0x80, REQ_GET_DESCRIPTOR, (uint16_t) (DESC_CONFIGURATION << 8), 0, 9);
     if (control_transfer(st, hw_slot_id, setup, buf, 9, true) < 9) {
         return false;
     }
-    u16 total_len = (u16) (buf[2] | (buf[3] << 8));
+    uint16_t total_len = (uint16_t) (buf[2] | (buf[3] << 8));
     if (total_len > sizeof(buf)) {
-        total_len = (u16) sizeof(buf);
+        total_len = (uint16_t) sizeof(buf);
     }
-    build_setup(setup, 0x80, REQ_GET_DESCRIPTOR, (u16) (DESC_CONFIGURATION << 8), 0, total_len);
+    build_setup(setup, 0x80, REQ_GET_DESCRIPTOR, (uint16_t) (DESC_CONFIGURATION << 8), 0, total_len);
     int got = control_transfer(st, hw_slot_id, setup, buf, total_len, true);
     if (got < 9) {
         return false;
     }
-    u8 config_value = buf[5];
+    uint8_t config_value = buf[5];
     out->interface_protocol = 0;
     out->endpoint = 0;
     parse_hid_endpoint(buf, got, &out->endpoint, &out->interface_protocol);
@@ -593,7 +593,7 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
 // comfortably in the few-ms range this value already targets).
 #define HID_INTERVAL_FIELD 6  // 2^6 * 125us = 8ms
 
-static void configure_hid_endpoint(xhci_slot_state* st, u8 hw_slot_id, u8 dci, u8 max_packet_size) {
+static void configure_hid_endpoint(xhci_slot_state* st, uint8_t hw_slot_id, uint8_t dci, uint8_t max_packet_size) {
     void* input = alloc_frame();
     if (input == 0) {
         return;
@@ -601,33 +601,33 @@ static void configure_hid_endpoint(xhci_slot_state* st, u8 hw_slot_id, u8 dci, u
     zero_page(input);
     ctx_write(ctx_at(input, 0), 1, 0x1u | (1u << dci));  // Add flags: bit0=slot, bit(dci)=new endpoint
     void* slot_ctx = ctx_at(input, 1);
-    ctx_write(slot_ctx, 0, ((u32) st->speed << 20) | ((u32) dci << 27));  // Context Entries = dci (highest configured)
-    ctx_write(slot_ctx, 1, (u32) st->root_hub_port << 16);
+    ctx_write(slot_ctx, 0, ((uint32_t) st->speed << 20) | ((uint32_t) dci << 27));  // Context Entries = dci (highest configured)
+    ctx_write(slot_ctx, 1, (uint32_t) st->root_hub_port << 16);
     void* ep_ctx = ctx_at(input, dci + 1);
-    ctx_write(ep_ctx, 0, (u32) HID_INTERVAL_FIELD << 16);
-    ctx_write(ep_ctx, 1, (3u << 1) | (7u << 3) | ((u32) max_packet_size << 16));  // CErr=3, Type=Interrupt IN
+    ctx_write(ep_ctx, 0, (uint32_t) HID_INTERVAL_FIELD << 16);
+    ctx_write(ep_ctx, 1, (3u << 1) | (7u << 3) | ((uint32_t) max_packet_size << 16));  // CErr=3, Type=Interrupt IN
     ctx_write(ep_ctx, 2, (phys_of(st->hid_ring) & ~0xFull) | 1);
-    ctx_write(ep_ctx, 3, (u32) (phys_of(st->hid_ring) >> 32));
+    ctx_write(ep_ctx, 3, (uint32_t) (phys_of(st->hid_ring) >> 32));
     ctx_write(ep_ctx, 4, max_packet_size);
 
-    u32 status;
-    ring_command(phys_of(input), 0, ((u32) TRB_CONFIGURE_ENDPOINT << TRB_TYPE_SHIFT) | ((u32) hw_slot_id << 24),
+    uint32_t status;
+    ring_command(phys_of(input), 0, ((uint32_t) TRB_CONFIGURE_ENDPOINT << TRB_TYPE_SHIFT) | ((uint32_t) hw_slot_id << 24),
                  &status, 0);
 }
 
 static void requeue_normal(int slot) {
-    u8 hw_slot_id = g_periodic_hw_slot[slot];
+    uint8_t hw_slot_id = g_periodic_hw_slot[slot];
     xhci_slot_state* st = &g_slot_state[hw_slot_id];
     ring_enqueue(st->hid_ring, &st->hid_enqueue, &st->hid_cycle, phys_of(g_periodic_buf[slot]),
-                 g_periodic_max_packet[slot], ((u32) TRB_NORMAL << TRB_TYPE_SHIFT) | TRB_IOC);
-    reg_write32(g_db_base + (u64) hw_slot_id * 4, st->hid_dci);
+                 g_periodic_max_packet[slot], ((uint32_t) TRB_NORMAL << TRB_TYPE_SHIFT) | TRB_IOC);
+    reg_write32(g_db_base + (uint64_t) hw_slot_id * 4, st->hid_dci);
 }
 
-void xhci_arm_periodic(int slot, const usb_device_info* dev, u8* buf) {
+void xhci_arm_periodic(int slot, const usb_device_info* dev, uint8_t* buf) {
     if (slot < 0 || slot >= 2) {
         return;
     }
-    u8 hw_slot_id = dev->address;
+    uint8_t hw_slot_id = dev->address;
     if (hw_slot_id == 0 || hw_slot_id > XHCI_MAX_SLOTS) {
         return;
     }
@@ -637,7 +637,7 @@ void xhci_arm_periodic(int slot, const usb_device_info* dev, u8* buf) {
     g_periodic_max_packet[slot] = dev->max_packet_size;
 
     if (st->hid_ring == 0) {
-        u8 dci = (u8) (2 * dev->endpoint + 1);  // IN endpoint: DCI = 2*EndpointNumber + 1
+        uint8_t dci = (uint8_t) (2 * dev->endpoint + 1);  // IN endpoint: DCI = 2*EndpointNumber + 1
         st->hid_ring = (xhci_trb*) alloc_frame();
         if (st->hid_ring == 0) {
             return;
@@ -660,14 +660,14 @@ void xhci_arm_periodic(int slot, const usb_device_info* dev, u8* buf) {
 static void drain_pending_events(void) {
     xhci_trb entry;
     while (try_consume_event(&entry)) {
-        u8 type = (u8) ((entry.control >> TRB_TYPE_SHIFT) & 0x3F);
+        uint8_t type = (uint8_t) ((entry.control >> TRB_TYPE_SHIFT) & 0x3F);
         if (type != TRB_TRANSFER_EVENT) {
             continue;  // a stray command completion (shouldn't happen - single-outstanding design) - drop
         }
-        u8 evt_slot_id = (u8) ((entry.control >> 24) & 0xFF);
-        u8 evt_dci = (u8) ((entry.control >> 16) & 0x1F);
-        u32 completion_code = (entry.status >> 24) & 0xFF;
-        u32 residual = entry.status & 0xFFFFFF;
+        uint8_t evt_slot_id = (uint8_t) ((entry.control >> 24) & 0xFF);
+        uint8_t evt_dci = (uint8_t) ((entry.control >> 16) & 0x1F);
+        uint32_t completion_code = (entry.status >> 24) & 0xFF;
+        uint32_t residual = entry.status & 0xFFFFFF;
         if (completion_code != 1 && completion_code != 13) {  // not Success and not Short Packet
             continue;
         }
@@ -678,14 +678,14 @@ static void drain_pending_events(void) {
             p = 1;
         }
         if (p >= 0) {
-            u32 requested = g_periodic_max_packet[p];
+            uint32_t requested = g_periodic_max_packet[p];
             g_periodic_actual_len[p] = requested > residual ? requested - residual : 0;
             g_periodic_ready[p] = true;
         }
     }
 }
 
-bool xhci_poll_periodic(int slot, u32* actual_len) {
+bool xhci_poll_periodic(int slot, uint32_t* actual_len) {
     if (slot < 0 || slot >= 2) {
         return false;
     }

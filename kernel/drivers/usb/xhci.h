@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "usb_descriptor.h"
 
 #pragma GCC visibility push(hidden)
@@ -37,13 +39,13 @@ bool xhci_enumerate_port(int port, usb_device_info* out);
 // Arms a periodic Interrupt-IN transfer for the given slot's HID
 // endpoint (slot 0=mouse, 1=keyboard - usbhc.c's own fixed two-slot
 // convention, mirroring uhci.c's). buf must stay valid/stable memory.
-void xhci_arm_periodic(int slot, const usb_device_info* dev, u8* buf);
+void xhci_arm_periodic(int slot, const usb_device_info* dev, uint8_t* buf);
 // True + fills *actual_len if the given slot's endpoint received a new
 // report since the last poll. Internally drains any newly-available
 // Event Ring entries (shared across both slots) and re-arms the
 // completed endpoint's ring on its own - the caller never needs to
 // call xhci_arm_periodic() again itself, same contract as
 // uhci_poll_periodic().
-bool xhci_poll_periodic(int slot, u32* actual_len);
+bool xhci_poll_periodic(int slot, uint32_t* actual_len);
 
 #pragma GCC visibility pop

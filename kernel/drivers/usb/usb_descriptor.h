@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -11,13 +13,13 @@
 // their own).
 typedef struct {
     bool valid;
-    u16 vendor_id;
-    u16 product_id;
-    u8 device_class;
-    u8 address;
-    u8 interface_protocol;  // 1=keyboard, 2=mouse (HID boot protocol), 0=unknown
-    u8 endpoint;             // interrupt IN endpoint number
-    u8 max_packet_size;      // of the interrupt endpoint (report size cap)
+    uint16_t vendor_id;
+    uint16_t product_id;
+    uint8_t device_class;
+    uint8_t address;
+    uint8_t interface_protocol;  // 1=keyboard, 2=mouse (HID boot protocol), 0=unknown
+    uint8_t endpoint;             // interrupt IN endpoint number
+    uint8_t max_packet_size;      // of the interrupt endpoint (report size cap)
 } usb_device_info;
 
 // Walks a raw USB configuration descriptor (config + interface +
@@ -29,6 +31,6 @@ typedef struct {
 // host-controller drivers need the identical parse. Returns true and
 // fills *endpoint_out/*protocol_out if an interrupt-IN endpoint was
 // found; false (leaving both untouched) otherwise.
-bool parse_hid_endpoint(const u8* config_buf, int len, u8* endpoint_out, u8* protocol_out);
+bool parse_hid_endpoint(const uint8_t* config_buf, int len, uint8_t* endpoint_out, uint8_t* protocol_out);
 
 #pragma GCC visibility pop

@@ -7,13 +7,13 @@
 #include "../../isr/isr.h"
 #include "../../sched/task.h"
 
-static const u8 ICMP_ECHO_REQUEST = 8;
-static const u8 ICMP_ECHO_REPLY = 0;
-static const u8 IP_PROTOCOL_ICMP = 1;
+static const uint8_t ICMP_ECHO_REQUEST = 8;
+static const uint8_t ICMP_ECHO_REPLY = 0;
+static const uint8_t IP_PROTOCOL_ICMP = 1;
 
 // Resolves target_ip's MAC, sends an echo request, and polls (tick-bounded)
 // for a reply matching EtherType/protocol/source IP/type/identifier/sequence.
-bool icmp_ping(u8* target_ip, u16 identifier, u16 sequence) {
+bool icmp_ping(uint8_t* target_ip, uint16_t identifier, uint16_t sequence) {
     ensure_ip_configured();  // real DHCP now - must run before reading g_gateway_ip below, not after
 
     // Real routing, not a direct ARP for target_ip: that only ever worked
@@ -25,33 +25,33 @@ bool icmp_ping(u8* target_ip, u16 identifier, u16 sequence) {
     // tcp_fetch_conn() already established: always resolve the gateway's
     // MAC as the frame's next hop, keep the IP header's destination as
     // the real target_ip - the gateway (SLIRP) does the actual routing.
-    u8 dest_mac[6];
+    uint8_t dest_mac[6];
     if (!arp_resolve(&g_gateway_ip[0], &dest_mac[0])) {
         return false;
     }
-    u8 src_mac[6];
+    uint8_t src_mac[6];
     netdev_get_mac(&src_mac[0]);
 
     // 8-byte ICMP header + a small, fixed 4-byte payload.
-    u8 icmp_msg[12];
+    uint8_t icmp_msg[12];
     icmp_msg[0] = ICMP_ECHO_REQUEST;
     icmp_msg[1] = 0;
     icmp_msg[2] = 0;   // checksum placeholder
     icmp_msg[3] = 0;
-    icmp_msg[4] = (u8) (identifier >> 8);
-    icmp_msg[5] = (u8) (identifier & 0xFF);
-    icmp_msg[6] = (u8) (sequence >> 8);
-    icmp_msg[7] = (u8) (sequence & 0xFF);
-    icmp_msg[8] = (u8) 'p';
-    icmp_msg[9] = (u8) 'i';
-    icmp_msg[10] = (u8) 'n';
-    icmp_msg[11] = (u8) 'g';
-    u16 icmp_csum = ip_checksum(&icmp_msg[0], 12);
-    icmp_msg[2] = (u8) (icmp_csum >> 8);
-    icmp_msg[3] = (u8) (icmp_csum & 0xFF);
+    icmp_msg[4] = (uint8_t) (identifier >> 8);
+    icmp_msg[5] = (uint8_t) (identifier & 0xFF);
+    icmp_msg[6] = (uint8_t) (sequence >> 8);
+    icmp_msg[7] = (uint8_t) (sequence & 0xFF);
+    icmp_msg[8] = (uint8_t) 'p';
+    icmp_msg[9] = (uint8_t) 'i';
+    icmp_msg[10] = (uint8_t) 'n';
+    icmp_msg[11] = (uint8_t) 'g';
+    uint16_t icmp_csum = ip_checksum(&icmp_msg[0], 12);
+    icmp_msg[2] = (uint8_t) (icmp_csum >> 8);
+    icmp_msg[3] = (uint8_t) (icmp_csum & 0xFF);
 
     // Ethernet (14) + IPv4 (20) + ICMP (12) = 46 bytes.
-    u8 frame[64];
+    uint8_t frame[64];
     int i = 0;
     while (i < 64) {
         frame[i] = 0;
@@ -82,24 +82,24 @@ bool icmp_ping(u8* target_ip, u16 identifier, u16 sequence) {
         return false;
     }
 
-    u8 reply[128];
-    u64 start_tick = g_tick_count;
+    uint8_t reply[128];
+    uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < 2000) {
-        u16 len = netdev_receive(&reply[0], 128);
+        uint16_t len = netdev_receive(&reply[0], 128);
         if (len > 0) {
             bool is_ip = reply[12] == 0x08 && reply[13] == 0x00;
             if (is_ip) {
                 // Assumes IHL=5 (no options) - safe since we never send options.
-                u8 proto = reply[14 + 9];
+                uint8_t proto = reply[14 + 9];
                 bool is_icmp = proto == IP_PROTOCOL_ICMP;
                 bool src_matches = reply[14 + 12] == target_ip[0]
                     && reply[14 + 13] == target_ip[1]
                     && reply[14 + 14] == target_ip[2]
                     && reply[14 + 15] == target_ip[3];
-                u8 icmp_type = reply[34];
+                uint8_t icmp_type = reply[34];
                 bool is_echo_reply = icmp_type == ICMP_ECHO_REPLY;
-                u16 reply_id = (((u16) reply[38]) << 8) | ((u16) reply[39]);
-                u16 reply_seq = (((u16) reply[40]) << 8) | ((u16) reply[41]);
+                uint16_t reply_id = (((uint16_t) reply[38]) << 8) | ((uint16_t) reply[39]);
+                uint16_t reply_seq = (((uint16_t) reply[40]) << 8) | ((uint16_t) reply[41]);
                 if (is_icmp && src_matches && is_echo_reply
                     && reply_id == identifier && reply_seq == sequence) {
                     return true;

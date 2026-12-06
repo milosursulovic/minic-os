@@ -1,5 +1,7 @@
 #pragma once
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -13,16 +15,16 @@
 #define BIGNUM_LIMBS 128  // 128 * 32 bits = 4096 bits
 
 typedef struct {
-    u32 limb[BIGNUM_LIMBS];  // limb[0] = least significant
+    uint32_t limb[BIGNUM_LIMBS];  // limb[0] = least significant
 } bignum_t;
 
 void bignum_zero(bignum_t* n);
-void bignum_set_u32(bignum_t* n, u32 value);
+void bignum_set_u32(bignum_t* n, uint32_t value);
 void bignum_copy(bignum_t* dst, const bignum_t* src);
 
 // Big-endian byte import/export - `len` must be <= BIGNUM_LIMBS*4.
-void bignum_from_bytes_be(bignum_t* out, const u8* bytes, int len);
-void bignum_to_bytes_be(const bignum_t* n, u8* out, int len);
+void bignum_from_bytes_be(bignum_t* out, const uint8_t* bytes, int len);
+void bignum_to_bytes_be(const bignum_t* n, uint8_t* out, int len);
 
 // Returns -1/0/1 for a<b / a==b / a>b.
 int bignum_compare(const bignum_t* a, const bignum_t* b);

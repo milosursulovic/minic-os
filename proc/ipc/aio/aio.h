@@ -1,12 +1,14 @@
 #pragma once
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
 // Async I/O with completion queues (Faza I point 7). A process creates a
 // completion queue (OBJ_COMPLETION_QUEUE), submits async operations
 // against handles it already holds (File read/write, Pipe read), each
-// tagged with a caller-chosen u64, and later reaps {tag, result} pairs
+// tagged with a caller-chosen uint64_t, and later reaps {tag, result} pairs
 // from the queue - blocking (cq_wait) or not (cq_poll).
 //
 // One kernel task (aio_worker_entry) performs the operations. It sleeps
@@ -35,27 +37,27 @@ typedef struct {
     int process_index;   // submitter
     int cq_index;
     int target;          // g_open_files[] slot or g_pipes[] index, per op
-    u64 user_buf;        // where a read's data goes at reap time
-    u32 len;
-    u64 tag;
-    i64 result;          // bytes transferred, or -1
-    u8 kbuf[AIO_BUF_SIZE];
+    uint64_t user_buf;        // where a read's data goes at reap time
+    uint32_t len;
+    uint64_t tag;
+    int64_t result;          // bytes transferred, or -1
+    uint8_t kbuf[AIO_BUF_SIZE];
 } aio_request;
 
 typedef struct {
     bool used;
     int owner_process;
     int ring[CQ_DEPTH];  // completed request indexes, FIFO
-    u32 head;
-    u32 count;
-    u32 inflight;        // submitted and not yet reaped - bounds ring use
+    uint32_t head;
+    uint32_t count;
+    uint32_t inflight;        // submitted and not yet reaped - bounds ring use
     bool nonempty;       // == (count > 0); cq_wait()'s waiting_on target
 } completion_queue;
 
 // What a reap hands back to the caller.
 typedef struct {
-    u64 tag;
-    i64 result;
+    uint64_t tag;
+    int64_t result;
 } aio_completion;
 
 int cq_create(int process_index);   // queue index, or -1
@@ -63,7 +65,7 @@ void cq_destroy(int cq_index);      // drops its pending requests too
 // 0 on success; -1 for a full queue (CQ_DEPTH in flight), no free request
 // slot, or len 0 / > AIO_BUF_SIZE. The caller has already checked the
 // handles; target is the resolved file slot / pipe index.
-int aio_submit(int process_index, int cq_index, int op, int target, u64 user_buf, u32 len, u64 tag);
+int aio_submit(int process_index, int cq_index, int op, int target, uint64_t user_buf, uint32_t len, uint64_t tag);
 // Pops one completion into *out (and the read data into the request's
 // user buffer): 1 if one was ready, 0 if the queue was empty.
 int cq_poll(int process_index, int cq_index, aio_completion* out);

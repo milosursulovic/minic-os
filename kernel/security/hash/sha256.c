@@ -12,7 +12,7 @@
 
 // FIPS 180-4 section 4.2.2 - the first 32 bits of the fractional parts of
 // the cube roots of the first 64 primes. Real, published constants.
-static const u32 K[64] = {
+static const uint32_t K[64] = {
     0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
     0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
     0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
@@ -31,42 +31,42 @@ static const u32 K[64] = {
     0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
 };
 
-static u32 rotr(u32 x, u32 n) {
+static uint32_t rotr(uint32_t x, uint32_t n) {
     return (x >> n) | (x << (32 - n));
 }
 
-static void sha256_process_block(sha256_ctx* ctx, const u8* block) {
-    u32 w[64];
+static void sha256_process_block(sha256_ctx* ctx, const uint8_t* block) {
+    uint32_t w[64];
     int t = 0;
     while (t < 16) {
-        w[t] = ((u32) block[t * 4] << 24) | ((u32) block[t * 4 + 1] << 16)
-             | ((u32) block[t * 4 + 2] << 8) | ((u32) block[t * 4 + 3]);
+        w[t] = ((uint32_t) block[t * 4] << 24) | ((uint32_t) block[t * 4 + 1] << 16)
+             | ((uint32_t) block[t * 4 + 2] << 8) | ((uint32_t) block[t * 4 + 3]);
         t = t + 1;
     }
     while (t < 64) {
-        u32 s0 = rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >> 3);
-        u32 s1 = rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >> 10);
+        uint32_t s0 = rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >> 3);
+        uint32_t s1 = rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >> 10);
         w[t] = w[t - 16] + s0 + w[t - 7] + s1;
         t = t + 1;
     }
 
-    u32 a = ctx->state[0];
-    u32 b = ctx->state[1];
-    u32 c = ctx->state[2];
-    u32 d = ctx->state[3];
-    u32 e = ctx->state[4];
-    u32 f = ctx->state[5];
-    u32 g = ctx->state[6];
-    u32 h = ctx->state[7];
+    uint32_t a = ctx->state[0];
+    uint32_t b = ctx->state[1];
+    uint32_t c = ctx->state[2];
+    uint32_t d = ctx->state[3];
+    uint32_t e = ctx->state[4];
+    uint32_t f = ctx->state[5];
+    uint32_t g = ctx->state[6];
+    uint32_t h = ctx->state[7];
 
     t = 0;
     while (t < 64) {
-        u32 big_s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-        u32 ch = (e & f) ^ ((~e) & g);
-        u32 t1 = h + big_s1 + ch + K[t] + w[t];
-        u32 big_s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-        u32 maj = (a & b) ^ (a & c) ^ (b & c);
-        u32 t2 = big_s0 + maj;
+        uint32_t big_s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t t1 = h + big_s1 + ch + K[t] + w[t];
+        uint32_t big_s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = big_s0 + maj;
         h = g;
         g = f;
         f = e;
@@ -103,8 +103,8 @@ void sha256_init(sha256_ctx* ctx) {
     ctx->buffer_len = 0;
 }
 
-void sha256_update(sha256_ctx* ctx, const u8* data, u32 len) {
-    u32 i = 0;
+void sha256_update(sha256_ctx* ctx, const uint8_t* data, uint32_t len) {
+    uint32_t i = 0;
     while (i < len) {
         ctx->buffer[ctx->buffer_len] = data[i];
         ctx->buffer_len = ctx->buffer_len + 1;
@@ -126,31 +126,31 @@ void sha256_update(sha256_ctx* ctx, const u8* data, u32 len) {
 // since sha256_update() keeps incrementing ctx->bit_count for every byte
 // pushed, padding included; only the snapshot is used for the trailing
 // length field.
-void sha256_final(sha256_ctx* ctx, u8 out[32]) {
-    u64 message_bit_count = ctx->bit_count;
+void sha256_final(sha256_ctx* ctx, uint8_t out[32]) {
+    uint64_t message_bit_count = ctx->bit_count;
 
-    u8 pad_byte = 0x80;
+    uint8_t pad_byte = 0x80;
     sha256_update(ctx, &pad_byte, 1);
 
-    u8 zero = 0;
+    uint8_t zero = 0;
     while (ctx->buffer_len != 56) {
         sha256_update(ctx, &zero, 1);
     }
 
-    u8 length_bytes[8];
+    uint8_t length_bytes[8];
     int i = 0;
     while (i < 8) {
-        length_bytes[i] = (u8) (message_bit_count >> (56 - i * 8));
+        length_bytes[i] = (uint8_t) (message_bit_count >> (56 - i * 8));
         i = i + 1;
     }
     sha256_update(ctx, length_bytes, 8);  // buffer_len goes 56->64, processes the final block
 
     i = 0;
     while (i < 8) {
-        out[i * 4] = (u8) (ctx->state[i] >> 24);
-        out[i * 4 + 1] = (u8) (ctx->state[i] >> 16);
-        out[i * 4 + 2] = (u8) (ctx->state[i] >> 8);
-        out[i * 4 + 3] = (u8) (ctx->state[i]);
+        out[i * 4] = (uint8_t) (ctx->state[i] >> 24);
+        out[i * 4 + 1] = (uint8_t) (ctx->state[i] >> 16);
+        out[i * 4 + 2] = (uint8_t) (ctx->state[i] >> 8);
+        out[i * 4 + 3] = (uint8_t) (ctx->state[i]);
         i = i + 1;
     }
 }

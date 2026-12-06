@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -32,13 +34,13 @@ typedef struct {
     bool used;
     int access;  // FILE_ACCESS_* - was a plain write_mode bool before O_RDWR existed
     char path[128];
-    u8 buffer[FILE_MAX_SIZE];
-    u32 length;  // real file size (RDONLY/RDWR) or bytes accumulated so far (WRONLY).
-    u32 cursor;  // RDONLY/RDWR only - real seekable position.
+    uint8_t buffer[FILE_MAX_SIZE];
+    uint32_t length;  // real file size (RDONLY/RDWR) or bytes accumulated so far (WRONLY).
+    uint32_t cursor;  // RDONLY/RDWR only - real seekable position.
     // Recorded from open()'s caller_uid - real Unix "creator becomes
     // owner" semantics, applied for real at close() time (see
     // file_object_close()).
-    u8 owner_uid;
+    uint8_t owner_uid;
 } open_file;
 
 extern open_file g_open_files[FILE_OBJECT_SLOTS];
@@ -58,21 +60,21 @@ extern open_file g_open_files[FILE_OBJECT_SLOTS];
 // Returns a slot index, or a real distinct negative failure code: -1 for
 // not-found/other, -2 specifically for permission-denied - this is what
 // lets proc/posix/posix.h's open() set a real errno instead of guessing.
-int file_object_open(const char* path, int access, u8 caller_uid);
+int file_object_open(const char* path, int access, uint8_t caller_uid);
 // Copies min(max_len, length-cursor) bytes from the cursor, advances it.
 // Returns the byte count (0 at real EOF).
-int file_object_read(int slot, u8* out, u32 max_len);
+int file_object_read(int slot, uint8_t* out, uint32_t max_len);
 // Writes starting at the current cursor (bounded by FILE_MAX_SIZE),
 // extending length if the write reaches past it - a real random-access
 // write, not just append. Advances the cursor by the bytes actually
 // written. Returns the byte count actually accepted.
-int file_object_write(int slot, const u8* data, u32 len);
+int file_object_write(int slot, const uint8_t* data, uint32_t len);
 // Real POSIX SEEK_SET(0)/SEEK_CUR(1)/SEEK_END(2) semantics - base is 0,
 // the current cursor, or length respectively; offset is signed. Refused
 // for WRONLY (append-only accumulation has no real cursor concept) or if
 // the resulting position would fall outside [0, length]. Returns the new
 // cursor, or -1 on failure.
-i64 file_object_seek(int slot, i64 offset, int whence);
+int64_t file_object_seek(int slot, int64_t offset, int whence);
 // WRONLY/RDWR: commits the buffer to real MiniFS storage (delete-then-
 // write, the established overwrite pattern). RDONLY: no-op commit.
 // Always frees the slot either way.

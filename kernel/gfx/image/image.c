@@ -7,12 +7,12 @@
 #include "image.h"
 #include "../window/window.h"
 
-void draw_image(u32 x, u32 y, const image* img) {
-    u32 row = 0;
+void draw_image(uint32_t x, uint32_t y, const image* img) {
+    uint32_t row = 0;
     while (row < img->height) {
-        u32 col = 0;
+        uint32_t col = 0;
         while (col < img->width) {
-            u32 pixel = img->pixels[row * img->width + col];
+            uint32_t pixel = img->pixels[row * img->width + col];
             if (pixel != IMAGE_TRANSPARENT) {
                 bb_put_pixel(x + col, y + row, pixel);
             }

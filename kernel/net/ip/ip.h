@@ -1,21 +1,23 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
-extern u8 g_my_ip[4];
+extern uint8_t g_my_ip[4];
 // QEMU SLIRP's fixed default gateway/DNS-relay addresses - one real
 // source of truth (ip_init() sets all three together), instead of the
 // same two values re-hardcoded separately in shell.c and net/tcp/tcp.c.
-extern u8 g_gateway_ip[4];
-extern u8 g_dns_server_ip[4];
+extern uint8_t g_gateway_ip[4];
+extern uint8_t g_dns_server_ip[4];
 // Faza I point 10, networking-completion arc item 2 (DHCP): stored for
 // completeness once a real lease is obtained - no routing logic consumes
 // this yet (tcp.c/icmp.c still always route via g_gateway_ip, udp.c still
 // always ARPs its target directly - a real on-link/off-link routing
 // table is a separate, future concern, not part of this item).
-extern u8 g_subnet_mask[4];
+extern uint8_t g_subnet_mask[4];
 
 // Hardcoded QEMU SLIRP defaults - kept as ensure_ip_configured()'s
 // fallback if DHCP genuinely fails (no NIC, no server, timeout), and
@@ -35,7 +37,7 @@ void ip_init(void);
 // kernel/net/tcp/tcp.c, kernel/net/icmp/icmp.c, shell/shell/commands/
 // net.c) now calls instead.
 void ensure_ip_configured(void);
-u16 ip_checksum(u8* data, u32 len);
-void ip_build_header(u8* out, u8* src_ip, u8* dst_ip, u8 protocol, u16 payload_len);
+uint16_t ip_checksum(uint8_t* data, uint32_t len);
+void ip_build_header(uint8_t* out, uint8_t* src_ip, uint8_t* dst_ip, uint8_t protocol, uint16_t payload_len);
 
 #pragma GCC visibility pop

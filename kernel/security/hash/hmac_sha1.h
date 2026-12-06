@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 // Hand-written HMAC (RFC 2104) over sha1.h's SHA-1 - mirrors
 // hmac_sha256.h's own structure exactly, same construction, different
@@ -10,6 +12,6 @@
 
 #pragma GCC visibility push(hidden)
 
-void hmac_sha1(const u8* key, u32 key_len, const u8* data, u32 data_len, u8 out[20]);
+void hmac_sha1(const uint8_t* key, uint32_t key_len, const uint8_t* data, uint32_t data_len, uint8_t out[20]);
 
 #pragma GCC visibility pop

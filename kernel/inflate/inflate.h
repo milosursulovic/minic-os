@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -18,6 +20,6 @@
 // length/distance code the two RFC tables don't cover, a back-reference
 // reaching before the start of output, or output that would overflow
 // dst_cap - never guesses or silently truncates.
-bool inflate(const u8* src, u32 src_len, u8* dst, u32 dst_cap, u32* out_len);
+bool inflate(const uint8_t* src, uint32_t src_len, uint8_t* dst, uint32_t dst_cap, uint32_t* out_len);
 
 #pragma GCC visibility pop

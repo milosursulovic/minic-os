@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "aes.h"
 
 // Hand-written AES-CCM (NIST SP 800-38C), fixed to the exact parameters
@@ -25,17 +27,17 @@
 
 // `out` gets `len` bytes of ciphertext; `mic_out` gets the real 8-byte
 // MIC (already CTR-encrypted per spec, ready to append to the frame).
-void aes_ccm_encrypt(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 nonce[AES_CCM_NONCE_LEN],
-                      const u8* aad, u32 aad_len, const u8* plaintext, u32 len,
-                      u8* out, u8 mic_out[AES_CCM_MIC_LEN]);
+void aes_ccm_encrypt(const uint8_t round_keys[AES128_ROUND_KEY_BYTES], const uint8_t nonce[AES_CCM_NONCE_LEN],
+                      const uint8_t* aad, uint32_t aad_len, const uint8_t* plaintext, uint32_t len,
+                      uint8_t* out, uint8_t mic_out[AES_CCM_MIC_LEN]);
 
 // Decrypts into `out` and independently recomputes the MIC, comparing
 // it against `mic_in` - returns false on any mismatch (a real,
 // decisive tamper/wrong-key signal, matching this project's existing
 // TLS MAC-verification discipline) without asserting anything about
 // `out`'s trustworthiness in that case.
-bool aes_ccm_decrypt(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8 nonce[AES_CCM_NONCE_LEN],
-                      const u8* aad, u32 aad_len, const u8* ciphertext, u32 len,
-                      const u8 mic_in[AES_CCM_MIC_LEN], u8* out);
+bool aes_ccm_decrypt(const uint8_t round_keys[AES128_ROUND_KEY_BYTES], const uint8_t nonce[AES_CCM_NONCE_LEN],
+                      const uint8_t* aad, uint32_t aad_len, const uint8_t* ciphertext, uint32_t len,
+                      const uint8_t mic_in[AES_CCM_MIC_LEN], uint8_t* out);
 
 #pragma GCC visibility pop

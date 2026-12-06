@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -11,7 +13,7 @@
 // synchronous style). False if no real NVMe controller is present -
 // kernel/fs/blockdev/blockdev.c's real fallback-to-ATA signal.
 bool nvme_init(void);
-bool nvme_read_sector(u8 nsid, u32 lba, u8* buffer);
-bool nvme_write_sector(u8 nsid, u32 lba, u8* buffer);
+bool nvme_read_sector(uint8_t nsid, uint32_t lba, uint8_t* buffer);
+bool nvme_write_sector(uint8_t nsid, uint32_t lba, uint8_t* buffer);
 
 #pragma GCC visibility pop

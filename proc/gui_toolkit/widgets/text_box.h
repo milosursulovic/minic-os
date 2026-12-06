@@ -21,10 +21,10 @@
 
 typedef struct {
     int window_id;
-    u32 x, y, width, height;
+    uint32_t x, y, width, height;
     char text[TEXT_BOX_MAX_LEN];
     int length;
-    u32 bg_color, fg_color, border_color;
+    uint32_t bg_color, fg_color, border_color;
 } text_box;
 
 static __attribute__((unused)) void text_box_draw(text_box* self) {
@@ -35,9 +35,9 @@ static __attribute__((unused)) void text_box_draw(text_box* self) {
     border.width = self->width;
     border.height = self->height;
     border.color = self->border_color;
-    gt_syscall(30, (u64) &border, 0, 0);
+    gt_syscall(30, (uint64_t) &border, 0, 0);
 
-    u32 inset = self->width > 4 && self->height > 4 ? 2 : 0;
+    uint32_t inset = self->width > 4 && self->height > 4 ? 2 : 0;
     gt_window_fill_rect_args inner;
     inner.id = self->window_id;
     inner.x = self->x + inset;
@@ -45,7 +45,7 @@ static __attribute__((unused)) void text_box_draw(text_box* self) {
     inner.width = self->width - (inset * 2);
     inner.height = self->height - (inset * 2);
     inner.color = self->bg_color;
-    gt_syscall(30, (u64) &inner, 0, 0);
+    gt_syscall(30, (uint64_t) &inner, 0, 0);
 
     gt_window_draw_text_args text_args;
     text_args.id = self->window_id;
@@ -54,23 +54,23 @@ static __attribute__((unused)) void text_box_draw(text_box* self) {
     text_args.fg_color = self->fg_color;
     text_args.bg_color = self->bg_color;
     text_args.text = self->text;
-    gt_syscall(32, (u64) &text_args, 0, 0);
+    gt_syscall(32, (uint64_t) &text_args, 0, 0);
 
     // A thin cursor bar right after the last character - no font glyph
     // needed, real position always tracks self->length since there is
     // no cursor repositioning within the string.
     gt_window_fill_rect_args cursor;
     cursor.id = self->window_id;
-    cursor.x = text_args.x + (u32) (self->length * (FONT_GLYPH_WIDTH + 1));
+    cursor.x = text_args.x + (uint32_t) (self->length * (FONT_GLYPH_WIDTH + 1));
     cursor.y = self->y + inset + 1;
     cursor.width = 2;
     cursor.height = FONT_GLYPH_HEIGHT;
     cursor.color = self->fg_color;
-    gt_syscall(30, (u64) &cursor, 0, 0);
+    gt_syscall(30, (uint64_t) &cursor, 0, 0);
 }
 
-static __attribute__((unused)) void text_box_init(text_box* self, int window_id, u32 x, u32 y, u32 width, u32 height,
-                            u32 bg_color, u32 fg_color, u32 border_color, const char* initial_text) {
+static __attribute__((unused)) void text_box_init(text_box* self, int window_id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+                            uint32_t bg_color, uint32_t fg_color, uint32_t border_color, const char* initial_text) {
     self->window_id = window_id;
     self->x = x;
     self->y = y;

@@ -8,17 +8,17 @@
 // single gui_toolkit.h.
 
 static __attribute__((unused)) int gt_pipe_open(int raw_index, int mode) {
-    u64 result = gt_syscall(52, (u64) raw_index, (u64) mode, 0);
-    if (result == (u64) -1) {
+    uint64_t result = gt_syscall(52, (uint64_t) raw_index, (uint64_t) mode, 0);
+    if (result == (uint64_t) -1) {
         return -1;
     }
     return (int) result;
 }
 
-static __attribute__((unused)) int gt_pipe_write(int handle, const u8* data, u32 len) {
-    return (int) gt_syscall(53, (u64) handle, (u64) data, (u64) len);
+static __attribute__((unused)) int gt_pipe_write(int handle, const uint8_t* data, uint32_t len) {
+    return (int) gt_syscall(53, (uint64_t) handle, (uint64_t) data, (uint64_t) len);
 }
 
-static __attribute__((unused)) int gt_pipe_read(int handle, u8* buf, u32 max_len) {
-    return (int) gt_syscall(54, (u64) handle, (u64) buf, (u64) max_len);
+static __attribute__((unused)) int gt_pipe_read(int handle, uint8_t* buf, uint32_t max_len) {
+    return (int) gt_syscall(54, (uint64_t) handle, (uint64_t) buf, (uint64_t) max_len);
 }

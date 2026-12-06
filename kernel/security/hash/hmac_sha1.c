@@ -7,15 +7,15 @@
 #define SHA1_BLOCK_SIZE 64
 #define SHA1_DIGEST_SIZE 20
 
-void hmac_sha1(const u8* key, u32 key_len, const u8* data, u32 data_len, u8 out[20]) {
-    u8 key_block[SHA1_BLOCK_SIZE];
-    u32 i = 0;
+void hmac_sha1(const uint8_t* key, uint32_t key_len, const uint8_t* data, uint32_t data_len, uint8_t out[20]) {
+    uint8_t key_block[SHA1_BLOCK_SIZE];
+    uint32_t i = 0;
 
     if (key_len > SHA1_BLOCK_SIZE) {
         sha1_ctx key_ctx;
         sha1_init(&key_ctx);
         sha1_update(&key_ctx, key, key_len);
-        u8 hashed_key[SHA1_DIGEST_SIZE];
+        uint8_t hashed_key[SHA1_DIGEST_SIZE];
         sha1_final(&key_ctx, hashed_key);
         while (i < SHA1_DIGEST_SIZE) {
             key_block[i] = hashed_key[i];
@@ -32,8 +32,8 @@ void hmac_sha1(const u8* key, u32 key_len, const u8* data, u32 data_len, u8 out[
         i = i + 1;
     }
 
-    u8 ipad_key[SHA1_BLOCK_SIZE];
-    u8 opad_key[SHA1_BLOCK_SIZE];
+    uint8_t ipad_key[SHA1_BLOCK_SIZE];
+    uint8_t opad_key[SHA1_BLOCK_SIZE];
     i = 0;
     while (i < SHA1_BLOCK_SIZE) {
         ipad_key[i] = key_block[i] ^ 0x36;
@@ -41,7 +41,7 @@ void hmac_sha1(const u8* key, u32 key_len, const u8* data, u32 data_len, u8 out[
         i = i + 1;
     }
 
-    u8 inner_digest[SHA1_DIGEST_SIZE];
+    uint8_t inner_digest[SHA1_DIGEST_SIZE];
     sha1_ctx ctx;
     sha1_init(&ctx);
     sha1_update(&ctx, ipad_key, SHA1_BLOCK_SIZE);

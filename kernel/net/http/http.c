@@ -24,8 +24,8 @@ static bool append_str(char* out, int* p, int cap, const char* s) {
     return true;
 }
 
-static bool append_decimal(char* out, int* p, int cap, u64 value) {
-    u8 tmp[20];
+static bool append_decimal(char* out, int* p, int cap, uint64_t value) {
+    uint8_t tmp[20];
     int len = format_decimal(value, tmp);
     int i = 0;
     while (i < len) {
@@ -54,7 +54,7 @@ int http_build_request(char* out, int out_capacity, const char* method, const ch
     return p;
 }
 
-static bool parse_status_line(const u8* raw, int line_len, int* status_code_out) {
+static bool parse_status_line(const uint8_t* raw, int line_len, int* status_code_out) {
     int i = 0;
     while (i < line_len && raw[i] != ' ') {
         i = i + 1;
@@ -77,7 +77,7 @@ static bool parse_status_line(const u8* raw, int line_len, int* status_code_out)
     return true;
 }
 
-static void parse_header_line(const u8* line, int line_len, http_header_t* h) {
+static void parse_header_line(const uint8_t* line, int line_len, http_header_t* h) {
     int colon = find_bytes(line, line_len, ":");
     if (colon < 0) {
         h->name = NULL;
@@ -107,7 +107,7 @@ const http_header_t* http_find_header(const http_response_t* resp, const char* n
     return NULL;
 }
 
-bool http_parse_response(u8* raw, int raw_len, http_response_t* out) {
+bool http_parse_response(uint8_t* raw, int raw_len, http_response_t* out) {
     out->header_count = 0;
     out->body = NULL;
     out->body_len = 0;
@@ -149,7 +149,7 @@ bool http_parse_response(u8* raw, int raw_len, http_response_t* out) {
     const http_header_t* te = http_find_header(out, "Transfer-Encoding");
 
     if (te != NULL && te->value_len >= 7 && streq_ci_n(te->value, "chunked", 7)) {
-        u8* write_ptr = &raw[body_start];
+        uint8_t* write_ptr = &raw[body_start];
         int read_pos = body_start;
         int write_len = 0;
         bool done = false;
@@ -159,10 +159,10 @@ bool http_parse_response(u8* raw, int raw_len, http_response_t* out) {
             if (size_line_len < 0) {
                 return false;  // truncated - chunk-size line never completed
             }
-            u32 chunk_size = 0;
+            uint32_t chunk_size = 0;
             int i = 0;
             while (i < size_line_len && raw[read_pos + i] != ';') {
-                u8 c = raw[read_pos + i];
+                uint8_t c = raw[read_pos + i];
                 int digit;
                 if (c >= '0' && c <= '9') {
                     digit = c - '0';
@@ -173,7 +173,7 @@ bool http_parse_response(u8* raw, int raw_len, http_response_t* out) {
                 } else {
                     break;
                 }
-                chunk_size = chunk_size * 16 + (u32) digit;
+                chunk_size = chunk_size * 16 + (uint32_t) digit;
                 i = i + 1;
             }
             read_pos = read_pos + size_line_len + 2;
@@ -217,7 +217,7 @@ bool http_parse_response(u8* raw, int raw_len, http_response_t* out) {
     return true;
 }
 
-bool http_fetch(const char* url, u8* response_buf, u32 max_len, http_response_t* out) {
+bool http_fetch(const char* url, uint8_t* response_buf, uint32_t max_len, http_response_t* out) {
     bool use_tls;
     const char* rest;
     if (starts_with(url, "https://")) {
@@ -231,7 +231,7 @@ bool http_fetch(const char* url, u8* response_buf, u32 max_len, http_response_t*
     }
 
     char host[128];
-    u16 port = use_tls ? 443 : 80;
+    uint16_t port = use_tls ? 443 : 80;
     int i = 0;
     while (rest[i] != '\0' && rest[i] != '/' && rest[i] != ':' && i < 127) {
         host[i] = rest[i];
@@ -241,7 +241,7 @@ bool http_fetch(const char* url, u8* response_buf, u32 max_len, http_response_t*
     int cursor = i;
     if (rest[cursor] == ':') {
         cursor = cursor + 1;
-        port = (u16) parse_decimal_u32(&rest[cursor]);
+        port = (uint16_t) parse_decimal_u32(&rest[cursor]);
         while (rest[cursor] != '\0' && rest[cursor] != '/') {
             cursor = cursor + 1;
         }
@@ -261,7 +261,7 @@ bool http_fetch(const char* url, u8* response_buf, u32 max_len, http_response_t*
         path[j] = '\0';
     }
 
-    u8 ip[4];
+    uint8_t ip[4];
     if (!parse_ip(host, ip)) {
         if (!dns_resolve_a(host, ip)) {
             return false;
@@ -274,7 +274,7 @@ bool http_fetch(const char* url, u8* response_buf, u32 max_len, http_response_t*
         return false;
     }
 
-    u32 total_received = 0;
+    uint32_t total_received = 0;
     bool sent;
 
     if (use_tls) {
@@ -282,12 +282,12 @@ bool http_fetch(const char* url, u8* response_buf, u32 max_len, http_response_t*
         if (!tls_connect(ip, port, &conn)) {
             return false;
         }
-        sent = tls_send(&conn, (const u8*) request, (u16) request_len);
+        sent = tls_send(&conn, (const uint8_t*) request, (uint16_t) request_len);
         if (sent) {
             bool peer_open = true;
             while (peer_open && total_received < max_len) {
-                u16 chunk_len;
-                if (!tls_receive(&conn, &response_buf[total_received], (u16) (max_len - total_received), 3000, &chunk_len)) {
+                uint16_t chunk_len;
+                if (!tls_receive(&conn, &response_buf[total_received], (uint16_t) (max_len - total_received), 3000, &chunk_len)) {
                     peer_open = false;
                 } else {
                     total_received = total_received + chunk_len;
@@ -300,12 +300,12 @@ bool http_fetch(const char* url, u8* response_buf, u32 max_len, http_response_t*
         if (!tcp_stream_open(ip, port, &conn)) {
             return false;
         }
-        sent = tcp_stream_send(&conn, (const u8*) request, (u16) request_len);
+        sent = tcp_stream_send(&conn, (const uint8_t*) request, (uint16_t) request_len);
         if (sent) {
             bool peer_open = true;
             while (peer_open && total_received < max_len) {
-                u16 chunk_len;
-                if (!tcp_stream_receive(&conn, &response_buf[total_received], (u16) (max_len - total_received), 3000, &chunk_len)) {
+                uint16_t chunk_len;
+                if (!tcp_stream_receive(&conn, &response_buf[total_received], (uint16_t) (max_len - total_received), 3000, &chunk_len)) {
                     peer_open = false;
                 } else {
                     total_received = total_received + chunk_len;
@@ -337,11 +337,11 @@ static int build_status_body(char* out, int cap) {
 }
 
 bool http_serve_request(int conn_slot) {
-    u8 buf[512];
-    u32 total = 0;
+    uint8_t buf[512];
+    uint32_t total = 0;
     bool got_headers = false;
     while (total < sizeof(buf) - 1 && !got_headers) {
-        u32 n = tcp_server_receive(conn_slot, &buf[total], (u32) (sizeof(buf) - 1 - total), 3000);
+        uint32_t n = tcp_server_receive(conn_slot, &buf[total], (uint32_t) (sizeof(buf) - 1 - total), 3000);
         if (n == 0) {
             break;
         }
@@ -401,11 +401,11 @@ bool http_serve_request(int conn_slot) {
     int p = 0;
     bool ok = true;
     ok = ok && append_str(response, &p, (int) sizeof(response), "HTTP/1.1 ");
-    ok = ok && append_decimal(response, &p, (int) sizeof(response), (u64) status_code);
+    ok = ok && append_decimal(response, &p, (int) sizeof(response), (uint64_t) status_code);
     ok = ok && append_str(response, &p, (int) sizeof(response), " ");
     ok = ok && append_str(response, &p, (int) sizeof(response), status_text);
     ok = ok && append_str(response, &p, (int) sizeof(response), "\r\nContent-Length: ");
-    ok = ok && append_decimal(response, &p, (int) sizeof(response), (u64) body_len);
+    ok = ok && append_decimal(response, &p, (int) sizeof(response), (uint64_t) body_len);
     ok = ok && append_str(response, &p, (int) sizeof(response), "\r\nConnection: close\r\n\r\n");
     int i = 0;
     while (ok && i < body_len) {
@@ -419,7 +419,7 @@ bool http_serve_request(int conn_slot) {
     }
 
     if (ok) {
-        tcp_server_send(conn_slot, (const u8*) response, (u16) p);
+        tcp_server_send(conn_slot, (const uint8_t*) response, (uint16_t) p);
     }
     tcp_server_close(conn_slot);
     return ok;

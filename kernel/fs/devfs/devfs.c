@@ -43,20 +43,20 @@ static bool category_for_subpath(const char* subpath, int* category_out) {
 }
 
 // Only "ticks" and "<category>/<sanitized device name>" exist.
-int device_read(const char* name, u8* buf, u32 max_len) {
+int device_read(const char* name, uint8_t* buf, uint32_t max_len) {
     if (streq(name, "ticks")) {
         const char* prefix = "ticks: 0x";
         int i = 0;
         while (prefix[i] != '\0') {
-            if ((u32) i >= max_len) {
+            if ((uint32_t) i >= max_len) {
                 return -1;
             }
-            buf[i] = (u8) prefix[i];
+            buf[i] = (uint8_t) prefix[i];
             i = i + 1;
         }
         int hex_len = format_hex(g_tick_count, &buf[i]);
         i = i + hex_len;
-        if ((u32) i >= max_len) {
+        if ((uint32_t) i >= max_len) {
             return -1;
         }
         buf[i] = 0;
@@ -92,7 +92,7 @@ int device_read(const char* name, u8* buf, u32 max_len) {
 
     int idx = 0;
     char raw_name[32];
-    u32 info;
+    uint32_t info;
     while (device_manager_get_in_category(category, idx, raw_name, &info)) {
         char sanitized[32];
         sanitize_name(sanitized, raw_name);
@@ -101,48 +101,48 @@ int device_read(const char* name, u8* buf, u32 max_len) {
             if (category == DEVICE_CATEGORY_PCI) {
                 const char* prefix = "vendor=0x";
                 while (prefix[i] != '\0') {
-                    if ((u32) i >= max_len) {
+                    if ((uint32_t) i >= max_len) {
                         return -1;
                     }
-                    buf[i] = (u8) prefix[i];
+                    buf[i] = (uint8_t) prefix[i];
                     i = i + 1;
                 }
-                i = i + format_hex((u64) (info >> 16), &buf[i]);
+                i = i + format_hex((uint64_t) (info >> 16), &buf[i]);
                 const char* mid = " device=0x";
                 int m = 0;
                 while (mid[m] != '\0') {
-                    if ((u32) i >= max_len) {
+                    if ((uint32_t) i >= max_len) {
                         return -1;
                     }
-                    buf[i] = (u8) mid[m];
+                    buf[i] = (uint8_t) mid[m];
                     i = i + 1;
                     m = m + 1;
                 }
-                i = i + format_hex((u64) (info & 0xFFFF), &buf[i]);
+                i = i + format_hex((uint64_t) (info & 0xFFFF), &buf[i]);
             } else if (category == DEVICE_CATEGORY_INPUT) {
                 const char* prefix = "irq=0x";
                 while (prefix[i] != '\0') {
-                    if ((u32) i >= max_len) {
+                    if ((uint32_t) i >= max_len) {
                         return -1;
                     }
-                    buf[i] = (u8) prefix[i];
+                    buf[i] = (uint8_t) prefix[i];
                     i = i + 1;
                 }
-                i = i + format_hex((u64) info, &buf[i]);
+                i = i + format_hex((uint64_t) info, &buf[i]);
             } else {
                 // PLATFORM has no real info concept yet (kmain.c/vbe.c
                 // both register it as 0) - an honest label, not a fake
                 // number.
                 const char* text = "platform device";
                 while (text[i] != '\0') {
-                    if ((u32) i >= max_len) {
+                    if ((uint32_t) i >= max_len) {
                         return -1;
                     }
-                    buf[i] = (u8) text[i];
+                    buf[i] = (uint8_t) text[i];
                     i = i + 1;
                 }
             }
-            if ((u32) i >= max_len) {
+            if ((uint32_t) i >= max_len) {
                 return -1;
             }
             buf[i] = 0;
@@ -153,7 +153,7 @@ int device_read(const char* name, u8* buf, u32 max_len) {
     return -1;
 }
 
-bool devfs_list_entry(const char* subpath, int index, char* name_out, u32* size_out, bool* is_dir_out) {
+bool devfs_list_entry(const char* subpath, int index, char* name_out, uint32_t* size_out, bool* is_dir_out) {
     if (subpath[0] == '\0') {
         if (index == 0) {
             name_out[0] = 't'; name_out[1] = 'i'; name_out[2] = 'c';
@@ -183,7 +183,7 @@ bool devfs_list_entry(const char* subpath, int index, char* name_out, u32* size_
         return false;
     }
     char raw_name[32];
-    u32 info;
+    uint32_t info;
     if (!device_manager_get_in_category(category, index, raw_name, &info)) {
         return false;
     }

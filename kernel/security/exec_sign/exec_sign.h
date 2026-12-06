@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 // Signed-executable header format (Faza I point 14, item 17). Every
 // executable image loaded from writable storage (proc/process.c's
@@ -24,15 +26,15 @@
 
 // Struct layout doubles as the on-disk wire format directly (no manual
 // byte-serialization step anywhere) - safe on every target this whole
-// codebase ever builds for (x86/x86-64, native little-endian; u32/u8[32]/
-// u32 needs no compiler padding on this ABI, so sizeof(exec_sign_header)
+// codebase ever builds for (x86/x86-64, native little-endian; uint32_t/uint8_t[32]/
+// uint32_t needs no compiler padding on this ABI, so sizeof(exec_sign_header)
 // really is exactly 4+32+4=40 bytes) - same "assume x86, state it
 // plainly" spirit as every other x86-specific assumption already baked
 // into this codebase (see CLAUDE.md's own 32-bit-ELF-container notes).
 typedef struct {
-    u32 magic;
-    u8 hmac[EXEC_SIGN_HMAC_LEN];
-    u32 payload_len;
+    uint32_t magic;
+    uint8_t hmac[EXEC_SIGN_HMAC_LEN];
+    uint32_t payload_len;
 } exec_sign_header;
 
 // Version 2 (Faza I point 14, app manifests): [header_v2][manifest][payload].
@@ -44,10 +46,10 @@ typedef struct {
 #define EXEC_SIGN_MAGIC_V2 0x324e4753u  // "SGN2"
 #define EXEC_SIGN_MANIFEST_MAX 1024
 typedef struct {
-    u32 magic;
-    u8 hmac[EXEC_SIGN_HMAC_LEN];
-    u32 payload_len;
-    u32 manifest_len;
+    uint32_t magic;
+    uint8_t hmac[EXEC_SIGN_HMAC_LEN];
+    uint32_t payload_len;
+    uint32_t manifest_len;
 } exec_sign_header_v2;
 
 // Verifies `signed_image[0..signed_len)` as either format. On success,
@@ -57,18 +59,18 @@ typedef struct {
 // version-1 image, which has none). On any failure (too short, bad magic,
 // HMAC mismatch, lengths not matching what's actually present), returns
 // false and leaves the output pointers alone.
-bool exec_sign_verify(const u8* signed_image, u32 signed_len,
-                       const u8** payload_out, u32* payload_len_out,
-                       const u8** manifest_out, u32* manifest_len_out);
+bool exec_sign_verify(const uint8_t* signed_image, uint32_t signed_len,
+                       const uint8_t** payload_out, uint32_t* payload_len_out,
+                       const uint8_t** manifest_out, uint32_t* manifest_len_out);
 
 // Signs an image already laid out as [header_v2 space][manifest][payload]
 // in `image`: fills in the header (magic, lengths, HMAC) in place.
-void exec_sign_finalize_v2(u8* image, u32 manifest_len, u32 payload_len);
+void exec_sign_finalize_v2(uint8_t* image, uint32_t manifest_len, uint32_t payload_len);
 
 // The same primitive run forward: fills in a fresh, correct header for a
 // given payload. Used both by tools/sign_exec.c's host-side signing tool
 // and in-kernel by shell/shell/commands/process.c's cmd_install() to
 // self-sign the one builtin demo blob it writes out to the VFS.
-void exec_sign_produce(const u8* payload, u32 payload_len, exec_sign_header* header_out);
+void exec_sign_produce(const uint8_t* payload, uint32_t payload_len, exec_sign_header* header_out);
 
 #pragma GCC visibility pop

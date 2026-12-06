@@ -11,8 +11,8 @@
 #include "../png/png.h"
 
 #pragma GCC visibility push(hidden)
-extern u8 g_cursor_png_start;
-extern u8 g_cursor_png_end;
+extern uint8_t g_cursor_png_start;
+extern uint8_t g_cursor_png_end;
 #pragma GCC visibility pop
 
 image g_cursor_image;
@@ -22,7 +22,7 @@ void cursor_image_init(void) {
     if (g_cursor_image_initialized) {
         return;
     }
-    u32 size = (u32) ((u64) &g_cursor_png_end - (u64) &g_cursor_png_start);
+    uint32_t size = (uint32_t) ((uint64_t) &g_cursor_png_end - (uint64_t) &g_cursor_png_start);
     if (png_decode(&g_cursor_png_start, size, &g_cursor_image)) {
         g_cursor_image_initialized = true;
     }

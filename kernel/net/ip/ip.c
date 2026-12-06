@@ -7,10 +7,10 @@
 #include "ip.h"
 #include "../dhcp/dhcp.h"
 
-u8 g_my_ip[4];
-u8 g_gateway_ip[4];
-u8 g_dns_server_ip[4];
-u8 g_subnet_mask[4];
+uint8_t g_my_ip[4];
+uint8_t g_gateway_ip[4];
+uint8_t g_dns_server_ip[4];
+uint8_t g_subnet_mask[4];
 
 static bool g_ip_configured;
 
@@ -47,30 +47,30 @@ void ensure_ip_configured(void) {
 }
 
 // Sum 16-bit words (odd trailing byte zero-padded), fold carry, one's complement.
-u16 ip_checksum(u8* data, u32 len) {
-    u32 sum = 0;
-    u32 i = 0;
+uint16_t ip_checksum(uint8_t* data, uint32_t len) {
+    uint32_t sum = 0;
+    uint32_t i = 0;
     while (i + 1 < len) {
-        u32 word = (((u32) data[i]) << 8) | ((u32) data[i + 1]);
+        uint32_t word = (((uint32_t) data[i]) << 8) | ((uint32_t) data[i + 1]);
         sum = sum + word;
         i = i + 2;
     }
     if (i < len) {
-        sum = sum + (((u32) data[i]) << 8);
+        sum = sum + (((uint32_t) data[i]) << 8);
     }
     while ((sum >> 16) != 0) {
         sum = (sum & 0xFFFF) + (sum >> 16);
     }
-    return (u16) (~sum & 0xFFFF);
+    return (uint16_t) (~sum & 0xFFFF);
 }
 
 // Builds a 20-byte IPv4 header (no options, unfragmented) at out[0..19].
-void ip_build_header(u8* out, u8* src_ip, u8* dst_ip, u8 protocol, u16 payload_len) {
+void ip_build_header(uint8_t* out, uint8_t* src_ip, uint8_t* dst_ip, uint8_t protocol, uint16_t payload_len) {
     out[0] = 0x45;   // version 4, IHL 5 (20 bytes, no options)
     out[1] = 0x00;   // type of service
-    u16 total_len = 20 + payload_len;
-    out[2] = (u8) (total_len >> 8);
-    out[3] = (u8) (total_len & 0xFF);
+    uint16_t total_len = 20 + payload_len;
+    out[2] = (uint8_t) (total_len >> 8);
+    out[3] = (uint8_t) (total_len & 0xFF);
     out[4] = 0x00;   // identification
     out[5] = 0x00;
     out[6] = 0x40;   // flags = don't fragment, fragment offset = 0
@@ -85,7 +85,7 @@ void ip_build_header(u8* out, u8* src_ip, u8* dst_ip, u8 protocol, u16 payload_l
         out[16 + i] = dst_ip[i];
         i = i + 1;
     }
-    u16 csum = ip_checksum(out, 20);
-    out[10] = (u8) (csum >> 8);
-    out[11] = (u8) (csum & 0xFF);
+    uint16_t csum = ip_checksum(out, 20);
+    out[10] = (uint8_t) (csum >> 8);
+    out[11] = (uint8_t) (csum & 0xFF);
 }

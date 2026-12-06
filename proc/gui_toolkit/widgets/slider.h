@@ -16,9 +16,9 @@
 
 typedef struct {
     int window_id;
-    u32 x, y, width, height;  // track rect
-    u32 track_color, handle_color;
-    u32 min_value, max_value, value;
+    uint32_t x, y, width, height;  // track rect
+    uint32_t track_color, handle_color;
+    uint32_t min_value, max_value, value;
 } slider;
 
 #define SLIDER_HANDLE_WIDTH 6
@@ -31,11 +31,11 @@ static __attribute__((unused)) void slider_draw(slider* self) {
     track.width = self->width;
     track.height = self->height;
     track.color = self->track_color;
-    gt_syscall(30, (u64) &track, 0, 0);
+    gt_syscall(30, (uint64_t) &track, 0, 0);
 
-    u32 range = self->max_value - self->min_value;
-    u32 usable_width = self->width > SLIDER_HANDLE_WIDTH ? self->width - SLIDER_HANDLE_WIDTH : 0;
-    u32 handle_offset = range > 0 ? ((self->value - self->min_value) * usable_width) / range : 0;
+    uint32_t range = self->max_value - self->min_value;
+    uint32_t usable_width = self->width > SLIDER_HANDLE_WIDTH ? self->width - SLIDER_HANDLE_WIDTH : 0;
+    uint32_t handle_offset = range > 0 ? ((self->value - self->min_value) * usable_width) / range : 0;
 
     gt_window_fill_rect_args handle;
     handle.id = self->window_id;
@@ -44,12 +44,12 @@ static __attribute__((unused)) void slider_draw(slider* self) {
     handle.width = SLIDER_HANDLE_WIDTH;
     handle.height = self->height;
     handle.color = self->handle_color;
-    gt_syscall(30, (u64) &handle, 0, 0);
+    gt_syscall(30, (uint64_t) &handle, 0, 0);
 }
 
-static __attribute__((unused)) void slider_init(slider* self, int window_id, u32 x, u32 y, u32 width, u32 height,
-                          u32 track_color, u32 handle_color,
-                          u32 min_value, u32 max_value, u32 initial_value) {
+static __attribute__((unused)) void slider_init(slider* self, int window_id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+                          uint32_t track_color, uint32_t handle_color,
+                          uint32_t min_value, uint32_t max_value, uint32_t initial_value) {
     self->window_id = window_id;
     self->x = x;
     self->y = y;
@@ -64,31 +64,31 @@ static __attribute__((unused)) void slider_init(slider* self, int window_id, u32
 }
 
 static __attribute__((unused)) bool slider_poll(slider* self) {
-    if ((u64) self < 0x80000000 || (u64) self > 0x80220000) {
-        gt_debug_print("slider_poll: BAD self ptr 0x", (u64) self);
+    if ((uint64_t) self < 0x80000000 || (uint64_t) self > 0x80220000) {
+        gt_debug_print("slider_poll: BAD self ptr 0x", (uint64_t) self);
         return false;
     }
-    i32 win_x, win_y;
-    u32 win_width, win_height;
+    int32_t win_x, win_y;
+    uint32_t win_width, win_height;
     if (!gt_window_query(self->window_id, &win_x, &win_y, &win_width, &win_height)) {
         return false;
     }
-    i32 mouse_x, mouse_y;
-    u8 buttons;
+    int32_t mouse_x, mouse_y;
+    uint8_t buttons;
     gt_mouse_query(&mouse_x, &mouse_y, &buttons);
 
-    u32 screen_x = (u32) win_x + self->x;
-    u32 screen_y = (u32) win_y + self->y;
-    bool inside = (u32) mouse_x >= screen_x && (u32) mouse_x < screen_x + self->width
-        && (u32) mouse_y >= screen_y && (u32) mouse_y < screen_y + self->height;
+    uint32_t screen_x = (uint32_t) win_x + self->x;
+    uint32_t screen_y = (uint32_t) win_y + self->y;
+    bool inside = (uint32_t) mouse_x >= screen_x && (uint32_t) mouse_x < screen_x + self->width
+        && (uint32_t) mouse_y >= screen_y && (uint32_t) mouse_y < screen_y + self->height;
     bool left_down = (buttons & 1) != 0;
     if (!inside || !left_down) {
         return false;
     }
 
-    u32 rel_x = (u32) mouse_x - screen_x;
-    u32 range = self->max_value - self->min_value;
-    u32 new_value = self->min_value + (rel_x * range) / self->width;
+    uint32_t rel_x = (uint32_t) mouse_x - screen_x;
+    uint32_t range = self->max_value - self->min_value;
+    uint32_t new_value = self->min_value + (rel_x * range) / self->width;
     if (new_value > self->max_value) {
         new_value = self->max_value;
     }

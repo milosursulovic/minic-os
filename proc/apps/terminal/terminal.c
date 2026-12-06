@@ -20,7 +20,9 @@
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../gui_toolkit.h"
 #include "../../../kernel/gfx/font/font.h"  // FONT_GLYPH_WIDTH/HEIGHT only - font_get_glyph() itself is never called from ring3
 
@@ -137,21 +139,21 @@ static void terminal_redraw_row(int window_id, int row) {
     gt_window_fill_rect_args bg_args;
     bg_args.id = window_id;
     bg_args.x = 0;
-    bg_args.y = (u32) (row * CHAR_H);
+    bg_args.y = (uint32_t) (row * CHAR_H);
     bg_args.width = BODY_WIDTH;
     bg_args.height = CHAR_H;
     bg_args.color = BODY_COLOR;
-    gt_syscall(30, (u64) &bg_args, 0, 0);
+    gt_syscall(30, (uint64_t) &bg_args, 0, 0);
 
     if (g_lines[row][0] != '\0') {
         gt_window_draw_text_args text_args;
         text_args.id = window_id;
         text_args.x = 0;
-        text_args.y = (u32) (row * CHAR_H);
+        text_args.y = (uint32_t) (row * CHAR_H);
         text_args.fg_color = TEXT_COLOR;
         text_args.bg_color = BODY_COLOR;
         text_args.text = &g_lines[row][0];
-        gt_syscall(32, (u64) &text_args, 0, 0);
+        gt_syscall(32, (uint64_t) &text_args, 0, 0);
     }
 }
 
@@ -161,11 +163,11 @@ void _start(void) {
                                       BODY_COLOR, TITLE_COLOR);
     gt_register_terminal_window(window_id);
 
-    u64 last_pos = 0;
+    uint64_t last_pos = 0;
     char buf[READ_CHUNK];
 
     for (;;) {
-        u32 copied = gt_term_read(last_pos, &buf[0], READ_CHUNK);
+        uint32_t copied = gt_term_read(last_pos, &buf[0], READ_CHUNK);
         if (copied > 0) {
             // Redrawing every row on every update - up to ROWS
             // window_draw_text calls, each triggering its own full
@@ -181,7 +183,7 @@ void _start(void) {
             g_scrolled_this_batch = false;
             g_cleared_this_batch = false;
 
-            u32 i = 0;
+            uint32_t i = 0;
             while (i < copied) {
                 terminal_feed(buf[i]);
                 i = i + 1;
@@ -203,7 +205,7 @@ void _start(void) {
                 bg_args.width = BODY_WIDTH;
                 bg_args.height = BODY_HEIGHT;
                 bg_args.color = BODY_COLOR;
-                gt_syscall(30, (u64) &bg_args, 0, 0);
+                gt_syscall(30, (uint64_t) &bg_args, 0, 0);
             } else if (g_scrolled_this_batch) {
                 int row = 0;
                 while (row < ROWS) {
@@ -229,12 +231,12 @@ void _start(void) {
             // wipes any old cursor pixels on that row.
             gt_window_fill_rect_args cursor_args;
             cursor_args.id = window_id;
-            cursor_args.x = (u32) (g_cur_col * CHAR_W);
-            cursor_args.y = (u32) (g_cur_row * CHAR_H + (CHAR_H - 2));
+            cursor_args.x = (uint32_t) (g_cur_col * CHAR_W);
+            cursor_args.y = (uint32_t) (g_cur_row * CHAR_H + (CHAR_H - 2));
             cursor_args.width = CHAR_W - 1;
             cursor_args.height = 2;
             cursor_args.color = TEXT_COLOR;
-            gt_syscall(30, (u64) &cursor_args, 0, 0);
+            gt_syscall(30, (uint64_t) &cursor_args, 0, 0);
         }
     }
 }

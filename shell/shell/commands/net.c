@@ -15,10 +15,10 @@
 #include "../../../kernel/net/tls/tls.h"
 #include "../../../kernel/net/http/http.h"
 
-void print_mac(u8* mac) {
+void print_mac(uint8_t* mac) {
     int i = 0;
     while (i < 6) {
-        print_hex((u64) mac[i]);
+        print_hex((uint64_t) mac[i]);
         if (i < 5) {
             vga_print(":");
             serial_print(":");
@@ -30,10 +30,10 @@ void print_mac(u8* mac) {
 // Dotted-decimal, not hex - a real IP address, unlike a MAC, is expected
 // in decimal by every human and every other tool that will ever look at
 // this output (ping/ipconfig/traceroute/etc all agree on this).
-static void print_ip(u8* ip) {
+static void print_ip(uint8_t* ip) {
     int i = 0;
     while (i < 4) {
-        print_decimal((u64) ip[i]);
+        print_decimal((uint64_t) ip[i]);
         if (i < 3) {
             vga_print(".");
             serial_print(".");
@@ -46,11 +46,11 @@ static void print_ip(u8* ip) {
 // (RFC 5952's compression is a display nicety, not required for the
 // address to be unambiguous or correct - kept simple, same "correctness
 // over cleverness" spirit as every other hand-written primitive here).
-static void print_ip6(u8* ip6) {
+static void print_ip6(uint8_t* ip6) {
     int i = 0;
     while (i < 16) {
-        u16 group = (((u16) ip6[i]) << 8) | ((u16) ip6[i + 1]);
-        print_hex((u64) group);
+        uint16_t group = (((uint16_t) ip6[i]) << 8) | ((uint16_t) ip6[i + 1]);
+        print_hex((uint64_t) group);
         if (i < 14) {
             vga_print(":");
             serial_print(":");
@@ -67,25 +67,25 @@ void cmd_netconns(void) {
         if (g_tcp_connections[i].used) {
             vga_print(" conn");
             serial_print(" conn");
-            print_hex((u64) i);
+            print_hex((uint64_t) i);
             vga_print(" local_port=0x");
             serial_print(" local_port=0x");
-            print_hex((u64) g_tcp_connections[i].local_port);
+            print_hex((uint64_t) g_tcp_connections[i].local_port);
             vga_print(" remote=0x");
             serial_print(" remote=0x");
-            print_hex((u64) g_tcp_connections[i].remote_ip[0]);
+            print_hex((uint64_t) g_tcp_connections[i].remote_ip[0]);
             vga_print(".0x");
             serial_print(".0x");
-            print_hex((u64) g_tcp_connections[i].remote_ip[1]);
+            print_hex((uint64_t) g_tcp_connections[i].remote_ip[1]);
             vga_print(".0x");
             serial_print(".0x");
-            print_hex((u64) g_tcp_connections[i].remote_ip[2]);
+            print_hex((uint64_t) g_tcp_connections[i].remote_ip[2]);
             vga_print(".0x");
             serial_print(".0x");
-            print_hex((u64) g_tcp_connections[i].remote_ip[3]);
+            print_hex((uint64_t) g_tcp_connections[i].remote_ip[3]);
             vga_print(":0x");
             serial_print(":0x");
-            print_hex((u64) g_tcp_connections[i].remote_port);
+            print_hex((uint64_t) g_tcp_connections[i].remote_port);
         }
         i = i + 1;
     }
@@ -96,13 +96,13 @@ void cmd_netconns(void) {
 void cmd_arp(void) {
     ensure_ip_configured();  // real DHCP now - must run before reading g_gateway_ip/g_dns_server_ip below
 
-    u8 mac[6];
-    u64 t0 = g_tick_count;
+    uint8_t mac[6];
+    uint64_t t0 = g_tick_count;
     bool ok1 = arp_resolve(&g_gateway_ip[0], &mac[0]);
-    u64 elapsed1 = g_tick_count - t0;
+    uint64_t elapsed1 = g_tick_count - t0;
     vga_print("resolve gateway ok=0x");
     serial_print("resolve gateway ok=0x");
-    print_hex((u64) ok1);
+    print_hex((uint64_t) ok1);
     if (ok1) {
         vga_print(" mac=");
         serial_print(" mac=");
@@ -112,38 +112,38 @@ void cmd_arp(void) {
     serial_print(" elapsed_ticks=0x");
     print_hex(elapsed1);
 
-    u8 mac2[6];
-    u64 t1 = g_tick_count;
+    uint8_t mac2[6];
+    uint64_t t1 = g_tick_count;
     bool ok2 = arp_resolve(&g_gateway_ip[0], &mac2[0]);
-    u64 elapsed2 = g_tick_count - t1;
+    uint64_t elapsed2 = g_tick_count - t1;
     vga_print(" cached_ok=0x");
     serial_print(" cached_ok=0x");
-    print_hex((u64) ok2);
+    print_hex((uint64_t) ok2);
     vga_print(" cached_elapsed_ticks=0x");
     serial_print(" cached_elapsed_ticks=0x");
     print_hex(elapsed2);
 
-    u8 mac3[6];
+    uint8_t mac3[6];
     bool ok3 = arp_resolve(&g_dns_server_ip[0], &mac3[0]);
     vga_print(" resolve_dns_proxy_ok=0x");
     serial_print(" resolve_dns_proxy_ok=0x");
-    print_hex((u64) ok3);
+    print_hex((uint64_t) ok3);
     if (ok3) {
         vga_print(" dns_mac=");
         serial_print(" dns_mac=");
         print_mac(&mac3[0]);
     }
 
-    u8 unreachable_ip[4];
+    uint8_t unreachable_ip[4];
     unreachable_ip[0] = 10;
     unreachable_ip[1] = 0;
     unreachable_ip[2] = 2;
     unreachable_ip[3] = 99;
-    u8 mac4[6];
+    uint8_t mac4[6];
     bool ok4 = arp_resolve(&unreachable_ip[0], &mac4[0]);
     vga_print(" resolve_unreachable_ok=0x");
     serial_print(" resolve_unreachable_ok=0x");
-    print_hex((u64) ok4);
+    print_hex((uint64_t) ok4);
 }
 
 // ping <host-or-ip> - a literal dotted-decimal IP is used as-is
@@ -165,7 +165,7 @@ void cmd_ping(void) {
         return;
     }
 
-    u8 target_ip[4];
+    uint8_t target_ip[4];
     if (!parse_ip(arg, target_ip)) {
         if (!dns_resolve_a(arg, target_ip)) {
             vga_print("ping: could not resolve ");
@@ -185,9 +185,9 @@ void cmd_ping(void) {
     int received = 0;
     int seq = 1;
     while (seq <= PING_COUNT) {
-        u64 start_tick = g_tick_count;
-        bool ok = icmp_ping(target_ip, PING_IDENTIFIER, (u16) seq);
-        u64 elapsed = g_tick_count - start_tick;
+        uint64_t start_tick = g_tick_count;
+        bool ok = icmp_ping(target_ip, PING_IDENTIFIER, (uint16_t) seq);
+        uint64_t elapsed = g_tick_count - start_tick;
 
         if (ok) {
             received = received + 1;
@@ -196,7 +196,7 @@ void cmd_ping(void) {
             print_ip(target_ip);
             vga_print(": icmp_seq=");
             serial_print(": icmp_seq=");
-            print_decimal((u64) seq);
+            print_decimal((uint64_t) seq);
             vga_print(" ttl=64 time=~");
             serial_print(" ttl=64 time=~");
             print_decimal(elapsed * 10);
@@ -205,17 +205,17 @@ void cmd_ping(void) {
         } else {
             vga_print("Request timeout for icmp_seq=");
             serial_print("Request timeout for icmp_seq=");
-            print_decimal((u64) seq);
+            print_decimal((uint64_t) seq);
             vga_print("  ");
             serial_print("  ");
         }
         seq = seq + 1;
     }
 
-    print_decimal((u64) PING_COUNT);
+    print_decimal((uint64_t) PING_COUNT);
     vga_print(" transmitted, ");
     serial_print(" transmitted, ");
-    print_decimal((u64) received);
+    print_decimal((uint64_t) received);
     vga_print(" received");
     serial_print(" received");
 }
@@ -242,7 +242,7 @@ void cmd_ipconfig(void) {
         serial_print("  MAC: (e1000 not found)");
         return;
     }
-    u8 mac[6];
+    uint8_t mac[6];
     e1000_get_mac(&mac[0]);
     vga_print("  MAC: ");
     serial_print("  MAC: ");
@@ -293,7 +293,7 @@ void cmd_ping6(void) {
     // reach here (shell.c's own dispatch matches both) - g_line_buffer[5]
     // is either '\0' (bare) or ' ' (an address follows at [6]).
     char* arg = (g_line_buffer[5] == ' ') ? &g_line_buffer[6] : &g_line_buffer[5];
-    u8 target_ip6[16];
+    uint8_t target_ip6[16];
 
     if (arg[0] == '\0') {
         if (!g_ipv6_global_valid) {
@@ -326,9 +326,9 @@ void cmd_ping6(void) {
     int received = 0;
     int seq = 1;
     while (seq <= PING6_COUNT) {
-        u64 start_tick = g_tick_count;
-        bool ok = icmp6_ping(target_ip6, PING6_IDENTIFIER, (u16) seq);
-        u64 elapsed = g_tick_count - start_tick;
+        uint64_t start_tick = g_tick_count;
+        bool ok = icmp6_ping(target_ip6, PING6_IDENTIFIER, (uint16_t) seq);
+        uint64_t elapsed = g_tick_count - start_tick;
 
         if (ok) {
             received = received + 1;
@@ -337,7 +337,7 @@ void cmd_ping6(void) {
             print_ip6(target_ip6);
             vga_print(": icmp6_seq=");
             serial_print(": icmp6_seq=");
-            print_decimal((u64) seq);
+            print_decimal((uint64_t) seq);
             vga_print(" time=~");
             serial_print(" time=~");
             print_decimal(elapsed * 10);
@@ -346,29 +346,29 @@ void cmd_ping6(void) {
         } else {
             vga_print("Request timeout for icmp6_seq=");
             serial_print("Request timeout for icmp6_seq=");
-            print_decimal((u64) seq);
+            print_decimal((uint64_t) seq);
             vga_print("  ");
             serial_print("  ");
         }
         seq = seq + 1;
     }
 
-    print_decimal((u64) PING6_COUNT);
+    print_decimal((uint64_t) PING6_COUNT);
     vga_print(" transmitted, ");
     serial_print(" transmitted, ");
-    print_decimal((u64) received);
+    print_decimal((uint64_t) received);
     vga_print(" received");
     serial_print(" received");
 }
 
 void cmd_dns(void) {
-    u64 start_tick = g_tick_count;
+    uint64_t start_tick = g_tick_count;
     bool ok = dns_query("example.com");
-    u64 elapsed = g_tick_count - start_tick;
+    uint64_t elapsed = g_tick_count - start_tick;
 
     vga_print("dns query ok=0x");
     serial_print("dns query ok=0x");
-    print_hex((u64) ok);
+    print_hex((uint64_t) ok);
     vga_print(" elapsed_ticks=0x");
     serial_print(" elapsed_ticks=0x");
     print_hex(elapsed);
@@ -381,15 +381,15 @@ void cmd_dns(void) {
 // during this item's own planning), so `was_chunked` below is a real,
 // meaningful assertion, not a hypothetical.
 void cmd_tcp(void) {
-    u8 response[2048];
+    uint8_t response[2048];
     http_response_t resp;
-    u64 start_tick = g_tick_count;
-    bool ok = http_fetch("http://example.com/", &response[0], (u32) sizeof(response), &resp);
-    u64 elapsed = g_tick_count - start_tick;
+    uint64_t start_tick = g_tick_count;
+    bool ok = http_fetch("http://example.com/", &response[0], (uint32_t) sizeof(response), &resp);
+    uint64_t elapsed = g_tick_count - start_tick;
 
     vga_print("http_fetch_ok=0x");
     serial_print("http_fetch_ok=0x");
-    print_hex((u64) ok);
+    print_hex((uint64_t) ok);
     vga_print(" elapsed_ticks=0x");
     serial_print(" elapsed_ticks=0x");
     print_hex(elapsed);
@@ -397,16 +397,16 @@ void cmd_tcp(void) {
     if (ok) {
         vga_print(" status_code=0x");
         serial_print(" status_code=0x");
-        print_hex((u64) resp.status_code);
+        print_hex((uint64_t) resp.status_code);
         vga_print(" body_len=0x");
         serial_print(" body_len=0x");
-        print_hex((u64) resp.body_len);
+        print_hex((uint64_t) resp.body_len);
 
         const http_header_t* te = http_find_header(&resp, "Transfer-Encoding");
         bool was_chunked = te != NULL && te->value_len >= 7 && streq_ci_n(te->value, "chunked", 7);
         vga_print(" was_chunked=0x");
         serial_print(" was_chunked=0x");
-        print_hex((u64) was_chunked);
+        print_hex((uint64_t) was_chunked);
     }
 }
 
@@ -423,15 +423,15 @@ void cmd_tlsfetch(void) {
     char* arg = (g_line_buffer[8] == ' ') ? &g_line_buffer[9] : &g_line_buffer[8];
     const char* url = (arg[0] != '\0') ? arg : "https://10.0.2.2:8443/";
 
-    u8 response[2048];
+    uint8_t response[2048];
     http_response_t resp;
-    u64 start_tick = g_tick_count;
-    bool ok = http_fetch(url, &response[0], (u32) sizeof(response), &resp);
-    u64 elapsed = g_tick_count - start_tick;
+    uint64_t start_tick = g_tick_count;
+    bool ok = http_fetch(url, &response[0], (uint32_t) sizeof(response), &resp);
+    uint64_t elapsed = g_tick_count - start_tick;
 
     vga_print("http_fetch_ok=0x");
     serial_print("http_fetch_ok=0x");
-    print_hex((u64) ok);
+    print_hex((uint64_t) ok);
     vga_print(" elapsed_ticks=0x");
     serial_print(" elapsed_ticks=0x");
     print_hex(elapsed);
@@ -439,10 +439,10 @@ void cmd_tlsfetch(void) {
     if (ok) {
         vga_print(" status_code=0x");
         serial_print(" status_code=0x");
-        print_hex((u64) resp.status_code);
+        print_hex((uint64_t) resp.status_code);
         vga_print(" body_len=0x");
         serial_print(" body_len=0x");
-        print_hex((u64) resp.body_len);
+        print_hex((uint64_t) resp.body_len);
     }
 }
 
@@ -463,14 +463,14 @@ void cmd_httpserve(void) {
     }
     vga_print("httpserve: listening on port 0x");
     serial_print("httpserve: listening on port 0x");
-    print_hex((u64) HTTPSERVE_PORT);
+    print_hex((uint64_t) HTTPSERVE_PORT);
     vga_print("\n");
     serial_print("\n");
 
     int served = 0;
     while (served < HTTPSERVE_MAX_CONNECTIONS) {
-        u8 remote_ip[4];
-        u16 remote_port;
+        uint8_t remote_ip[4];
+        uint16_t remote_port;
         int conn_slot = tcp_accept(listener, 6000, &remote_ip[0], &remote_port);
         if (conn_slot < 0) {
             vga_print("httpserve: accept timed out, stopping\n");
@@ -483,7 +483,7 @@ void cmd_httpserve(void) {
         bool ok = http_serve_request(conn_slot);
         vga_print(" served_ok=0x");
         serial_print(" served_ok=0x");
-        print_hex((u64) ok);
+        print_hex((uint64_t) ok);
         vga_print("\n");
         serial_print("\n");
         served = served + 1;

@@ -9,23 +9,23 @@
 #include "../device_manager/device_manager.h"
 #include "../../sched/task.h"
 
-static const u16 PS2_DATA = 0x60;
-static const u16 PS2_STATUS_CMD = 0x64;
-static const u32 PS2_WAIT_LIMIT = 100000;  // bounded poll, fail-clean like ata.c's waits
+static const uint16_t PS2_DATA = 0x60;
+static const uint16_t PS2_STATUS_CMD = 0x64;
+static const uint32_t PS2_WAIT_LIMIT = 100000;  // bounded poll, fail-clean like ata.c's waits
 
-volatile i32 g_mouse_x = 400;  // starts centered in the fb milestone's 800x600 space
-volatile i32 g_mouse_y = 300;
-volatile u8 g_mouse_buttons;
-volatile u32 g_mouse_packet_count;
+volatile int32_t g_mouse_x = 400;  // starts centered in the fb milestone's 800x600 space
+volatile int32_t g_mouse_y = 300;
+volatile uint8_t g_mouse_buttons;
+volatile uint32_t g_mouse_packet_count;
 bool g_mouse_has_wheel;
-static volatile i32 g_mouse_wheel_delta;
+static volatile int32_t g_mouse_wheel_delta;
 
-static u8 g_packet[4];
+static uint8_t g_packet[4];
 static int g_packet_index;
 
 // bit1 of the status register: 1 = input buffer full, not safe to write yet.
 static bool wait_input_clear(void) {
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < PS2_WAIT_LIMIT) {
         if ((inb(PS2_STATUS_CMD) & 0x02) == 0) {
             return true;
@@ -37,7 +37,7 @@ static bool wait_input_clear(void) {
 
 // bit0 of the status register: 1 = output buffer full, a byte is ready to read.
 static bool wait_output_full(void) {
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < PS2_WAIT_LIMIT) {
         if ((inb(PS2_STATUS_CMD) & 0x01) != 0) {
             return true;
@@ -47,17 +47,17 @@ static bool wait_output_full(void) {
     return false;
 }
 
-static void ctrl_write(u8 byte) {
+static void ctrl_write(uint8_t byte) {
     wait_input_clear();
     outb(PS2_STATUS_CMD, byte);
 }
 
-static void data_write(u8 byte) {
+static void data_write(uint8_t byte) {
     wait_input_clear();
     outb(PS2_DATA, byte);
 }
 
-static u8 data_read(void) {
+static uint8_t data_read(void) {
     wait_output_full();
     return inb(PS2_DATA);
 }
@@ -65,7 +65,7 @@ static u8 data_read(void) {
 // 0xD4 tells the controller the next data-port byte is for the mouse, not
 // the keyboard - both share port 0x60, this is how the controller tells
 // them apart on the way out.
-static void mouse_write(u8 byte) {
+static void mouse_write(uint8_t byte) {
     wait_input_clear();
     outb(PS2_STATUS_CMD, 0xD4);
     data_write(byte);
@@ -85,7 +85,7 @@ void mouse_init(void) {
     ctrl_write(0xA8);  // enable the auxiliary (mouse) port
 
     ctrl_write(0x20);  // read controller configuration byte
-    u8 status = data_read();
+    uint8_t status = data_read();
     status = status | 0x02;   // enable IRQ12
     status = status & ~0x20;  // enable the mouse clock line
     ctrl_write(0x60);
@@ -119,7 +119,7 @@ void mouse_init(void) {
     data_read();
     mouse_write(0xF2);  // get device ID
     data_read();          // ACK
-    u8 device_id = data_read();
+    uint8_t device_id = data_read();
     g_mouse_has_wheel = (device_id == 0x03);
 
     mouse_write(0xF4);  // enable data reporting
@@ -129,9 +129,9 @@ void mouse_init(void) {
     // pic_remap() left IRQ2 (the cascade line to the slave PIC) and IRQ12
     // masked, since nothing needed the slave PIC before now - unmask both
     // (read-modify-write so the timer/keyboard's own mask bits are untouched).
-    u8 master_mask = inb(0x21);
+    uint8_t master_mask = inb(0x21);
     outb(0x21, master_mask & ~0x04);
-    u8 slave_mask = inb(0xA1);
+    uint8_t slave_mask = inb(0xA1);
     outb(0xA1, slave_mask & ~0x10);
 
     // Enabling streaming emits a stray byte or two shortly after (timing
@@ -141,9 +141,9 @@ void mouse_init(void) {
     g_packet_index = 0;
 }
 
-u32 g_mouse_raw_byte_count;
+uint32_t g_mouse_raw_byte_count;
 
-void mouse_handle_byte(u8 byte) {
+void mouse_handle_byte(uint8_t byte) {
     g_mouse_raw_byte_count = g_mouse_raw_byte_count + 1;
     if (g_packet_index == 0 && (byte & 0x08) == 0) {
         return;  // bit3 always set on a real first byte - resync on garbage
@@ -156,9 +156,9 @@ void mouse_handle_byte(u8 byte) {
     }
     g_packet_index = 0;
 
-    u8 flags = g_packet[0];
-    i32 dx = (i32) g_packet[1];
-    i32 dy = (i32) g_packet[2];
+    uint8_t flags = g_packet[0];
+    int32_t dx = (int32_t) g_packet[1];
+    int32_t dy = (int32_t) g_packet[2];
     if ((flags & 0x10) != 0) {
         dx = dx - 256;
     }
@@ -183,14 +183,14 @@ void mouse_handle_byte(u8 byte) {
 
     g_mouse_buttons = flags & 0x07;
     if (g_mouse_has_wheel) {
-        i8 wheel_raw = (i8) g_packet[3];
-        g_mouse_wheel_delta = g_mouse_wheel_delta + (i32) wheel_raw;
+        int8_t wheel_raw = (int8_t) g_packet[3];
+        g_mouse_wheel_delta = g_mouse_wheel_delta + (int32_t) wheel_raw;
     }
     g_mouse_packet_count = g_mouse_packet_count + 1;
 }
 
-i32 mouse_take_wheel_delta(void) {
-    i32 delta = g_mouse_wheel_delta;
+int32_t mouse_take_wheel_delta(void) {
+    int32_t delta = g_mouse_wheel_delta;
     g_mouse_wheel_delta = 0;
     return delta;
 }

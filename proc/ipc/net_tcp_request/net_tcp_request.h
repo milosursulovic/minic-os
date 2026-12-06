@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -13,18 +15,18 @@
 typedef struct {
     bool used;
     bool done;
-    u8 target_ip[4];
-    u16 target_port;
+    uint8_t target_ip[4];
+    uint16_t target_port;
     char payload[TCP_REQUEST_PAYLOAD_SIZE];
-    u16 payload_len;
-    u8 response[TCP_REQUEST_RESPONSE_SIZE];
-    u32 response_len;
+    uint16_t payload_len;
+    uint8_t response[TCP_REQUEST_RESPONSE_SIZE];
+    uint32_t response_len;
     bool ok;
 } net_tcp_request;
 
 extern net_tcp_request g_net_tcp_requests[TCP_REQUEST_SLOTS];
 
-int alloc_net_tcp_request(u8* target_ip, u16 target_port, const char* payload, u16 payload_len);
+int alloc_net_tcp_request(uint8_t* target_ip, uint16_t target_port, const char* payload, uint16_t payload_len);
 void free_net_tcp_request(int slot_index);
 void tcp_worker_entry(void);
 

@@ -36,7 +36,7 @@ static int find_cached_network(const char* ssid) {
     return -1;
 }
 
-wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, u32 passphrase_len) {
+wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, uint32_t passphrase_len) {
     g_wifi_state = WIFI_STATE_CONNECTING;
 
     int idx = find_cached_network(ssid);
@@ -49,7 +49,7 @@ wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, u32 pa
         return g_wifi_state;
     }
 
-    u8 bssid[6];
+    uint8_t bssid[6];
     dot11_assoc_status assoc = dot11_connect_stage1(&g_scan_cache[idx], g_rtw89_our_mac, bssid);
     if (assoc == DOT11_AUTH_FAILED) {
         g_wifi_state = WIFI_STATE_FAILED_AUTH;
@@ -72,7 +72,7 @@ wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, u32 pa
         return g_wifi_state;
     }
 
-    u8 tk[16];
+    uint8_t tk[16];
     wpa2_status ws = rtw89_wpa2_handshake(&g_scan_cache[idx], bssid, g_rtw89_our_mac, passphrase,
                                             passphrase_len, tk);
     if (ws == WPA2_HANDSHAKE_MIC_FAIL) {
@@ -105,11 +105,11 @@ wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, u32 pa
 #define ETH_HDR_LEN 14
 #define LLC_SNAP_LEN 8
 
-bool wifi_manager_send_eth(const u8* eth_frame, u32 len) {
+bool wifi_manager_send_eth(const uint8_t* eth_frame, uint32_t len) {
     if (len < ETH_HDR_LEN) {
         return false;
     }
-    static u8 body[2400];
+    static uint8_t body[2400];
     if (LLC_SNAP_LEN + (len - ETH_HDR_LEN) > sizeof(body)) {
         return false;
     }
@@ -121,31 +121,31 @@ bool wifi_manager_send_eth(const u8* eth_frame, u32 len) {
     body[5] = 0x00;
     body[6] = eth_frame[12];  // EtherType, preserved verbatim
     body[7] = eth_frame[13];
-    u32 payload_len = len - ETH_HDR_LEN;
-    u32 i = 0;
+    uint32_t payload_len = len - ETH_HDR_LEN;
+    uint32_t i = 0;
     while (i < payload_len) {
         body[LLC_SNAP_LEN + i] = eth_frame[ETH_HDR_LEN + i];
         i = i + 1;
     }
-    const u8* dst_mac = eth_frame;  // real Ethernet dst is the frame's first 6 bytes
+    const uint8_t* dst_mac = eth_frame;  // real Ethernet dst is the frame's first 6 bytes
     return rtw89_send_data_frame(dst_mac, body, LLC_SNAP_LEN + payload_len);
 }
 
-u32 wifi_manager_receive_eth(u8* buf, u32 max_len) {
-    static u8 body[2400];
-    u8 src_mac[6];
-    u32 body_len = rtw89_recv_data_frame(src_mac, body, sizeof(body));
+uint32_t wifi_manager_receive_eth(uint8_t* buf, uint32_t max_len) {
+    static uint8_t body[2400];
+    uint8_t src_mac[6];
+    uint32_t body_len = rtw89_recv_data_frame(src_mac, body, sizeof(body));
     if (body_len < LLC_SNAP_LEN) {
         return 0;
     }
     if (!(body[0] == 0xAA && body[1] == 0xAA)) {
         return 0;  // not a real LLC/SNAP-encapsulated frame - not this driver's traffic
     }
-    u32 payload_len = body_len - LLC_SNAP_LEN;
+    uint32_t payload_len = body_len - LLC_SNAP_LEN;
     if (ETH_HDR_LEN + payload_len > max_len) {
         payload_len = max_len - ETH_HDR_LEN;
     }
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < 6) {
         buf[i] = g_rtw89_our_mac[i];       // real Ethernet dst = us
         buf[6 + i] = src_mac[i];           // real Ethernet src = the original sender (802.11 addr3)

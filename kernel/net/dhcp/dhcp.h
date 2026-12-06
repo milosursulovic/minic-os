@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 // Hand-written DHCP client (RFC 2131) - see dhcp.c's own top comment for
 // scope (DISCOVER/OFFER/REQUEST/ACK only, one lease per boot, no

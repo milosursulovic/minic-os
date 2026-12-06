@@ -11,7 +11,7 @@
 
 typedef struct {
     char c;
-    u8 rows[FONT_GLYPH_HEIGHT];
+    uint8_t rows[FONT_GLYPH_HEIGHT];
 } glyph_entry;
 
 static const glyph_entry GLYPHS[] = {
@@ -92,7 +92,7 @@ static const glyph_entry GLYPHS[] = {
 
 #define GLYPH_COUNT (int) (sizeof(GLYPHS) / sizeof(GLYPHS[0]))
 
-bool font_get_glyph(char c, u8 rows[FONT_GLYPH_HEIGHT]) {
+bool font_get_glyph(char c, uint8_t rows[FONT_GLYPH_HEIGHT]) {
     int i = 0;
     while (i < GLYPH_COUNT) {
         if (GLYPHS[i].c == c) {

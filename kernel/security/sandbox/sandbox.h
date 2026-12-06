@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../manifest/manifest.h"
 
 // Generalized capability-based sandbox (Faza I point 14, item 17) -
@@ -39,7 +41,7 @@ typedef struct {
     // asking for anything at or above it is always refused (fail closed -
     // real bug fixed 2026-12-06: this used to be two words, 0-127, so
     // every syscall from 128 up was silently undeniable).
-    u64 denied[SANDBOX_SYSCALL_WORDS];
+    uint64_t denied[SANDBOX_SYSCALL_WORDS];
     // Manifest policies (Faza I point 14): when restrict_paths is set,
     // every path-taking syscall is refused unless its path lies under one
     // of prefixes[] (none declared = no file access at all).
@@ -50,7 +52,7 @@ typedef struct {
 
 extern sandbox_policy g_sandbox_policies[SANDBOX_POLICY_SLOTS];
 
-int sandbox_policy_create(u64 denied_low, u64 denied_high);
+int sandbox_policy_create(uint64_t denied_low, uint64_t denied_high);
 // The least-privilege policy for a program carrying this manifest. -1 if
 // no policy slot is free (callers must then refuse to run the program).
 int sandbox_policy_from_manifest(const app_manifest* manifest);
@@ -67,13 +69,13 @@ bool sandbox_inherit(int child_process, int parent_process);
 // True if process_index's sandbox restricts paths and this syscall's path
 // argument (a1, per syscall) lies outside every allowed prefix. Checked
 // once, in syscall_dispatch(), right after sandbox_denies().
-bool sandbox_path_denied(int process_index, u64 syscall_num, u64 a1);
+bool sandbox_path_denied(int process_index, uint64_t syscall_num, uint64_t a1);
 
 // True if `process_index` holds an OBJ_SANDBOX handle whose policy denies
 // `syscall_num`. False (unrestricted) for a process holding no such
 // handle, or for an invalid process_index (kernel-only tasks - process
 // pool.
-bool sandbox_denies(int process_index, u64 syscall_num);
+bool sandbox_denies(int process_index, uint64_t syscall_num);
 
 // The default policy granted to every signature-verified executable:
 // denies the syscalls that let a sandboxed program escalate/spread -
@@ -82,7 +84,7 @@ bool sandbox_denies(int process_index, u64 syscall_num);
 // I/O (99). Everything else (files, windows, channels, its own memory,
 // normal execution) stays fully available - this is a deliberately
 // narrow, concrete first policy, not a general policy-authoring system.
-u64 sandbox_default_denied_low(void);
-u64 sandbox_default_denied_high(void);
+uint64_t sandbox_default_denied_low(void);
+uint64_t sandbox_default_denied_high(void);
 
 #pragma GCC visibility pop

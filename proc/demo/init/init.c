@@ -12,7 +12,9 @@
 // _start must be at offset 0 - same .text.start + ring3.ld requirement
 // as every flat-loaded program.
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "../../gui_toolkit.h"
 
 static void start_service(char* name, const char* started_line, const char* failed_line) {

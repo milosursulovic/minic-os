@@ -15,7 +15,7 @@ static void copy_account_name(char* dst, const char* src) {
     dst[i] = '\0';
 }
 
-int user_create(const char* username, u8 uid, u8 primary_gid) {
+int user_create(const char* username, uint8_t uid, uint8_t primary_gid) {
     if (g_user_count >= MAX_USERS) {
         return -1;
     }
@@ -28,7 +28,7 @@ int user_create(const char* username, u8 uid, u8 primary_gid) {
     return slot;
 }
 
-bool user_lookup_by_uid(u8 uid, user_account* out) {
+bool user_lookup_by_uid(uint8_t uid, user_account* out) {
     int i = 0;
     while (i < g_user_count) {
         if (g_users[i].used && g_users[i].uid == uid) {
@@ -52,7 +52,7 @@ bool user_lookup_by_name(const char* username, user_account* out) {
     return false;
 }
 
-int group_create(const char* groupname, u8 gid) {
+int group_create(const char* groupname, uint8_t gid) {
     if (g_group_count >= MAX_GROUPS) {
         return -1;
     }
@@ -64,7 +64,7 @@ int group_create(const char* groupname, u8 gid) {
     return slot;
 }
 
-bool group_lookup_by_gid(u8 gid, group_account* out) {
+bool group_lookup_by_gid(uint8_t gid, group_account* out) {
     int i = 0;
     while (i < g_group_count) {
         if (g_groups[i].used && g_groups[i].gid == gid) {

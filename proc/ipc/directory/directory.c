@@ -31,7 +31,7 @@ int directory_object_open(const char* dir_path) {
     return slot;
 }
 
-bool directory_object_read_next(int slot, char* name_out, u32* size_out, bool* is_dir_out) {
+bool directory_object_read_next(int slot, char* name_out, uint32_t* size_out, bool* is_dir_out) {
     open_directory* d = &g_open_directories[slot];
     bool ok = vfs_list_entry(d->dir_path, d->cursor, name_out, size_out, is_dir_out);
     if (ok) {

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -13,6 +15,6 @@
 // not a crash or a placeholder glyph. Lowercase letters have no true
 // descender (drawn within the same fixed 5x7 box uppercase uses - see
 // font.c's own comment).
-bool font_get_glyph(char c, u8 rows[FONT_GLYPH_HEIGHT]);
+bool font_get_glyph(char c, uint8_t rows[FONT_GLYPH_HEIGHT]);
 
 #pragma GCC visibility pop

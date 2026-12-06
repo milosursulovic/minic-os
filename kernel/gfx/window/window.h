@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -28,12 +30,12 @@
 
 typedef struct {
     bool used;
-    i32 x;
-    i32 y;
-    u32 width;
-    u32 height;
-    u32 body_color;
-    u32 title_color;
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint32_t body_color;
+    uint32_t title_color;
     bool has_content;
     // No titlebar drawn/reserved - the whole height is body. Only
     // window_create_borderless() sets this; window_create() never does.
@@ -52,10 +54,10 @@ typedef struct {
     // once (window_fullscreen_toggle() clears `maximized` on entry
     // instead of stacking a second restore point; see its own comment).
     bool fullscreen;
-    i32 restore_x;
-    i32 restore_y;
-    u32 restore_width;
-    u32 restore_height;
+    int32_t restore_x;
+    int32_t restore_y;
+    uint32_t restore_width;
+    uint32_t restore_height;
 } window;
 
 // Set by syscall (register_terminal_window) the moment
@@ -105,18 +107,18 @@ typedef enum {
 // boundary by raw pointer (a ring3-supplied buffer the kernel writes
 // into directly, same pattern every other *_args struct here already
 // uses), so both sides must agree on field offsets exactly. `type` is a
-// plain u8 (an input_event_type value), not the enum itself - no other
+// plain uint8_t (an input_event_type value), not the enum itself - no other
 // struct in this codebase puts a C enum directly in a boundary-crossing
 // struct, and a fixed-width field sidesteps relying on both independently
 // compiled sides picking the identical enum backing size.
 typedef struct __attribute__((packed)) {
-    u8 type;              // an input_event_type value
+    uint8_t type;              // an input_event_type value
     char ascii;        // KEY_DOWN: shift-aware mapped character (0 if non-printable)
-    u8 scancode;        // KEY_DOWN: raw scancode
-    u8 modifiers;        // KEY_DOWN: live modifier bits at press time
-    u8 button;            // MOUSE_BUTTON: 0=left 1=right 2=middle
+    uint8_t scancode;        // KEY_DOWN: raw scancode
+    uint8_t modifiers;        // KEY_DOWN: live modifier bits at press time
+    uint8_t button;            // MOUSE_BUTTON: 0=left 1=right 2=middle
     bool pressed;        // MOUSE_BUTTON: true=press false=release (a real edge, not polled state)
-    i32 wheel_delta;    // MOUSE_WHEEL: signed notch count (positive = up)
+    int32_t wheel_delta;    // MOUSE_WHEEL: signed notch count (positive = up)
 } input_event_t;
 
 #define WINDOW_KEY_QUEUE_SIZE 16
@@ -133,17 +135,17 @@ extern int g_window_zorder[WINDOW_SLOTS];
 extern int g_window_zorder_count;
 // [id][y * WINDOW_CONTENT_MAX_WIDTH + x], local to the window's body (y=0 is
 // the row right below the titlebar) - only meaningful once has_content.
-extern u32 g_window_content[WINDOW_SLOTS][WINDOW_CONTENT_MAX_WIDTH * WINDOW_CONTENT_MAX_HEIGHT];
+extern uint32_t g_window_content[WINDOW_SLOTS][WINDOW_CONTENT_MAX_WIDTH * WINDOW_CONTENT_MAX_HEIGHT];
 
 // Returns the new window's id (its g_windows[] slot), or -1 if out of slots,
 // the body exceeds the content-buffer cap, or the bounds don't fit on
 // screen. New windows land on top.
-int window_create(i32 x, i32 y, u32 width, u32 height, u32 body_color, u32 title_color);
+int window_create(int32_t x, int32_t y, uint32_t width, uint32_t height, uint32_t body_color, uint32_t title_color);
 // Same slot/z-order logic as window_create(), but no titlebar is drawn or
 // reserved - height only has to fit WINDOW_CONTENT_MAX_HEIGHT, not clear
 // TITLEBAR_HEIGHT first. Returns -1 on the same failure conditions.
-int window_create_borderless(i32 x, i32 y, u32 width, u32 height, u32 body_color);
-bool window_move(int id, i32 x, i32 y);
+int window_create_borderless(int32_t x, int32_t y, uint32_t width, uint32_t height, uint32_t body_color);
+bool window_move(int id, int32_t x, int32_t y);
 // Same bounds checks as window_create (content-buffer cap, fits on
 // screen at the window's CURRENT x/y) - refuses if the window is
 // currently maximized (restore it first) or the result would be smaller
@@ -151,7 +153,7 @@ bool window_move(int id, i32 x, i32 y);
 // existing content buffer - it does not ask the owning app to redraw
 // (see kernel/gfx/window/window.c's compositor_handle_mouse() for why
 // that's a deliberate, documented scope limit, not an oversight).
-bool window_resize(int id, u32 width, u32 height);
+bool window_resize(int id, uint32_t width, uint32_t height);
 bool window_close(int id);
 // Moves id to the top of the z-order - the compositor draws it last.
 bool window_raise(int id);
@@ -174,7 +176,7 @@ bool compositor_handle_mouse(void);
 // Draws into id's content buffer, body-local coordinates, clamped to its
 // body size. Once called, the compositor draws this buffer instead of
 // body_color - a window is either a flat placeholder or fully app-drawn.
-bool window_fill_content_rect(int id, u32 x, u32 y, u32 w, u32 h, u32 color);
+bool window_fill_content_rect(int id, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
 // Copies the embedded default wallpaper image (kernel/gfx/wallpaper/
 // wallpaper.h) into window id's content buffer at body-local (0,0),
 // clipped to the body/image bounds (same clipping shape as
@@ -184,17 +186,17 @@ bool window_draw_wallpaper(int id);
 // Draws text into id's content buffer, same body-local clipping as
 // window_fill_content_rect. Single line only; unsupported characters (see
 // gfx/font.h) leave their cell untouched.
-bool window_draw_text(int id, u32 x, u32 y, const char* text, u32 fg, u32 bg);
+bool window_draw_text(int id, uint32_t x, uint32_t y, const char* text, uint32_t fg, uint32_t bg);
 // Body-local origin (screen coords of body's top-left, past titlebar) +
 // body dims - matches window_fill_content_rect/window_draw_text's own
 // coordinate origin, so ring3 hit-testing needs no TITLEBAR_HEIGHT const.
-bool window_query(int id, i32* body_x, i32* body_y, u32* body_width, u32* body_height);
+bool window_query(int id, int32_t* body_x, int32_t* body_y, uint32_t* body_width, uint32_t* body_height);
 // Fills the background, then draws every window bottom-to-top.
 void compositor_redraw(void);
 // Writes one pixel into the compositor's off-screen backbuffer (bounds-
 // checked, out-of-range is a silent no-op) - the one seam gfx/image.c's
 // generic draw_image() needs; the backbuffer array itself and every other
 // backbuffer helper (bb_fill_rect) stay private to window.c.
-void bb_put_pixel(u32 x, u32 y, u32 color);
+void bb_put_pixel(uint32_t x, uint32_t y, uint32_t color);
 
 #pragma GCC visibility pop

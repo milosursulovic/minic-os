@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -20,16 +22,16 @@
 
 // Returns bytes read, or -1 if name doesn't exist, -2 if max_len is too
 // small for the real stored size.
-int tmpfs_read(const char* name, u8* buf, u32 max_len);
+int tmpfs_read(const char* name, uint8_t* buf, uint32_t max_len);
 // Create-or-overwrite (unlike MiniFS's create-only-fails-if-exists) - a
 // real, honest, documented difference: temp-file usage wants a plain
 // overwrite, not a delete-then-recreate dance. Fails only if every slot
 // is already used by a DIFFERENT name.
-bool tmpfs_write(const char* name, u8* data, u32 len);
+bool tmpfs_write(const char* name, uint8_t* data, uint32_t len);
 bool tmpfs_delete(const char* name);
 // index is a raw slot number (0..TMPFS_SLOTS-1), same "false past an
 // unused slot" contract minifs.c's fs_list_entry already uses.
-bool tmpfs_list_entry(int index, char* name_out, u32* size_out, bool* is_dir_out);
-bool tmpfs_stat(const char* name, u32* size_out, bool* is_dir_out);
+bool tmpfs_list_entry(int index, char* name_out, uint32_t* size_out, bool* is_dir_out);
+bool tmpfs_stat(const char* name, uint32_t* size_out, bool* is_dir_out);
 
 #pragma GCC visibility pop

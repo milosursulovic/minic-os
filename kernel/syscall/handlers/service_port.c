@@ -6,22 +6,22 @@
 
 // Mirrored by proc/gui_toolkit/port.h.
 typedef struct __attribute__((packed)) {
-    u64 request;
-    u32 request_len;
-    u64 reply;
-    u32 reply_max;
+    uint64_t request;
+    uint32_t request_len;
+    uint64_t reply;
+    uint32_t reply_max;
 } port_call_args;
 
 typedef struct __attribute__((packed)) {
-    u64 buf;
-    u32 max_len;
-    u32 call_id;         // out
-    i32 client_process;  // out - kernel-supplied, so a service can trust who is asking
+    uint64_t buf;
+    uint32_t max_len;
+    uint32_t call_id;         // out
+    int32_t client_process;  // out - kernel-supplied, so a service can trust who is asking
 } port_receive_args;
 
 typedef struct __attribute__((packed)) {
-    u64 buf;
-    u32 len;
+    uint64_t buf;
+    uint32_t len;
 } port_reply_args;
 
 // Copies a ring3 name into a bounded kernel buffer; false if too long.
@@ -53,11 +53,11 @@ static int grant_port(int caller_process, int encoded, int rights) {
     return handle_idx;
 }
 
-bool syscall_service_port(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
+bool syscall_service_port(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     if (num < 125 || num > 129) {
         return false;
     }
-    *result = (u64) -1;
+    *result = (uint64_t) -1;
     int caller_process = g_tasks[g_current_task].process_index;
     if (caller_process < 0) {
         return true;
@@ -67,7 +67,7 @@ bool syscall_service_port(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         if (!service_owns_process(caller_process) || !copy_name((const char*) a1, name)) {
             return true;
         }
-        int encoded = port_create(caller_process, name, (u32) a2);
+        int encoded = port_create(caller_process, name, (uint32_t) a2);
         if (encoded < 0) {
             return true;
         }
@@ -76,7 +76,7 @@ bool syscall_service_port(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
             port_destroy(encoded);
             return true;
         }
-        *result = (u64) handle_idx;
+        *result = (uint64_t) handle_idx;
         return true;
     }
     if (num == 126) {  // port_connect(name)
@@ -86,7 +86,7 @@ bool syscall_service_port(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         }
         int encoded = port_lookup(caller_process, name);
         if (encoded >= 0) {
-            *result = (u64) (i64) grant_port(caller_process, encoded, RIGHT_SEND);
+            *result = (uint64_t) (int64_t) grant_port(caller_process, encoded, RIGHT_SEND);
         }
         return true;
     }
@@ -101,8 +101,8 @@ bool syscall_service_port(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         if (args == NULL) {
             return true;
         }
-        *result = (u64) (i64) port_call_sync(caller_process, encoded, (const u8*) args->request,
-                                              args->request_len, (u8*) args->reply, args->reply_max);
+        *result = (uint64_t) (int64_t) port_call_sync(caller_process, encoded, (const uint8_t*) args->request,
+                                              args->request_len, (uint8_t*) args->reply, args->reply_max);
         return true;
     }
     if (num == 128) {  // port_receive(handle, args)
@@ -110,12 +110,12 @@ bool syscall_service_port(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         if (args == NULL) {
             return true;
         }
-        u32 call_id = 0;
+        uint32_t call_id = 0;
         int client = -1;
-        int n = port_receive(caller_process, encoded, (u8*) args->buf, args->max_len, &call_id, &client);
+        int n = port_receive(caller_process, encoded, (uint8_t*) args->buf, args->max_len, &call_id, &client);
         args->call_id = call_id;
         args->client_process = client;
-        *result = (u64) (i64) n;
+        *result = (uint64_t) (int64_t) n;
         return true;
     }
     // 129: port_reply(handle, call_id, args)
@@ -123,6 +123,6 @@ bool syscall_service_port(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
     if (args == NULL) {
         return true;
     }
-    *result = port_reply(caller_process, encoded, (u32) a2, (const u8*) args->buf, args->len) ? 0 : (u64) -1;
+    *result = port_reply(caller_process, encoded, (uint32_t) a2, (const uint8_t*) args->buf, args->len) ? 0 : (uint64_t) -1;
     return true;
 }

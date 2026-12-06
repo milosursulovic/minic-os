@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -22,24 +24,24 @@
 typedef struct {
     bool used;
     char name[32];
-    u8* image_start;
-    u8* image_end;
+    uint8_t* image_start;
+    uint8_t* image_end;
     bool auto_restart;
     bool running;
     int process_index;   // valid only while running
-    u32 restart_count;   // real, observable - bumped only on a genuine respawn
-    u16 io_port_lo;      // nonzero: granted [lo, hi] as handle 1 on every (re)spawn
-    u16 io_port_hi;
+    uint32_t restart_count;   // real, observable - bumped only on a genuine respawn
+    uint16_t io_port_lo;      // nonzero: granted [lo, hi] as handle 1 on every (re)spawn
+    uint16_t io_port_hi;
 } service_entry;
 
 extern service_entry g_services[SERVICE_SLOTS];
 
 // Adds a named definition, not yet running - matches real service
 // managers (registered != started).
-int service_register(const char* name, u8* image_start, u8* image_end, bool auto_restart);
+int service_register(const char* name, uint8_t* image_start, uint8_t* image_end, bool auto_restart);
 // A service that drives a device directly (the time service owns the
 // CMOS RTC ports) gets that port range as handle 1 every time it runs.
-bool service_set_io_ports(const char* name, u16 lo, u16 hi);
+bool service_set_io_ports(const char* name, uint16_t lo, uint16_t hi);
 bool service_start(const char* name);
 // Terminates the running process but keeps auto-restart - a real crash
 // as far as the restart logic can tell.
@@ -50,7 +52,7 @@ bool service_owns_process(int process_index);
 // Terminates it and disables auto-restart.
 bool service_stop(const char* name);
 bool service_restart(const char* name);
-bool service_get_status(const char* name, bool* running_out, u32* restart_count_out, int* process_index_out);
+bool service_get_status(const char* name, bool* running_out, uint32_t* restart_count_out, int* process_index_out);
 
 // By-index enumeration (mirrors kernel/drivers/device_manager/device_manager.h's
 // device_manager_get shape) - service_get_status/find_service are name-based
@@ -58,7 +60,7 @@ bool service_get_status(const char* name, bool* running_out, u32* restart_count_
 // GUI to render as rows. flags_out packs used(bit0)/running(bit1)/
 // auto_restart(bit2), same multi-value packing style syscall 42 sys_time
 // already uses. Returns false for an out-of-range or unused slot.
-bool service_list_entry(int index, char* name_out, u32* flags_out, u32* restart_count_out);
+bool service_list_entry(int index, char* name_out, uint32_t* flags_out, uint32_t* restart_count_out);
 
 // Background kernel task (kmain.c, same shape as io_worker_entry/etc) -
 // loops forever, respawning any used&&running&&auto_restart service

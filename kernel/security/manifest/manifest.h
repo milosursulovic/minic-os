@@ -1,5 +1,7 @@
 #pragma once
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -32,7 +34,7 @@
 
 typedef struct {
     char name[MANIFEST_NAME_MAX];
-    u32 permissions;  // MANIFEST_PERM_* bits
+    uint32_t permissions;  // MANIFEST_PERM_* bits
     int prefix_count;
     char prefixes[MANIFEST_MAX_PREFIXES][MANIFEST_PREFIX_MAX];
 } app_manifest;
@@ -40,6 +42,6 @@ typedef struct {
 // Parses text[0..len). False on any syntax error, unknown key or
 // permission, missing/duplicate name, too many prefixes, or a prefix that
 // isn't absolute, contains "..", or ends in '/' (other than "/" itself).
-bool manifest_parse(const u8* text, u32 len, app_manifest* out);
+bool manifest_parse(const uint8_t* text, uint32_t len, app_manifest* out);
 
 #pragma GCC visibility pop

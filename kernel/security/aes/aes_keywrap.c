@@ -2,24 +2,24 @@
 
 #include "aes_keywrap.h"
 
-static const u8 DEFAULT_IV[8] = {0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6};
+static const uint8_t DEFAULT_IV[8] = {0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6};
 
-static void xor_t(u8 a[8], u64 t) {
+static void xor_t(uint8_t a[8], uint64_t t) {
     int i = 0;
     while (i < 8) {
-        a[i] = a[i] ^ (u8) (t >> (56 - i * 8));
+        a[i] = a[i] ^ (uint8_t) (t >> (56 - i * 8));
         i = i + 1;
     }
 }
 
-bool aes_key_unwrap(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8* wrapped,
-                     u32 wrapped_len, u8* out) {
+bool aes_key_unwrap(const uint8_t round_keys[AES128_ROUND_KEY_BYTES], const uint8_t* wrapped,
+                     uint32_t wrapped_len, uint8_t* out) {
     if (wrapped_len < 16 || (wrapped_len % 8) != 0) {
         return false;
     }
-    u32 n = (wrapped_len / 8) - 1;
+    uint32_t n = (wrapped_len / 8) - 1;
 
-    u8 a[8];
+    uint8_t a[8];
     int i = 0;
     while (i < 8) {
         a[i] = wrapped[i];
@@ -35,19 +35,19 @@ bool aes_key_unwrap(const u8 round_keys[AES128_ROUND_KEY_BYTES], const u8* wrapp
 
     int j = 5;
     while (j >= 0) {
-        u32 idx = n;
+        uint32_t idx = n;
         while (idx >= 1) {
-            u64 t = (u64) (n * (u32) j + idx);
+            uint64_t t = (uint64_t) (n * (uint32_t) j + idx);
             xor_t(a, t);
 
-            u8 block[16];
+            uint8_t block[16];
             int k = 0;
             while (k < 8) {
                 block[k] = a[k];
                 block[8 + k] = out[(idx - 1) * 8 + k];
                 k = k + 1;
             }
-            u8 decrypted[16];
+            uint8_t decrypted[16];
             aes128_decrypt_block(round_keys, block, decrypted);
             k = 0;
             while (k < 8) {

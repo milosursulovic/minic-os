@@ -9,7 +9,7 @@
 #include "../../../kernel/fs/vfs/vfs.h"
 
 void cmd_disk(void) {
-    u8 buf[512];
+    uint8_t buf[512];
     bool ok = ata_read_sector(1, buf);
     if (!ok) {
         vga_print("disk read failed");
@@ -24,10 +24,10 @@ void cmd_disk(void) {
 }
 
 void cmd_disk_write(void) {
-    u8 write_buf[512];
+    uint8_t write_buf[512];
     int i = 0;
     while (i < 512) {
-        write_buf[i] = (u8) (i & 0xFF);
+        write_buf[i] = (uint8_t) (i & 0xFF);
         i = i + 1;
     }
     bool wrote = ata_write_sector(100, write_buf);
@@ -36,7 +36,7 @@ void cmd_disk_write(void) {
         serial_print("disk write failed");
         return;
     }
-    u8 read_buf[512];
+    uint8_t read_buf[512];
     bool read_ok = ata_read_sector(100, read_buf);
     if (!read_ok) {
         vga_print("disk write ok, readback failed");
@@ -96,7 +96,7 @@ static char g_last_file_name[128];  // full path, not just the bare name - cmd_c
 void cmd_mkfile(void) {
     char name_buf[20];
     name_buf[0] = 'f'; name_buf[1] = 'i'; name_buf[2] = 'l'; name_buf[3] = 'e';
-    name_buf[4] = (char) ('0' + (u8) (g_next_file_index % 10));
+    name_buf[4] = (char) ('0' + (uint8_t) (g_next_file_index % 10));
     name_buf[5] = '.'; name_buf[6] = 'm'; name_buf[7] = 'f'; name_buf[8] = 's';
     name_buf[9] = '\0';
 
@@ -107,7 +107,7 @@ void cmd_mkfile(void) {
         content_buf[i] = prefix[i];
         i = i + 1;
     }
-    content_buf[i] = (char) ('0' + (u8) (g_next_file_index % 10));
+    content_buf[i] = (char) ('0' + (uint8_t) (g_next_file_index % 10));
     i = i + 1;
     content_buf[i] = '\0';
     i = i + 1;
@@ -115,7 +115,7 @@ void cmd_mkfile(void) {
     char full_path[128];
     join_path(full_path, g_shell_cwd, name_buf);
 
-    bool ok = vfs_write(full_path, (u8*) &content_buf[0], (u32) i, 0);  // shell acts as root
+    bool ok = vfs_write(full_path, (uint8_t*) &content_buf[0], (uint32_t) i, 0);  // shell acts as root
     if (!ok) {
         vga_print("mkfile failed");
         serial_print("mkfile failed");
@@ -135,7 +135,7 @@ void cmd_cat(void) {
         serial_print("no file yet - run mkfile first");
         return;
     }
-    u8 buf[65];
+    uint8_t buf[65];
     int n = vfs_read(&g_last_file_name[0], buf, 64, 0);  // shell acts as root
     if (n < 0) {
         vga_print("cat failed");
@@ -156,7 +156,7 @@ void cmd_ls(void) {
     // (none of them a real MiniFS volume) have no such concept.
     char minifs_scratch[200];
     if (vfs_resolve_minifs_path(g_shell_cwd, minifs_scratch)) {
-        u32 file_count;
+        uint32_t file_count;
         if (!fs_superblock_info(&file_count)) {
             vga_print("ls failed - disk read error");
             serial_print("ls failed - disk read error");
@@ -164,7 +164,7 @@ void cmd_ls(void) {
         }
         vga_print("file_count: 0x");
         serial_print("file_count: 0x");
-        print_hex((u64) file_count);
+        print_hex((uint64_t) file_count);
         vga_print("  ");
         serial_print("  ");
     }
@@ -173,7 +173,7 @@ void cmd_ls(void) {
     int shown = 0;
     while (i < MINIFS_MAX_FILES) {
         char name[20];
-        u32 size;
+        uint32_t size;
         bool is_dir;
         if (vfs_list_entry(g_shell_cwd, i, name, &size, &is_dir)) {
             vga_print(name);
@@ -184,7 +184,7 @@ void cmd_ls(void) {
             }
             vga_print(" 0x");
             serial_print(" 0x");
-            print_hex((u64) size);
+            print_hex((uint64_t) size);
             vga_print("  ");
             serial_print("  ");
             shown = shown + 1;
@@ -245,7 +245,7 @@ void cmd_cd(void) {
     int idx = 0;
     while (idx < MINIFS_MAX_FILES) {
         char name[20];
-        u32 size;
+        uint32_t size;
         bool is_dir;
         if (vfs_list_entry(g_shell_cwd, idx, name, &size, &is_dir)) {
             if (is_dir && streq(name, arg)) {
@@ -305,7 +305,7 @@ void cmd_cp(void) {
     join_path(src_path, g_shell_cwd, src_name);
     join_path(dst_path, g_shell_cwd, dst_name);
 
-    u8 buf[4096];
+    uint8_t buf[4096];
     int n = vfs_read(src_path, buf, sizeof(buf), 0);  // shell acts as root
     if (n == -2) {
         vga_print("cp: source too large");
@@ -323,7 +323,7 @@ void cmd_cp(void) {
         return;
     }
     vfs_delete(dst_path, 0);  // overwrite semantics - failure here just means dst didn't exist yet, expected
-    bool ok = vfs_write(dst_path, buf, (u32) n, 0);  // shell acts as root
+    bool ok = vfs_write(dst_path, buf, (uint32_t) n, 0);  // shell acts as root
     if (!ok) {
         vga_print("cp failed");
         serial_print("cp failed");
@@ -349,7 +349,7 @@ void cmd_mv(void) {
     join_path(src_path, g_shell_cwd, src_name);
     join_path(dst_path, g_shell_cwd, dst_name);
 
-    u8 buf[4096];
+    uint8_t buf[4096];
     int n = vfs_read(src_path, buf, sizeof(buf), 0);  // shell acts as root
     if (n == -2) {
         vga_print("mv: source too large");
@@ -367,7 +367,7 @@ void cmd_mv(void) {
         return;
     }
     vfs_delete(dst_path, 0);  // overwrite semantics, same as cp
-    bool ok = vfs_write(dst_path, buf, (u32) n, 0);  // shell acts as root
+    bool ok = vfs_write(dst_path, buf, (uint32_t) n, 0);  // shell acts as root
     if (!ok) {
         vga_print("mv failed");
         serial_print("mv failed");
@@ -392,7 +392,7 @@ void cmd_touch(void) {
         serial_print("touch: not writable here");
         return;
     }
-    u8 empty = 0;
+    uint8_t empty = 0;
     vfs_write(path, &empty, 0, 0);  // shell acts as root; ignored either way, same as before
     vga_print("touched ");
     serial_print("touched ");
@@ -426,7 +426,7 @@ void cmd_cat_path(void) {
     char* arg = &g_line_buffer[4];  // past "cat "
     char path[128];
     join_path(path, g_shell_cwd, arg);
-    u8 buf[65];
+    uint8_t buf[65];
     int n = vfs_read(path, buf, 64, 0);  // shell acts as root
     if (n == -2) {
         vga_print("cat: file too large to display");
@@ -446,7 +446,7 @@ void cmd_cat_path(void) {
 
 void cmd_vfs_cat(void) {
     char* path = &g_line_buffer[7];  // past "vfscat "
-    u8 buf[256];
+    uint8_t buf[256];
     int n = vfs_read(path, buf, 256, 0);  // shell acts as root
     if (n == -2) {
         vga_print("vfscat: file too large to display");
@@ -467,7 +467,7 @@ void cmd_vfs_cat(void) {
 void cmd_vfs_write(void) {
     const char* content = "This file was written through the VFS layer, not MiniFS directly.";
     int len = strlen_(content) + 1;  // include the null terminator, same as mkfile's content
-    bool ok = vfs_write("/system/vfsdemo.mfs", (u8*) content, (u32) len, 0);  // shell acts as root
+    bool ok = vfs_write("/system/vfsdemo.mfs", (uint8_t*) content, (uint32_t) len, 0);  // shell acts as root
     if (ok) {
         vga_print("wrote /system/vfsdemo.mfs via VFS");
         serial_print("wrote /system/vfsdemo.mfs via VFS");

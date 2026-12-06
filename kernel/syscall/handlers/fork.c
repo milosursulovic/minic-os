@@ -6,14 +6,14 @@
 #include "../../security/sandbox/sandbox.h"
 
 #pragma GCC visibility push(hidden)
-extern void fork_enter_ring3(u64* regs);
+extern void fork_enter_ring3(uint64_t* regs);
 #pragma GCC visibility pop
 
 // One pending register snapshot per task slot - consulted exactly once,
 // by fork_resume_trampoline() below, the moment a freshly-fork()'d
 // child's task is first scheduled. See fork_enter_ring3.s for the
 // layout (index 0..19).
-static u64 g_fork_pending_regs[MAX_TASKS][20];
+static uint64_t g_fork_pending_regs[MAX_TASKS][20];
 
 // Real trap-frame layout kernel/isr/interrupts.s's isr_syscall stub
 // pushes onto the CURRENT task's own kernel_stack_top (its TSS.RSP0
@@ -43,8 +43,8 @@ static u64 g_fork_pending_regs[MAX_TASKS][20];
 #define TRAPFRAME_R14_OFF     152
 #define TRAPFRAME_R15_OFF     160
 
-static u64 read_trapframe(u64 kernel_stack_top, u64 offset) {
-    return *(u64*) (kernel_stack_top - offset);
+static uint64_t read_trapframe(uint64_t kernel_stack_top, uint64_t offset) {
+    return *(uint64_t*) (kernel_stack_top - offset);
 }
 
 // Save/restore IF - same established pattern kernel/mm/frames/frames.c's
@@ -55,13 +55,13 @@ static u64 read_trapframe(u64 kernel_stack_top, u64 offset) {
 // back-link) before it's safe for the child to actually run. See
 // process.c's own comment for the full stuck-respawn-bug story this
 // closes for spawn_process(); the identical race exists here too.
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -79,14 +79,14 @@ static void fork_resume_trampoline(void) {
 // normal *result (the child's task_index) through the existing,
 // unchanged syscall return-value mechanism - no special-casing needed
 // for the parent side at all.
-bool syscall_fork(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
+bool syscall_fork(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     (void) a1;
     (void) a2;
     (void) a3;
     if (num == 95) {
         int parent_process = g_tasks[g_current_task].process_index;
         if (parent_process < 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
 
@@ -100,18 +100,18 @@ bool syscall_fork(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
             p = p + 1;
         }
         if (proc_index < 0 && g_process_count >= MAX_PROCESSES) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
 
-        u64 child_cr3 = clone_address_space();
+        uint64_t child_cr3 = clone_address_space();
         if (child_cr3 == 0) {
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
         if (!clone_address_space_cow(g_processes[parent_process].cr3, child_cr3)) {
             free_address_space(child_cr3);
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
 
@@ -120,21 +120,21 @@ bool syscall_fork(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         // below must finish before a timer-ISR preemption could let it
         // run with an incomplete process_index/register snapshot. See
         // this file's own disable_interrupts() comment above.
-        u64 saved_flags = disable_interrupts();
+        uint64_t saved_flags = disable_interrupts();
 
         int task_index = create_task_with_cr3(&fork_resume_trampoline, child_cr3);
         if (task_index < 0) {
             restore_interrupts(saved_flags);
             free_address_space(child_cr3);
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
 
         // Capture the parent's own live ring3 register snapshot (this
         // task's kernel_stack_top, not the child's) before the child
         // ever runs - rax forced to 0.
-        u64 kernel_stack_top = g_tasks[g_current_task].kernel_stack_top;
-        u64* snap = &g_fork_pending_regs[task_index][0];
+        uint64_t kernel_stack_top = g_tasks[g_current_task].kernel_stack_top;
+        uint64_t* snap = &g_fork_pending_regs[task_index][0];
         snap[0] = 0;  // rax=0 - the child's own fork() return value
         snap[1] = read_trapframe(kernel_stack_top, TRAPFRAME_RBX_OFF);
         snap[2] = read_trapframe(kernel_stack_top, TRAPFRAME_RCX_OFF);
@@ -205,12 +205,12 @@ bool syscall_fork(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
             g_tasks[task_index].used = false;
             restore_interrupts(saved_flags);
             free_address_space(child_cr3);  // drops the child's COW references
-            *result = (u64) -1;
+            *result = (uint64_t) -1;
             return true;
         }
 
         restore_interrupts(saved_flags);
-        *result = (u64) task_index;
+        *result = (uint64_t) task_index;
         return true;
     }
     return false;

@@ -5,13 +5,13 @@
 #include "../pipe/pipe.h"
 #include "../../../kernel/sched/task.h"
 
-static u64 disable_interrupts(void) {
-    u64 saved_flags;
+static uint64_t disable_interrupts(void) {
+    uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
     return saved_flags;
 }
 
-static void restore_interrupts(u64 saved_flags) {
+static void restore_interrupts(uint64_t saved_flags) {
     __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
 }
 
@@ -29,7 +29,7 @@ void aio_kick(void) {
 }
 
 int cq_create(int process_index) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int i = 0;
     while (i < CQ_SLOTS) {
         completion_queue* q = &g_completion_queues[i];
@@ -53,7 +53,7 @@ void cq_destroy(int cq_index) {
     if (cq_index < 0 || cq_index >= CQ_SLOTS) {
         return;
     }
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     int i = 0;
     while (i < AIO_REQUEST_SLOTS) {
         if (g_aio_requests[i].used && g_aio_requests[i].cq_index == cq_index) {
@@ -65,11 +65,11 @@ void cq_destroy(int cq_index) {
     restore_interrupts(saved_flags);
 }
 
-int aio_submit(int process_index, int cq_index, int op, int target, u64 user_buf, u32 len, u64 tag) {
+int aio_submit(int process_index, int cq_index, int op, int target, uint64_t user_buf, uint32_t len, uint64_t tag) {
     if (len == 0 || len > AIO_BUF_SIZE) {
         return -1;
     }
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     if (!owns_queue(process_index, cq_index) || g_completion_queues[cq_index].inflight >= CQ_DEPTH) {
         restore_interrupts(saved_flags);
         return -1;
@@ -99,8 +99,8 @@ int aio_submit(int process_index, int cq_index, int op, int target, u64 user_buf
     if (op == AIO_OP_FILE_WRITE) {
         // Copied now, in the submitter's own address space - the caller
         // may reuse its buffer the moment submit returns.
-        const u8* src = (const u8*) user_buf;
-        u32 b = 0;
+        const uint8_t* src = (const uint8_t*) user_buf;
+        uint32_t b = 0;
         while (b < len) {
             r->kbuf[b] = src[b];
             b = b + 1;
@@ -114,7 +114,7 @@ int aio_submit(int process_index, int cq_index, int op, int target, u64 user_buf
 }
 
 int cq_poll(int process_index, int cq_index, aio_completion* out) {
-    u64 saved_flags = disable_interrupts();
+    uint64_t saved_flags = disable_interrupts();
     if (!owns_queue(process_index, cq_index)) {
         restore_interrupts(saved_flags);
         return -1;
@@ -137,8 +137,8 @@ int cq_poll(int process_index, int cq_index, aio_completion* out) {
     // resolves in the right address space.
     aio_request* r = &g_aio_requests[slot];
     if (r->op != AIO_OP_FILE_WRITE && r->result > 0) {
-        u8* dst = (u8*) r->user_buf;
-        i64 b = 0;
+        uint8_t* dst = (uint8_t*) r->user_buf;
+        int64_t b = 0;
         while (b < r->result) {
             dst[b] = r->kbuf[b];
             b = b + 1;
@@ -174,11 +174,11 @@ static bool aio_perform(aio_request* r) {
         return true;
     }
     if (r->op == AIO_OP_PIPE_READ) {
-        u32 n = pipe_read(r->target, r->kbuf, r->len);
+        uint32_t n = pipe_read(r->target, r->kbuf, r->len);
         if (n == 0) {
             return false;
         }
-        r->result = (i64) n;
+        r->result = (int64_t) n;
         return true;
     }
     r->result = -1;
@@ -192,7 +192,7 @@ void aio_worker_entry(void) {
         while (i < AIO_REQUEST_SLOTS) {
             aio_request* r = &g_aio_requests[i];
             if (r->used && !r->complete && aio_perform(r)) {
-                u64 saved_flags = disable_interrupts();
+                uint64_t saved_flags = disable_interrupts();
                 // Re-check: the owner may have exited (or destroyed the
                 // queue) while the operation ran.
                 if (r->used && g_completion_queues[r->cq_index].used) {

@@ -4,11 +4,11 @@
 
 // A line as a [start, end) range with surrounding spaces trimmed.
 typedef struct {
-    const u8* start;
-    const u8* end;
+    const uint8_t* start;
+    const uint8_t* end;
 } span;
 
-static span trim(const u8* start, const u8* end) {
+static span trim(const uint8_t* start, const uint8_t* end) {
     while (start < end && (*start == ' ' || *start == '\t' || *start == '\r')) {
         start = start + 1;
     }
@@ -22,9 +22,9 @@ static span trim(const u8* start, const u8* end) {
 }
 
 static bool span_is(span s, const char* word) {
-    const u8* p = s.start;
+    const uint8_t* p = s.start;
     while (*word != '\0') {
-        if (p >= s.end || *p != (u8) *word) {
+        if (p >= s.end || *p != (uint8_t) *word) {
             return false;
         }
         p = p + 1;
@@ -34,12 +34,12 @@ static bool span_is(span s, const char* word) {
 }
 
 // Copies s into out (NUL-terminated); false if it doesn't fit or is empty.
-static bool span_copy(span s, char* out, u32 max) {
-    u32 len = (u32) (s.end - s.start);
+static bool span_copy(span s, char* out, uint32_t max) {
+    uint32_t len = (uint32_t) (s.end - s.start);
     if (len == 0 || len >= max) {
         return false;
     }
-    u32 i = 0;
+    uint32_t i = 0;
     while (i < len) {
         out[i] = (char) s.start[i];
         i = i + 1;
@@ -67,7 +67,7 @@ static bool valid_prefix(const char* p) {
 
 static bool parse_permission(span value, app_manifest* out) {
     // "files <prefix>" - split on the first space.
-    const u8* space = value.start;
+    const uint8_t* space = value.start;
     while (space < value.end && *space != ' ') {
         space = space + 1;
     }
@@ -100,15 +100,15 @@ static bool parse_permission(span value, app_manifest* out) {
     return true;
 }
 
-bool manifest_parse(const u8* text, u32 len, app_manifest* out) {
+bool manifest_parse(const uint8_t* text, uint32_t len, app_manifest* out) {
     out->name[0] = '\0';
     out->permissions = 0;
     out->prefix_count = 0;
     bool have_name = false;
-    const u8* end = text + len;
-    const u8* line_start = text;
+    const uint8_t* end = text + len;
+    const uint8_t* line_start = text;
     while (line_start < end) {
-        const u8* line_end = line_start;
+        const uint8_t* line_end = line_start;
         while (line_end < end && *line_end != '\n') {
             line_end = line_end + 1;
         }
@@ -117,7 +117,7 @@ bool manifest_parse(const u8* text, u32 len, app_manifest* out) {
         if (line.start == line.end || *line.start == '#') {
             continue;
         }
-        const u8* colon = line.start;
+        const uint8_t* colon = line.start;
         while (colon < line.end && *colon != ':') {
             colon = colon + 1;
         }

@@ -1,5 +1,7 @@
 #pragma once
-#include "../../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -22,7 +24,7 @@ typedef struct {
     int status_code;
     http_header_t headers[HTTP_MAX_HEADERS];
     int header_count;
-    const u8* body;
+    const uint8_t* body;
     int body_len;
 } http_response_t;
 
@@ -36,7 +38,7 @@ int http_build_request(char* out, int out_capacity, const char* method, const ch
 // points into `raw` at the dechunked bytes). Returns false if the status
 // line is malformed or (for chunked) the final `0\r\n\r\n` chunk never
 // arrived within `raw_len`.
-bool http_parse_response(u8* raw, int raw_len, http_response_t* out);
+bool http_parse_response(uint8_t* raw, int raw_len, http_response_t* out);
 
 // Real lookup, case-insensitive per RFC 7230 3.2 - returns NULL if absent.
 const http_header_t* http_find_header(const http_response_t* resp, const char* name);
@@ -47,7 +49,7 @@ const http_header_t* http_find_header(const http_response_t* resp, const char* n
 // closes, and parses the result into `out`. `response_buf`/`max_len` is
 // the caller-owned scratch buffer `out`'s pointers end up pointing into -
 // it must outlive `out`.
-bool http_fetch(const char* url, u8* response_buf, u32 max_len, http_response_t* out);
+bool http_fetch(const char* url, uint8_t* response_buf, uint32_t max_len, http_response_t* out);
 
 // --- Server side ---
 

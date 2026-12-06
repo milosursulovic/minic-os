@@ -14,78 +14,78 @@
 #include "../../mm/frames/frames.h"
 
 // ---- Controller register offsets (BAR0, spec-fixed) ----
-static const u32 NVME_REG_CAP = 0x00;    // 8 bytes
-static const u32 NVME_REG_CC = 0x14;     // 4 bytes
-static const u32 NVME_REG_CSTS = 0x1C;   // 4 bytes
-static const u32 NVME_REG_AQA = 0x24;    // 4 bytes
-static const u32 NVME_REG_ASQ = 0x28;    // 8 bytes
-static const u32 NVME_REG_ACQ = 0x30;    // 8 bytes
-static const u32 NVME_DOORBELL_BASE = 0x1000;
+static const uint32_t NVME_REG_CAP = 0x00;    // 8 bytes
+static const uint32_t NVME_REG_CC = 0x14;     // 4 bytes
+static const uint32_t NVME_REG_CSTS = 0x1C;   // 4 bytes
+static const uint32_t NVME_REG_AQA = 0x24;    // 4 bytes
+static const uint32_t NVME_REG_ASQ = 0x28;    // 8 bytes
+static const uint32_t NVME_REG_ACQ = 0x30;    // 8 bytes
+static const uint32_t NVME_DOORBELL_BASE = 0x1000;
 
-static const u64 NVME_MMIO_VADDR = 0x65000000;
-static const u64 NVME_MMIO_PAGES = 4;
+static const uint64_t NVME_MMIO_VADDR = 0x65000000;
+static const uint64_t NVME_MMIO_PAGES = 4;
 
-static const u32 QUEUE_DEPTH = 2;  // spec minimum - always exactly one command in flight here
+static const uint32_t QUEUE_DEPTH = 2;  // spec minimum - always exactly one command in flight here
 
-static u64 g_nvme_mmio_base;
-static u32 g_doorbell_stride;  // bytes
+static uint64_t g_nvme_mmio_base;
+static uint32_t g_doorbell_stride;  // bytes
 
-static u64 g_asq_phys, g_acq_phys;
-static u16 g_asq_tail, g_acq_head, g_acq_phase;
-static u64 g_iosq_phys, g_iocq_phys;
-static u16 g_iosq_tail, g_iocq_head, g_iocq_phase;
+static uint64_t g_asq_phys, g_acq_phys;
+static uint16_t g_asq_tail, g_acq_head, g_acq_phase;
+static uint64_t g_iosq_phys, g_iocq_phys;
+static uint16_t g_iosq_tail, g_iocq_head, g_iocq_phase;
 
 // 64-byte Submission Queue Entry (every NVMe command, admin or I/O).
 typedef struct __attribute__((packed)) {
-    u32 cdw0;   // opcode (bits 0-7) | cid (bits 16-31, set by the submitter)
-    u32 nsid;
-    u32 cdw2;
-    u32 cdw3;
-    u64 mptr;   // metadata pointer - unused, 0
-    u64 prp1;
-    u64 prp2;
-    u32 cdw10;
-    u32 cdw11;
-    u32 cdw12;
-    u32 cdw13;
-    u32 cdw14;
-    u32 cdw15;
+    uint32_t cdw0;   // opcode (bits 0-7) | cid (bits 16-31, set by the submitter)
+    uint32_t nsid;
+    uint32_t cdw2;
+    uint32_t cdw3;
+    uint64_t mptr;   // metadata pointer - unused, 0
+    uint64_t prp1;
+    uint64_t prp2;
+    uint32_t cdw10;
+    uint32_t cdw11;
+    uint32_t cdw12;
+    uint32_t cdw13;
+    uint32_t cdw14;
+    uint32_t cdw15;
 } nvme_command;
 
 // 16-byte Completion Queue Entry.
 typedef struct __attribute__((packed)) {
-    u32 dw0;
-    u32 dw1;
-    u16 sq_head;
-    u16 sq_id;
-    u16 cid;
-    u16 status;  // bit0 = phase tag, bits 1-15 = status field (0 = success)
+    uint32_t dw0;
+    uint32_t dw1;
+    uint16_t sq_head;
+    uint16_t sq_id;
+    uint16_t cid;
+    uint16_t status;  // bit0 = phase tag, bits 1-15 = status field (0 = success)
 } nvme_completion;
 
-static u32 nvme_read32(u32 offset) {
-    volatile u32* reg = (volatile u32*) (g_nvme_mmio_base + (u64) offset);
+static uint32_t nvme_read32(uint32_t offset) {
+    volatile uint32_t* reg = (volatile uint32_t*) (g_nvme_mmio_base + (uint64_t) offset);
     return *reg;
 }
 
-static void nvme_write32(u32 offset, u32 value) {
-    volatile u32* reg = (volatile u32*) (g_nvme_mmio_base + (u64) offset);
+static void nvme_write32(uint32_t offset, uint32_t value) {
+    volatile uint32_t* reg = (volatile uint32_t*) (g_nvme_mmio_base + (uint64_t) offset);
     *reg = value;
 }
 
-static u64 nvme_read64(u32 offset) {
-    u64 lo = nvme_read32(offset);
-    u64 hi = nvme_read32(offset + 4);
+static uint64_t nvme_read64(uint32_t offset) {
+    uint64_t lo = nvme_read32(offset);
+    uint64_t hi = nvme_read32(offset + 4);
     return lo | (hi << 32);
 }
 
-static void nvme_write64(u32 offset, u64 value) {
-    nvme_write32(offset, (u32) value);
-    nvme_write32(offset + 4, (u32) (value >> 32));
+static void nvme_write64(uint32_t offset, uint64_t value) {
+    nvme_write32(offset, (uint32_t) value);
+    nvme_write32(offset + 4, (uint32_t) (value >> 32));
 }
 
 static void zero_page(void* page) {
-    u8* p = (u8*) page;
-    u32 i = 0;
+    uint8_t* p = (uint8_t*) page;
+    uint32_t i = 0;
     while (i < 4096) {
         p[i] = 0;
         i = i + 1;
@@ -95,9 +95,9 @@ static void zero_page(void* page) {
 // Bounded spin (never hang forever if the controller is wedged) - same
 // convention ata_wait_ready()/ata_wait_drq() already use.
 static bool nvme_wait_ready(bool want_ready) {
-    u32 spins = 0;
+    uint32_t spins = 0;
     while (spins < 1000000) {
-        u32 csts = nvme_read32(NVME_REG_CSTS);
+        uint32_t csts = nvme_read32(NVME_REG_CSTS);
         bool ready = (csts & 0x1) != 0;
         if (ready == want_ready) {
             return true;
@@ -107,8 +107,8 @@ static bool nvme_wait_ready(bool want_ready) {
     return false;
 }
 
-static bool find_nvme_device(u8* bus_out, u8* device_out, u8* function_out,
-                              u16* vendor_out, u16* device_id_out) {
+static bool find_nvme_device(uint8_t* bus_out, uint8_t* device_out, uint8_t* function_out,
+                              uint16_t* vendor_out, uint16_t* device_id_out) {
     pci_enumerate();
     int i = 0;
     while (i < g_pci_device_count) {
@@ -131,17 +131,17 @@ static bool find_nvme_device(u8* bus_out, u8* device_out, u8* function_out,
 // whether the command's own status field reported success.
 static bool nvme_submit_admin(nvme_command* cmd) {
     nvme_command* sq = (nvme_command*) g_asq_phys;
-    cmd->cdw0 = (cmd->cdw0 & 0xFFFF) | ((u32) g_asq_tail << 16);
+    cmd->cdw0 = (cmd->cdw0 & 0xFFFF) | ((uint32_t) g_asq_tail << 16);
     sq[g_asq_tail] = *cmd;
-    g_asq_tail = (u16) ((g_asq_tail + 1) % QUEUE_DEPTH);
+    g_asq_tail = (uint16_t) ((g_asq_tail + 1) % QUEUE_DEPTH);
     nvme_write32(NVME_DOORBELL_BASE + 0u * g_doorbell_stride, g_asq_tail);
 
     nvme_completion* cq = (nvme_completion*) g_acq_phys;
-    u32 spins = 0;
+    uint32_t spins = 0;
     while (spins < 10000000) {
         nvme_completion c = cq[g_acq_head];
         if ((c.status & 0x1) == g_acq_phase) {
-            g_acq_head = (u16) ((g_acq_head + 1) % QUEUE_DEPTH);
+            g_acq_head = (uint16_t) ((g_acq_head + 1) % QUEUE_DEPTH);
             if (g_acq_head == 0) {
                 g_acq_phase = g_acq_phase ^ 1;
             }
@@ -161,8 +161,8 @@ static bool nvme_create_io_queues(void) {
     }
     zero_page(iocq);
     zero_page(iosq);
-    g_iocq_phys = (u64) iocq;
-    g_iosq_phys = (u64) iosq;
+    g_iocq_phys = (uint64_t) iocq;
+    g_iosq_phys = (uint64_t) iosq;
     g_iocq_head = 0;
     g_iocq_phase = 1;
     g_iosq_tail = 0;
@@ -189,13 +189,13 @@ static bool nvme_create_io_queues(void) {
 }
 
 bool nvme_init(void) {
-    u8 bus, device, function;
-    u16 vendor_id, device_id;
+    uint8_t bus, device, function;
+    uint16_t vendor_id, device_id;
     if (!find_nvme_device(&bus, &device, &function, &vendor_id, &device_id)) {
         return false;
     }
 
-    u32 command = pci_config_read_dword(bus, device, function, 0x04);
+    uint32_t command = pci_config_read_dword(bus, device, function, 0x04);
     command = command | 0x2 | 0x4;  // memory space + bus master
     pci_config_write_dword(bus, device, function, 0x04, command);
 
@@ -203,17 +203,17 @@ bool nvme_init(void) {
     // (offset 0x10, masked) and high (offset 0x14) dwords, unlike every
     // other driver here which only ever needed pci_read_bar0()'s 32-bit
     // form.
-    u32 bar0_lo = pci_config_read_dword(bus, device, function, 0x10) & ~((u32) 0xF);
-    u32 bar0_hi = pci_config_read_dword(bus, device, function, 0x14);
-    u64 mmio_phys = (((u64) bar0_hi) << 32) | (u64) bar0_lo;
+    uint32_t bar0_lo = pci_config_read_dword(bus, device, function, 0x10) & ~((uint32_t) 0xF);
+    uint32_t bar0_hi = pci_config_read_dword(bus, device, function, 0x14);
+    uint64_t mmio_phys = (((uint64_t) bar0_hi) << 32) | (uint64_t) bar0_lo;
     if (mmio_phys == 0) {
         return false;
     }
 
-    u64 page = 0;
+    uint64_t page = 0;
     while (page < NVME_MMIO_PAGES) {
-        u64 vaddr = NVME_MMIO_VADDR + (page * 4096);
-        u64 paddr = mmio_phys + (page * 4096);
+        uint64_t vaddr = NVME_MMIO_VADDR + (page * 4096);
+        uint64_t paddr = mmio_phys + (page * 4096);
         if (!map_page(vaddr, paddr, 0x02 | PAGE_NX)) {
             return false;
         }
@@ -221,8 +221,8 @@ bool nvme_init(void) {
     }
     g_nvme_mmio_base = NVME_MMIO_VADDR;
 
-    u64 cap = nvme_read64(NVME_REG_CAP);
-    g_doorbell_stride = 4u << ((u32) ((cap >> 32) & 0xF));
+    uint64_t cap = nvme_read64(NVME_REG_CAP);
+    g_doorbell_stride = 4u << ((uint32_t) ((cap >> 32) & 0xF));
 
     // Reset the controller (CC.EN=0) and wait for CSTS.RDY to drop
     // before reconfiguring it - the same "quiesce before reprogramming"
@@ -239,8 +239,8 @@ bool nvme_init(void) {
     }
     zero_page(asq);
     zero_page(acq);
-    g_asq_phys = (u64) asq;
-    g_acq_phys = (u64) acq;
+    g_asq_phys = (uint64_t) asq;
+    g_acq_phys = (uint64_t) acq;
     g_asq_tail = 0;
     g_acq_head = 0;
     g_acq_phase = 1;
@@ -251,7 +251,7 @@ bool nvme_init(void) {
 
     // IOSQES=6 (2^6=64B entries), IOCQES=4 (2^4=16B entries), MPS=0
     // (4K pages), AMS=0 (round-robin), CSS=0 (NVM command set), EN=1.
-    u32 cc = (6u << 16) | (4u << 20) | 1u;
+    uint32_t cc = (6u << 16) | (4u << 20) | 1u;
     nvme_write32(NVME_REG_CC, cc);
     if (!nvme_wait_ready(true)) {
         return false;
@@ -261,7 +261,7 @@ bool nvme_init(void) {
         return false;
     }
 
-    device_manager_register("NVMe SSD", DEVICE_CATEGORY_PCI, ((u32) vendor_id << 16) | device_id);
+    device_manager_register("NVMe SSD", DEVICE_CATEGORY_PCI, ((uint32_t) vendor_id << 16) | device_id);
     return true;
 }
 
@@ -274,11 +274,11 @@ bool nvme_init(void) {
 // that's genuinely the correct continuation of the same buffer, not a
 // separate allocation. Getting this wrong would be a silent,
 // alignment-dependent data-corruption bug.
-static bool nvme_io_command(u8 opcode, u8 nsid, u32 lba, u8* buffer) {
-    u64 addr = (u64) buffer;
-    u64 prp2 = 0;
+static bool nvme_io_command(uint8_t opcode, uint8_t nsid, uint32_t lba, uint8_t* buffer) {
+    uint64_t addr = (uint64_t) buffer;
+    uint64_t prp2 = 0;
     if ((addr & 0xFFF) + 512 > 4096) {
-        prp2 = (addr & ~((u64) 0xFFF)) + 0x1000;
+        prp2 = (addr & ~((uint64_t) 0xFFF)) + 0x1000;
     }
 
     nvme_command cmd = {0};
@@ -291,18 +291,18 @@ static bool nvme_io_command(u8 opcode, u8 nsid, u32 lba, u8* buffer) {
     cmd.cdw12 = 0;    // NLB=0 means 1 logical block (0's-based count)
 
     nvme_command* sq = (nvme_command*) g_iosq_phys;
-    cmd.cdw0 = (cmd.cdw0 & 0xFFFF) | ((u32) g_iosq_tail << 16);
+    cmd.cdw0 = (cmd.cdw0 & 0xFFFF) | ((uint32_t) g_iosq_tail << 16);
     sq[g_iosq_tail] = cmd;
-    g_iosq_tail = (u16) ((g_iosq_tail + 1) % QUEUE_DEPTH);
+    g_iosq_tail = (uint16_t) ((g_iosq_tail + 1) % QUEUE_DEPTH);
     nvme_write32(NVME_DOORBELL_BASE + 2u * g_doorbell_stride, g_iosq_tail);
 
     nvme_completion* cq = (nvme_completion*) g_iocq_phys;
-    u32 spins = 0;
+    uint32_t spins = 0;
     while (spins < 10000000) {
         nvme_completion c = cq[g_iocq_head];
         if ((c.status & 0x1) == g_iocq_phase) {
             bool ok = ((c.status >> 1) & 0x7FFF) == 0;
-            g_iocq_head = (u16) ((g_iocq_head + 1) % QUEUE_DEPTH);
+            g_iocq_head = (uint16_t) ((g_iocq_head + 1) % QUEUE_DEPTH);
             if (g_iocq_head == 0) {
                 g_iocq_phase = g_iocq_phase ^ 1;
             }
@@ -314,10 +314,10 @@ static bool nvme_io_command(u8 opcode, u8 nsid, u32 lba, u8* buffer) {
     return false;
 }
 
-bool nvme_read_sector(u8 nsid, u32 lba, u8* buffer) {
+bool nvme_read_sector(uint8_t nsid, uint32_t lba, uint8_t* buffer) {
     return nvme_io_command(0x02, nsid, lba, buffer);  // opcode 0x02 = Read
 }
 
-bool nvme_write_sector(u8 nsid, u32 lba, u8* buffer) {
+bool nvme_write_sector(uint8_t nsid, uint32_t lba, uint8_t* buffer) {
     return nvme_io_command(0x01, nsid, lba, buffer);  // opcode 0x01 = Write
 }

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../../types.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -12,24 +14,24 @@
 #define MAX_TASKS 32
 
 typedef struct {
-    u64 saved_rsp;
+    uint64_t saved_rsp;
     bool used;
     bool blocked;
-    u64 wake_tick;           // only meaningful while blocked and waiting_on == NULL
-    u64 cr3;                 // this task's address space
-    u64 ring3_entry_vaddr;   // 0 = plain kernel task; else jump here via run_ring3_test
-    u64 ring3_user_stack_top;  // only meaningful when ring3_entry_vaddr != 0
+    uint64_t wake_tick;           // only meaningful while blocked and waiting_on == NULL
+    uint64_t cr3;                 // this task's address space
+    uint64_t ring3_entry_vaddr;   // 0 = plain kernel task; else jump here via run_ring3_test
+    uint64_t ring3_user_stack_top;  // only meaningful when ring3_entry_vaddr != 0
     int process_index;       // -1 = plain kernel task; else an index into g_processes[]
     bool* waiting_on;         // NULL = blocked on wake_tick; else wakes once *waiting_on is true
-    u64 kernel_stack_top;    // this task's own TSS.RSP0 target - see set_tss_rsp0's comment
+    uint64_t kernel_stack_top;    // this task's own TSS.RSP0 target - see set_tss_rsp0's comment
     // Faza I point 3: weighted round-robin priority. A task with priority N
     // runs N consecutive timer quanta before the timer ISR preempts it
     // (scheduler_tick()); a voluntary yield()/block still hands the CPU over
     // immediately. quantum_left is refilled from priority every time yield()
     // switches to this task.
-    u8 priority;
-    u8 quantum_left;
-    u64 ticks_run;           // timer ticks that landed while this task was current
+    uint8_t priority;
+    uint8_t quantum_left;
+    uint64_t ticks_run;           // timer ticks that landed while this task was current
 } task;
 
 // Weighted, not strict: a busy high-priority task can't starve task 0 (the
@@ -42,20 +44,20 @@ extern task g_tasks[MAX_TASKS];
 extern int g_task_count;
 extern int g_current_task;
 
-extern u64 g_task1_ticks;
-extern u64 g_task2_ticks;
-extern u64 g_task3_ticks;
-extern u64 g_task4_ticks;
+extern uint64_t g_task1_ticks;
+extern uint64_t g_task2_ticks;
+extern uint64_t g_task3_ticks;
+extern uint64_t g_task4_ticks;
 
-extern u64 g_demo_vaddr;
-extern u32 g_proc_a_value;
-extern u32 g_proc_b_value;
-extern u64 g_proc_a_phys;
-extern u64 g_proc_b_phys;
+extern uint64_t g_demo_vaddr;
+extern uint32_t g_proc_a_value;
+extern uint32_t g_proc_b_value;
+extern uint64_t g_proc_a_phys;
+extern uint64_t g_proc_b_phys;
 
 extern int g_channel_demo;
 extern bool g_receiver_got_message;
-extern u64 g_receiver_value;
+extern uint64_t g_receiver_value;
 extern int g_ring3_channel_demo;
 // Boot-time well-known Pipe index - same "creation order fixes the
 // index" convention as g_channel_demo/g_ring3_channel_demo above, see
@@ -63,21 +65,21 @@ extern int g_ring3_channel_demo;
 extern int g_ring3_pipe_demo;
 
 void scheduler_init(void);
-int create_task_with_cr3(void (*entry)(void), u64 cr3);
+int create_task_with_cr3(void (*entry)(void), uint64_t cr3);
 bool create_task(void (*entry)(void));
 bool create_isolated_task(void (*entry)(void));
 void yield(void);
 void scheduler_tick(void);
-bool task_set_priority(int task_index, u64 priority);
+bool task_set_priority(int task_index, uint64_t priority);
 void thread_join(int target_task_index);
 void event_wait(int index);
 void mutex_lock(int index);
 void mutex_unlock(int index);
 void timer_wait(int index);
-void sleep_ticks(u64 ticks);
+void sleep_ticks(uint64_t ticks);
 void wait_until_true(volatile bool* flag);
-u64 channel_receive(int channel_index);
-u32 channel_receive_msg(int channel_index, void* buf, u32 max_len);
+uint64_t channel_receive(int channel_index);
+uint32_t channel_receive_msg(int channel_index, void* buf, uint32_t max_len);
 void io_request_wait(int slot_index);
 void net_ping_request_wait(int slot_index);
 void net_tcp_request_wait(int slot_index);

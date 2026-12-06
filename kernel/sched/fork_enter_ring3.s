@@ -8,8 +8,8 @@
 # real "you are the child" fork() return value). A new, standalone file
 # - does not touch usermode.s or switch.s.
 #
-# void fork_enter_ring3(u64* regs) - never returns.
-#   rdi = pointer to a 20-u64 array, this file's OWN layout (only this
+# void fork_enter_ring3(uint64_t* regs) - never returns.
+#   rdi = pointer to a 20-uint64_t array, this file's OWN layout (only this
 #   file and kernel/syscall/handlers/fork.c's C-side writer need to
 #   agree on it - unlike interrupts.s's real trap-frame push order,
 #   which fork.c reads separately and re-packs into exactly this shape):
