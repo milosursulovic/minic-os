@@ -29,8 +29,8 @@ typedef struct __attribute__((packed)) {
 } gt_port_reply_args;
 
 // Service side. gate_syscall: a syscall number a client's sandbox must
-// allow to connect (0 = anyone). Only a service-manager-run process may
-// create a port.
+// allow to connect (0 = anyone). A service-manager-run process may name
+// its port anything; any other process only "app.<something>".
 static __attribute__((unused)) int gt_port_create(const char* name, uint32_t gate_syscall) {
     return (int) (int64_t) gt_syscall(125, (uint64_t) name, (uint64_t) gate_syscall, 0);
 }
@@ -60,6 +60,22 @@ static __attribute__((unused)) int gt_port_receive(int handle, void* buf, uint32
     args.call_id = 0;
     args.client_process = -1;
     int n = (int) (int64_t) gt_syscall(128, (uint64_t) handle, (uint64_t) &args, 0);
+    *call_id_out = args.call_id;
+    *client_out = args.client_process;
+    return n;
+}
+
+// Non-blocking receive (an app's event loop polls instead of waiting):
+// GT_PORT_EMPTY when nothing is queued.
+#define GT_PORT_EMPTY (-2)
+static __attribute__((unused)) int gt_port_receive_nb(int handle, void* buf, uint32_t max_len, uint32_t* call_id_out,
+                                                      int* client_out) {
+    gt_port_receive_args args;
+    args.buf = (uint64_t) buf;
+    args.max_len = max_len;
+    args.call_id = 0;
+    args.client_process = -1;
+    int n = (int) (int64_t) gt_syscall(128, (uint64_t) handle, (uint64_t) &args, 1);
     *call_id_out = args.call_id;
     *client_out = args.client_process;
     return n;

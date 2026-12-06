@@ -52,12 +52,130 @@ static const char* w2_cell(void* ctx, int row, int column) {
     return g_w2_cell;
 }
 
+// --- trigger 49 (ring3app): the Faza II point 28 application framework ---
+
+static gt_app g_app;
+static gt_widget* g_app_count;
+static gt_widget* g_app_message;
+static gt_widget* g_app_input;
+static int g_app_clicks;
+static char g_app_line[GT_APP_TEXT_MAX];
+
+static void app_show_count(void) {
+    uint32_t at = w2_append(g_app_line, 0, "Kliknuto: ");
+    w2_append_number(g_app_line, at, (uint32_t) g_app_clicks);
+    gt_widget_set_text(g_app_count, g_app_line);
+}
+
+static void app_on_plus(gt_widget* w, void* ctx) {
+    (void) w;
+    (void) ctx;
+    g_app_clicks = g_app_clicks + 1;
+    app_show_count();
+    do_syscall(1, (uint64_t) "app: clicks=0x", (uint64_t) g_app_clicks, 0);
+}
+
+static void app_on_reset(gt_widget* w, void* ctx) {
+    (void) w;
+    (void) ctx;
+    g_app_clicks = 0;
+    app_show_count();
+    do_syscall(1, (uint64_t) "app: reset, clicks=0x", (uint64_t) g_app_clicks, 0);
+}
+
+static void app_on_copy(gt_widget* w, void* ctx) {
+    (void) w;
+    (void) ctx;
+    gt_clipboard_set_text(gt_widget_text(g_app_input));
+    do_syscall(1, (uint64_t) "app: copied text box:", 0, 0);
+    do_syscall(1, (uint64_t) gt_widget_text(g_app_input), 0, 0);
+}
+
+static void app_on_message(gt_app* app, const uint8_t* msg, uint32_t len, int sender, uint8_t* reply,
+                           uint32_t* reply_len) {
+    (void) app;
+    uint32_t at = w2_append(g_app_line, 0, "Poruka: ");
+    uint32_t i = 0;
+    while (i < len && at < sizeof(g_app_line) - 1) {
+        g_app_line[at] = (char) msg[i];
+        at = at + 1;
+        i = i + 1;
+    }
+    g_app_line[at] = '\0';
+    gt_widget_set_text(g_app_message, g_app_line);
+    do_syscall(1, (uint64_t) "app: message from process 0x", (uint64_t) sender, 0);
+    do_syscall(1, (uint64_t) g_app_line, 0, 0);
+    const char* answer = "primljeno";
+    uint32_t n = 0;
+    while (answer[n] != '\0') {
+        reply[n] = (uint8_t) answer[n];
+        n = n + 1;
+    }
+    *reply_len = n;
+}
+
+static int g_app_ticks;
+
+static void app_on_timer(gt_app* app, void* ctx) {
+    (void) app;
+    (void) ctx;
+    g_app_ticks = g_app_ticks + 1;
+}
+
 static gt_menu_bar g_w2_menu;
 static gt_table g_w2_table;
 static gt_tree_view g_w2_tree;
 static gt_context_menu g_w2_ctx;
 
 bool run_trigger_gui(uint64_t trigger_value) {
+    if (trigger_value == 49) {
+        bool registered = gt_app_init(&g_app, "demo");
+        do_syscall(1, (uint64_t) "app: registered app.demo=0x", (uint64_t) registered, 0);
+        do_syscall(1, (uint64_t) "app: non-app port name refused=0x", (uint64_t) (gt_port_create("log", 0) < 0), 0);
+        do_syscall(1, (uint64_t) "app: app.demo taken twice refused=0x",
+                   (uint64_t) (gt_port_create("app.demo", 0) < 0), 0);
+        gt_app_on_message(&g_app, &app_on_message);
+        gt_app_add_timer(&g_app, 10, &app_on_timer, NULL);
+
+        gt_app_window* w = gt_app_window_create(&g_app, "Broja\xC4\x8D" " klikova", 380, 260);
+        gt_widget* root = gt_app_window_root(w);
+        g_app_count = gt_label(root, "Kliknuto: 0");
+        gt_widget* buttons = gt_row(root);
+        gt_button(buttons, "+1", &app_on_plus, NULL);
+        gt_button(buttons, "Reset", &app_on_reset, NULL);
+        g_app_input = gt_textbox(root, "");
+        gt_widget* actions = gt_row(root);
+        gt_button(actions, "Kopiraj", &app_on_copy, NULL);
+        g_app_message = gt_label(root, "Poruka: (nema)");
+        gt_app_window_show(w);
+        do_syscall(1, (uint64_t) "app: shown", 0, 0);
+
+        // Another process talks to this app by name.
+        uint64_t child = do_syscall(95, 0, 0, 0);  // fork
+        if (child == 0) {
+            gt_sleep_ticks(30);
+            char reply[32];
+            const char* text = "zdravo iz drugog procesa";
+            uint32_t len = 0;
+            while (text[len] != '\0') {
+                len = len + 1;
+            }
+            int n = gt_app_send("demo", text, len, reply, sizeof(reply) - 1);
+            if (n >= 0) {
+                reply[n] = '\0';
+            }
+            do_syscall(1, (uint64_t) "app child: reply len=0x", (uint64_t) (int64_t) n, 0);
+            do_syscall(1, (uint64_t) reply, 0, 0);
+            do_syscall(12, 0, 0, 0);
+        }
+
+        gt_app_run(&g_app);
+        do_syscall(1, (uint64_t) "app: run returned, timer fired >= 3=0x", (uint64_t) (g_app_ticks >= 3), 0);
+        do_syscall(1, (uint64_t) "app: port released=0x", (uint64_t) (gt_port_connect("app.demo") < 0), 0);
+        for (;;) {
+            gt_sleep_ticks(100);
+        }
+    }
     if (trigger_value == 48) {
         // Clipboard round trip + sequence numbers.
         uint32_t seq0 = gt_clipboard_sequence();

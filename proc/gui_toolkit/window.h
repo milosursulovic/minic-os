@@ -198,3 +198,9 @@ static __attribute__((unused)) bool gt_text_measure(uint32_t pixel_size, const c
     *line_height_out = (uint32_t) (r >> 32);
     return true;
 }
+
+// Faza II point 28: the text in a window's titlebar (UTF-8, up to 47
+// bytes). Only the window's creator may set it.
+static __attribute__((unused)) bool gt_window_set_title(int id, const char* title) {
+    return gt_syscall(144, (uint64_t) id, (uint64_t) title, 0) == 0;
+}

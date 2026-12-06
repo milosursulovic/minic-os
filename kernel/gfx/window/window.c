@@ -193,6 +193,7 @@ int window_create(int32_t x, int32_t y, uint32_t width, uint32_t height, uint32_
     g_windows[id].used = true;
     g_windows[id].batch_depth = 0;
     g_windows[id].owner_process = -1;
+    g_windows[id].title[0] = '\0';
     g_windows[id].redraw_pending = false;
     g_windows[id].x = x;
     g_windows[id].y = y;
@@ -234,6 +235,7 @@ int window_create_borderless(int32_t x, int32_t y, uint32_t width, uint32_t heig
     g_windows[id].used = true;
     g_windows[id].batch_depth = 0;
     g_windows[id].owner_process = -1;
+    g_windows[id].title[0] = '\0';
     g_windows[id].redraw_pending = false;
     g_windows[id].x = x;
     g_windows[id].y = y;
@@ -589,6 +591,51 @@ static void draw_titlebar_icons(window* w) {
     draw_minimize_icon(ix, iy);
 }
 
+// The window's title in the system TrueType font, white over the
+// titlebar, clipped so it never runs under the titlebar icons.
+static void draw_title_text(window* w) {
+    if (w->title[0] == '\0') {
+        return;
+    }
+    const ttf_font* font = ttf_system_font();
+    if (font == NULL) {
+        return;
+    }
+    const uint32_t size = 13;
+    int32_t ascent = (int32_t) (((int64_t) font->ascender * size + font->units_per_em - 1) / font->units_per_em);
+    int32_t baseline = w->y + ((int32_t) TITLEBAR_HEIGHT - (int32_t) ttf_line_height(size)) / 2 + ascent;
+    int32_t limit = w->x + (int32_t) w->width - 3 * (TITLEBAR_ICON_SIZE + 4) - 8;
+    int64_t pen = (int64_t) (w->x + 8) << 16;
+    const char* text = w->title;
+    while (*text != '\0') {
+        uint32_t glyph = ttf_glyph_index(font, utf8_next(&text));
+        const ttf_bitmap* bm = ttf_cached_glyph(glyph, size);
+        if (bm != NULL && bm->coverage != NULL) {
+            int32_t gx = (int32_t) (pen >> 16) + bm->left;
+            int32_t gy = baseline - bm->top;
+            uint32_t row = 0;
+            while (row < bm->height) {
+                uint32_t col = 0;
+                while (col < bm->width) {
+                    int32_t px = gx + (int32_t) col;
+                    int32_t py = gy + (int32_t) row;
+                    uint32_t a = bm->coverage[row * bm->width + col];
+                    if (a != 0 && px >= 0 && px < limit && py >= w->y && py < w->y + (int32_t) TITLEBAR_HEIGHT
+                        && px < (int32_t) COMPOSITOR_BACKBUFFER_WIDTH && py < (int32_t) COMPOSITOR_BACKBUFFER_HEIGHT) {
+                        uint32_t bg = g_backbuffer[py * COMPOSITOR_BACKBUFFER_WIDTH + px];
+                        g_backbuffer[py * COMPOSITOR_BACKBUFFER_WIDTH + px] =
+                            (blend_channel(0xFF, (bg >> 16) & 0xFF, a) << 16)
+                            | (blend_channel(0xFF, (bg >> 8) & 0xFF, a) << 8) | blend_channel(0xFF, bg & 0xFF, a);
+                    }
+                    col = col + 1;
+                }
+                row = row + 1;
+            }
+        }
+        pen = pen + (((int64_t) ttf_advance_width(font, glyph) * size) << 16) / font->units_per_em;
+    }
+}
+
 void compositor_redraw(void) {
     bb_fill_rect(0, 0, g_fb_width, g_fb_height, WINDOW_BACKGROUND_COLOR);
     int i = 0;
@@ -598,6 +645,7 @@ void compositor_redraw(void) {
         if (!w->borderless && !w->fullscreen) {
             uint32_t titlebar_color = (id == g_focused_window_id) ? FOCUSED_TITLEBAR_COLOR : w->title_color;
             bb_fill_rect((uint32_t) w->x, (uint32_t) w->y, w->width, TITLEBAR_HEIGHT, titlebar_color);
+            draw_title_text(w);
             draw_titlebar_icons(w);
         }
         if (w->minimized) {
@@ -876,4 +924,17 @@ int window_at(int32_t x, int32_t y) {
         zi = zi - 1;
     }
     return -1;
+}
+
+bool window_set_title(int id, const char* title) {
+    if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
+        return false;
+    }
+    int i = 0;
+    while (i < WINDOW_TITLE_MAX - 1 && title[i] != '\0') {
+        g_windows[id].title[i] = title[i];
+        i = i + 1;
+    }
+    g_windows[id].title[i] = '\0';
+    return true;
 }

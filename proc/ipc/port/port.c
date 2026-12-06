@@ -192,7 +192,7 @@ int port_call_sync(int caller_process, int encoded, const uint8_t* request, uint
 }
 
 int port_receive(int caller_process, int encoded, uint8_t* buf, uint32_t max_len, uint32_t* call_id_out,
-                 int* client_process_out) {
+                 int* client_process_out, bool nonblocking) {
     for (;;) {
         uint64_t flags = disable_interrupts();
         int slot = port_resolve(encoded);
@@ -227,6 +227,9 @@ int port_receive(int caller_process, int encoded, uint8_t* buf, uint32_t max_len
         // and wait_until_true() sees it - no lost wakeup.
         g_ports[slot].pending = false;
         restore_interrupts(flags);
+        if (nonblocking) {
+            return PORT_RECEIVE_EMPTY;
+        }
         wait_until_true(&g_ports[slot].pending);
     }
 }

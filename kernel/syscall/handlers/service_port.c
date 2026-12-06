@@ -64,7 +64,14 @@ bool syscall_service_port(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, u
     }
     if (num == 125) {  // port_create(name, gate_syscall)
         char name[PORT_NAME_MAX];
-        if (!service_owns_process(caller_process) || !copy_name((const char*) a1, name)) {
+        if (!copy_name((const char*) a1, name)) {
+            return true;
+        }
+        // Service-manager-run processes may claim any name; any other
+        // process only names under "app." (Faza II point 28) - so no app
+        // can impersonate a system service like "log" or "net".
+        bool app_name = name[0] == 'a' && name[1] == 'p' && name[2] == 'p' && name[3] == '.' && name[4] != '\0';
+        if (!service_owns_process(caller_process) && !app_name) {
             return true;
         }
         int encoded = port_create(caller_process, name, (uint32_t) a2);
@@ -112,7 +119,8 @@ bool syscall_service_port(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, u
         }
         uint32_t call_id = 0;
         int client = -1;
-        int n = port_receive(caller_process, encoded, (uint8_t*) args->buf, args->max_len, &call_id, &client);
+        int n = port_receive(caller_process, encoded, (uint8_t*) args->buf, args->max_len, &call_id, &client,
+                             a3 != 0);  // a3: nonblocking
         args->call_id = call_id;
         args->client_process = client;
         *result = (uint64_t) (int64_t) n;

@@ -25,7 +25,7 @@
 // Stale handles after a restart fail cleanly instead of reaching a new
 // port in the same slot: an object's data_index carries the port's
 // generation (slot + PORT_SLOTS * generation).
-#define PORT_SLOTS 8
+#define PORT_SLOTS 16
 #define PORT_NAME_MAX 24
 #define PORT_MSG_MAX 256
 #define PORT_CALL_SLOTS 16
@@ -78,8 +78,11 @@ int port_call_sync(int caller_process, int encoded, const uint8_t* request, uint
 // Server side: blocks until a call arrives, copies its request into buf
 // (server's own memory). Returns the request length and sets *call_id_out
 // and *client_process_out, or -1 (not the owner / stale port).
+// nonblocking: return PORT_RECEIVE_EMPTY instead of waiting when no
+// call is queued (an app's event loop polls; a service blocks).
+#define PORT_RECEIVE_EMPTY (-2)
 int port_receive(int caller_process, int encoded, uint8_t* buf, uint32_t max_len, uint32_t* call_id_out,
-                 int* client_process_out);
+                 int* client_process_out, bool nonblocking);
 bool port_reply(int caller_process, int encoded, uint32_t call_id, const uint8_t* reply, uint32_t reply_len);
 // Owner closed its receive handle: unregister + fail every pending call.
 void port_destroy(int encoded);

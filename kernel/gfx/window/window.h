@@ -7,6 +7,7 @@
 #pragma GCC visibility push(hidden)
 
 #define WINDOW_SLOTS 8
+#define WINDOW_TITLE_MAX 48
 #define TITLEBAR_HEIGHT 20
 #define WINDOW_BACKGROUND_COLOR 0x00202020u
 
@@ -61,6 +62,8 @@ typedef struct {
     // The process that created it (-1 = the kernel). Only it may take a
     // drag & drop payload dropped onto the window, or start a drag from it.
     int owner_process;
+    // Faza II point 28: text shown in the titlebar ("" = none).
+    char title[WINDOW_TITLE_MAX];
     bool redraw_pending;
     int32_t restore_x;
     int32_t restore_y;
@@ -210,6 +213,7 @@ void compositor_redraw(void);
 void window_content_changed(int id);
 // The topmost window covering screen point (x, y), or -1 (desktop).
 int window_at(int32_t x, int32_t y);
+bool window_set_title(int id, const char* title);
 // begin: start (nest) a batch; !begin: end one - recompositing if anything
 // was drawn during it.
 bool window_batch(int id, bool begin);

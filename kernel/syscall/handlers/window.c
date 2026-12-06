@@ -208,6 +208,16 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         *result = packed;
         return true;
     }
+    if (num == 144) {
+        // window_set_title(id, utf8) - Faza II point 28. Owner only.
+        if (a2 != 0 && caller_owns_window((int) a1) && window_set_title((int) a1, (const char*) a2)) {
+            compositor_redraw();
+            *result = 0;
+        } else {
+            *result = (uint64_t) -1;
+        }
+        return true;
+    }
     if (num >= 137 && num <= 143) {
         return syscall_desktop_ipc(num, a1, a2, result);
     }

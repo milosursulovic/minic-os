@@ -46,3 +46,4 @@
 #include "gui_toolkit/widgets/tree_view.h"
 #include "gui_toolkit/widgets/menu.h"
 #include "gui_toolkit/widgets/file_dialog.h"
+#include "gui_toolkit/app.h"
