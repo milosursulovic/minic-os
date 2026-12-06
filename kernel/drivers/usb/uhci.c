@@ -352,6 +352,7 @@ bool uhci_enumerate_port(int port, uint8_t new_address, usb_device_info* out) {
         return false;
     }
     out->valid = false;
+    out->is_mass_storage = false;  // no bulk-transfer support on UHCI - storage needs xHCI
     if (!port_reset(port)) {
         return false;
     }

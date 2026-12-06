@@ -34,7 +34,7 @@ static uint8_t g_kbd_buf[8];
 // own updated recipe) - confirmed via QEMU's own `info usb` monitor
 // command that this puts both devices directly on root ports 1/2 with
 // no hub in between.
-static void classify_and_arm(usbhc_device_info* info) {
+bool usb_hid_attach(const usbhc_device_info* info) {
     bool as_mouse = info->interface_protocol == 2;
     bool as_keyboard = info->interface_protocol == 1;
     if (as_mouse && !g_usb_mouse_present) {
@@ -46,24 +46,18 @@ static void classify_and_arm(usbhc_device_info* info) {
         device_manager_register_child("USB Mouse", DEVICE_CATEGORY_INPUT,
                                       (uint32_t) info->vendor_id << 16 | info->product_id,
                                       usbhc_controller_node(info->is_xhci));
-    } else if (as_keyboard && !g_usb_keyboard_present) {
+        return true;
+    }
+    if (as_keyboard && !g_usb_keyboard_present) {
         g_kbd_dev = *info;
         g_usb_keyboard_present = true;
         usbhc_arm_periodic(1, &g_kbd_dev, g_kbd_buf);
         device_manager_register_child("USB Keyboard", DEVICE_CATEGORY_INPUT,
                                       (uint32_t) info->vendor_id << 16 | info->product_id,
                                       usbhc_controller_node(info->is_xhci));
+        return true;
     }
-}
-
-void usb_hid_init(void) {
-    // Real enumeration across BOTH controllers (kernel/drivers/usb/usbhc.c) -
-    // keeps trying ports until a mouse AND a keyboard are both found, or
-    // every port on every present controller has been tried.
-    usbhc_device_info info;
-    while ((!g_usb_mouse_present || !g_usb_keyboard_present) && usbhc_enumerate_next(&info)) {
-        classify_and_arm(&info);
-    }
+    return false;
 }
 
 void usb_hid_poll(void) {

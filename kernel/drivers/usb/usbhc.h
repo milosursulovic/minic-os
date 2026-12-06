@@ -26,6 +26,10 @@ typedef struct {
     uint8_t max_packet_size;
     uint8_t handle;    // UHCI: device_addr. xHCI: real hardware Slot ID. Opaque to usb_hid.c.
     bool is_xhci;
+    bool is_mass_storage;
+    uint8_t bulk_in_endpoint;
+    uint8_t bulk_out_endpoint;
+    uint16_t bulk_max_packet;
 } usbhc_device_info;
 
 // Probes both controllers - uhci_init() then xhci_init() - either, both,

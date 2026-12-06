@@ -23,6 +23,7 @@ static const uint8_t ATA_STATUS_BSY = 0x80;
 static const uint8_t ATA_CMD_READ = 0x20;
 static const uint8_t ATA_CMD_WRITE = 0x30;
 static const uint8_t ATA_CMD_FLUSH = 0xE7;
+static const uint8_t ATA_CMD_IDENTIFY = 0xEC;
 
 static uint16_t channel_base(uint8_t drive) {
     return drive < 2 ? ATA_PRIMARY_BASE : ATA_SECONDARY_BASE;
@@ -126,4 +127,41 @@ bool ata_read_sector(uint32_t lba, uint8_t* buffer) {
 
 bool ata_write_sector(uint32_t lba, uint8_t* buffer) {
     return ata_write_sector_drive(0, lba, buffer);
+}
+
+// IDENTIFY DEVICE: whether a real ATA disk answers as `drive`, and its
+// size. A floating bus (0xFF) or a status of 0 after the command means
+// nothing is there; a non-zero LBA mid/high signature means a packet
+// (ATAPI) or SATA-bridge device, which this PIO driver doesn't handle.
+bool ata_identify(uint8_t drive, uint32_t* sectors_out) {
+    if (drive > 3) {
+        return false;
+    }
+    uint16_t base = channel_base(drive);
+    if (inb((uint16_t) (base + ATA_REG_STATUS)) == 0xFF) {
+        return false;
+    }
+    outb((uint16_t) (base + ATA_REG_DRIVE_HEAD), (drive & 1) == 0 ? 0xA0 : 0xB0);
+    outb((uint16_t) (base + ATA_REG_SECTOR_COUNT), 0);
+    outb((uint16_t) (base + ATA_REG_LBA_LOW), 0);
+    outb((uint16_t) (base + ATA_REG_LBA_MID), 0);
+    outb((uint16_t) (base + ATA_REG_LBA_HIGH), 0);
+    outb((uint16_t) (base + ATA_REG_COMMAND), ATA_CMD_IDENTIFY);
+    if (inb((uint16_t) (base + ATA_REG_STATUS)) == 0 || !wait_ready_on(base)) {
+        return false;
+    }
+    if (inb((uint16_t) (base + ATA_REG_LBA_MID)) != 0 || inb((uint16_t) (base + ATA_REG_LBA_HIGH)) != 0) {
+        return false;
+    }
+    if (!wait_drq_on(base)) {
+        return false;
+    }
+    uint16_t id[256];
+    int i = 0;
+    while (i < 256) {
+        id[i] = inw((uint16_t) (base + ATA_REG_DATA));
+        i = i + 1;
+    }
+    *sectors_out = (uint32_t) id[60] | ((uint32_t) id[61] << 16);  // LBA28 addressable sectors
+    return true;
 }

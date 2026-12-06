@@ -4,13 +4,18 @@
 // backs each one:
 //   NVMe present  -> namespace (logical device + 1)
 //   else AHCI     -> SATA disk N (port order), for every N that exists
-//   otherwise     -> legacy ATA PIO drive N (0/1 primary, 2 secondary)
+//   else ATA      -> legacy ATA PIO drive N (0/1 primary, 2 secondary),
+//                    if IDENTIFY finds a disk there
+//   else USB      -> the next unclaimed USB mass-storage device
+// (a device with nothing behind it keeps ATA and simply fails I/O, as
+// before).
 // Same plain if/else-on-a-tag idiom as the VFS's backend dispatch.
 
 #include "blockdev.h"
 #include "../ata/ata.h"
 #include "../ahci/ahci.h"
 #include "../nvme/nvme.h"
+#include "../../drivers/usb/usb_storage.h"
 #include "../../drivers/pci/pci.h"
 #include "../../drivers/device_manager/device_manager.h"
 
@@ -18,41 +23,69 @@
 #define BACKEND_ATA 0
 #define BACKEND_AHCI 1
 #define BACKEND_NVME 2
+#define BACKEND_USB 3
 
 static uint8_t g_backend[BLOCKDEV_COUNT];
+static uint8_t g_usb_index[BLOCKDEV_COUNT];
 
 // Legacy ATA PIO drives the PCI IDE controller (class 01:01) through its
-// compatibility-mode ports - claim that node.
-static void bind_ide_controller(void) {
+// compatibility-mode ports - claim that node. Returns it (-1 if none).
+static int bind_ide_controller(void) {
     pci_enumerate();
     int i = 0;
     while (i < g_pci_device_count) {
         if (g_pci_devices[i].class_code == 0x01 && g_pci_devices[i].subclass == 0x01) {
             device_manager_bind(g_pci_devices[i].node, "ATA PIO (legacy IDE)");
+            return g_pci_devices[i].node;
         }
         i = i + 1;
     }
+    return -1;
+}
+
+static void register_ata_disk(int controller_node, int drive, uint32_t sectors) {
+    char name[12];
+    const char* prefix = "ATA disk ";
+    int i = 0;
+    while (prefix[i] != '\0') {
+        name[i] = prefix[i];
+        i = i + 1;
+    }
+    name[i] = (char) ('0' + drive);
+    name[i + 1] = '\0';
+    int node = device_manager_register_child(name, DEVICE_CATEGORY_STORAGE, sectors / 2048,
+                                             controller_node >= 0 ? controller_node : g_device_bus_platform);
+    device_manager_bind(node, "ATA PIO disk");
 }
 
 void blockdev_init(void) {
-    uint8_t fallback = BACKEND_ATA;
-    if (nvme_init()) {
-        fallback = BACKEND_NVME;
-    }
-    int sata_disks = fallback == BACKEND_NVME ? 0 : (ahci_init() ? ahci_disk_count() : 0);
-    bool any_ata = false;
+    bool nvme = nvme_init();
+    int sata_disks = nvme ? 0 : (ahci_init() ? ahci_disk_count() : 0);
+    int ide_node = -1;
+    bool ide_bound = false;
+    int next_usb = 0;
     int dev = 0;
     while (dev < BLOCKDEV_COUNT) {
-        if (dev < sata_disks) {
+        uint32_t ata_sectors = 0;
+        if (nvme) {
+            g_backend[dev] = BACKEND_NVME;
+        } else if (dev < sata_disks) {
             g_backend[dev] = BACKEND_AHCI;
+        } else if (ata_identify((uint8_t) dev, &ata_sectors)) {
+            g_backend[dev] = BACKEND_ATA;
+            if (!ide_bound) {
+                ide_node = bind_ide_controller();
+                ide_bound = true;
+            }
+            register_ata_disk(ide_node, dev, ata_sectors);
+        } else if (next_usb < usb_storage_count()) {
+            g_backend[dev] = BACKEND_USB;
+            g_usb_index[dev] = (uint8_t) next_usb;
+            next_usb = next_usb + 1;
         } else {
-            g_backend[dev] = fallback;
-            any_ata = any_ata || fallback == BACKEND_ATA;
+            g_backend[dev] = BACKEND_ATA;  // nothing there - I/O fails, as it always did
         }
         dev = dev + 1;
-    }
-    if (any_ata) {
-        bind_ide_controller();
     }
 }
 
@@ -66,6 +99,9 @@ bool blockdev_read_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
     if (g_backend[dev] == BACKEND_AHCI) {
         return ahci_read_sector(dev, lba, buffer);
     }
+    if (g_backend[dev] == BACKEND_USB) {
+        return usb_storage_read_sector(g_usb_index[dev], lba, buffer);
+    }
     return ata_read_sector_drive(dev, lba, buffer);
 }
 
@@ -78,6 +114,9 @@ bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
     }
     if (g_backend[dev] == BACKEND_AHCI) {
         return ahci_write_sector(dev, lba, buffer);
+    }
+    if (g_backend[dev] == BACKEND_USB) {
+        return usb_storage_write_sector(g_usb_index[dev], lba, buffer);
     }
     return ata_write_sector_drive(dev, lba, buffer);
 }

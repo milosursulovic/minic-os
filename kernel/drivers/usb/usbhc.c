@@ -31,6 +31,10 @@ static void fill_from(usbhc_device_info* out, const usb_device_info* info, bool 
     out->max_packet_size = info->max_packet_size;
     out->handle = info->address;
     out->is_xhci = is_xhci;
+    out->is_mass_storage = info->is_mass_storage;
+    out->bulk_in_endpoint = info->bulk_in_endpoint;
+    out->bulk_out_endpoint = info->bulk_out_endpoint;
+    out->bulk_max_packet = info->bulk_max_packet;
 }
 
 bool usbhc_enumerate_next(usbhc_device_info* out) {

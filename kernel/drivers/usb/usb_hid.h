@@ -28,13 +28,11 @@ extern volatile uint8_t g_usb_last_keycodes[6];
 extern volatile uint32_t g_usb_key_event_count;
 extern volatile bool g_usb_keyboard_present;
 
-// Enumerates whatever's actually attached across every port of every
-// present host controller (kernel/drivers/usb/usbhc.c - UHCI and/or
-// xHCI, usbhc_init() must already have run) and arms their periodic
-// transfers. A port with nothing attached, or a device that isn't a
-// boot-protocol mouse/keyboard, is a real, honest no-op - matches every
-// other driver's own "lazily reflects what's really there" convention.
-void usb_hid_init(void);
+// Takes over an enumerated device if it's a boot-protocol mouse or
+// keyboard (and that slot is still free): arms its periodic transfer and
+// registers it under its controller. kernel/drivers/usb/usb_bus.c calls
+// this for every device usbhc enumerates.
+bool usb_hid_attach(const usbhc_device_info* info);
 // Called once per kernel/isr/isr.c timer tick - checks both periodic
 // slots for a completed transfer, parses the boot-protocol report into
 // the globals above, and re-arms for the next poll.

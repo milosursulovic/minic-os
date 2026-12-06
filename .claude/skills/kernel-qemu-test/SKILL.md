@@ -46,6 +46,14 @@ chipset's built-in AHCI controller instead of legacy IDE (kernel/fs/ahci,
 DMA) - `devices` then shows them as `SATA disk 0..2` under
 `AHCI SATA controller`. The default (i440fx) machine exercises ATA PIO.
 
+USB mass storage: replace one IDE line with
+`-device qemu-xhci,id=xhci -drive if=none,id=stick,file=ext2.img,format=raw -device usb-storage,bus=xhci.0,drive=stick`
+- blockdev gives a logical disk with no ATA drive behind it (ATA
+IDENTIFY fails) to the next USB stick, so `/ext2` (or `/fat32`) then runs
+over USB BOT/SCSI. Don't also add `usb-kbd`: QEMU routes `sendkey` to the
+newest keyboard, and the shell reads PS/2. Use `mouse_move dx dy` on the
+monitor and `usbinfo` to check a USB mouse.
+
 **`-drive file=disk.img,format=raw,if=ide` is required for almost everything.**
 MiniFS (`kernel/fs/minifs/minifs.c`) is backed by real ATA PIO sectors
 (`kernel/fs/ata/ata.c`), not memory - and `/system` (where most demo/shell

@@ -59,6 +59,8 @@
 #define TRB_EVALUATE_CONTEXT 13
 #define TRB_TRANSFER_EVENT 32
 #define TRB_CMD_COMPLETION_EVENT 33
+#define TRB_RESET_ENDPOINT 14
+#define TRB_SET_TR_DEQUEUE 16
 
 #define TRB_CYCLE 0x1u
 #define TRB_TC 0x2u        // Link TRB: Toggle Cycle
@@ -101,7 +103,7 @@ static uint32_t g_evt_cycle = 1;
 
 static void* g_dcbaa;  // one page: DCBAA[0]=scratchpad array ptr (if any), [1..XHCI_MAX_SLOTS]=per-slot output context ptr
 
-#define XHCI_MAX_SLOTS 2  // real scope limit - this driver only ever needs 2 devices (mouse+keyboard)
+#define XHCI_MAX_SLOTS 4  // mouse + keyboard + up to two storage devices
 
 typedef struct {
     bool used;
@@ -115,6 +117,15 @@ typedef struct {
     uint32_t hid_enqueue;
     uint32_t hid_cycle;
     uint8_t hid_dci;
+    // Bulk endpoints (mass storage) - one transfer ring each.
+    xhci_trb* bulk_in_ring;
+    uint32_t bulk_in_enqueue;
+    uint32_t bulk_in_cycle;
+    uint8_t bulk_in_dci;
+    xhci_trb* bulk_out_ring;
+    uint32_t bulk_out_enqueue;
+    uint32_t bulk_out_cycle;
+    uint8_t bulk_out_dci;
 } xhci_slot_state;
 static xhci_slot_state g_slot_state[XHCI_MAX_SLOTS + 1];  // index 1..XHCI_MAX_SLOTS (real hw slot ids); 0 unused
 
@@ -232,9 +243,11 @@ static bool try_consume_event(xhci_trb* out) {
 }
 
 // Bounded-spin wait for a specific event type, optionally matching a
-// specific source TRB pointer (0 = don't care) - any other event seen
-// along the way is a stray (this driver never has more than one
-// command/transfer genuinely outstanding) and is silently dropped.
+// specific source TRB pointer (0 = don't care). Any other event seen
+// along the way goes to note_periodic_event() - HID reports keep
+// arriving while a command or bulk transfer is outstanding.
+static void note_periodic_event(const xhci_trb* entry);
+
 static bool wait_for_event(uint8_t want_type, uint64_t match_ptr, uint32_t* status_out, uint8_t* slot_out) {
     uint32_t spins = 0;
     while (spins < 20000000) {
@@ -250,6 +263,7 @@ static bool wait_for_event(uint8_t want_type, uint64_t match_ptr, uint32_t* stat
                 }
                 return true;
             }
+            note_periodic_event(&entry);  // someone else's - keep it
         }
         spins = spins + 1;
     }
@@ -395,6 +409,10 @@ bool xhci_init(void) {
     return true;
 }
 
+// PORTSC bits that must never be written back as read: the RW1C change
+// bits (writing 1 acks them) and PED (writing 1 *disables* the port).
+#define PORTSC_PRESERVE_MASK (~(PORTSC_RW1C_MASK | PORTSC_PED))
+
 static bool port_reset(int port) {
     uint64_t addr = g_op_base + OP_PORTSC(port);
     uint32_t status = reg_read32(addr);
@@ -403,14 +421,16 @@ static bool port_reset(int port) {
     }
     uint32_t speed = (status >> PORTSC_SPEED_SHIFT) & 0xF;
     if (speed >= 4) {
-        return false;  // SuperSpeed - documented scope limit, Low/Full-Speed only
+        // USB3 ports train the link and enable themselves on connect -
+        // no reset needed, only a check that it came up enabled.
+        return (status & PORTSC_PED) != 0;
     }
-    reg_write32(addr, (status & ~PORTSC_RW1C_MASK) | PORTSC_PR);
+    reg_write32(addr, (status & PORTSC_PRESERVE_MASK) | PORTSC_PR);
     if (!bounded_wait_bits(addr, PORTSC_PRC, true)) {
         return false;
     }
     status = reg_read32(addr);
-    reg_write32(addr, (status & ~PORTSC_RW1C_MASK) | PORTSC_PRC);  // ack (RW1C)
+    reg_write32(addr, (status & PORTSC_PRESERVE_MASK) | PORTSC_PRC);  // ack (RW1C)
     status = reg_read32(addr);
     return (status & PORTSC_CCS) != 0 && (status & PORTSC_PED) != 0;
 }
@@ -473,6 +493,7 @@ static int control_transfer(xhci_slot_state* st, uint8_t hw_slot_id, uint8_t set
 
 bool xhci_enumerate_port(int port, usb_device_info* out) {
     out->valid = false;
+    out->is_mass_storage = false;
     if (!port_reset(port)) {
         return false;
     }
@@ -514,7 +535,11 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
     ctx_write(slot_ctx, 0, ((uint32_t) speed << 20) | (1u << 27));  // Route=0, Speed, Context Entries=1
     ctx_write(slot_ctx, 1, (uint32_t) port << 16);                   // Root Hub Port Number
     void* ep0_ctx = ctx_at(input, 2);
-    ctx_write(ep0_ctx, 1, (3u << 1) | (4u << 3) | (8u << 16));  // CErr=3, Type=Control, MaxPacketSize=8 (initial guess)
+    // EP0's max packet size is fixed by speed for high/super speed (64 /
+    // 512); low/full speed devices may use 8..64, so 8 is the safe
+    // starting guess, corrected below from the device descriptor.
+    uint32_t initial_mps = speed == 3 ? 64 : (speed >= 4 ? 512 : 8);
+    ctx_write(ep0_ctx, 1, (3u << 1) | (4u << 3) | (initial_mps << 16));  // CErr=3, Type=Control
     ctx_write(ep0_ctx, 2, (phys_of(st->ep0_ring) & ~0xFull) | 1);  // TR Dequeue Ptr lo + DCS=1
     ctx_write(ep0_ctx, 3, (uint32_t) (phys_of(st->ep0_ring) >> 32));
     ctx_write(ep0_ctx, 4, 8);  // Average TRB Length
@@ -534,8 +559,11 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
     if (control_transfer(st, hw_slot_id, setup, buf, 8, true) < 8) {
         return false;
     }
-    uint8_t real_max_packet = buf[7];
-    if (real_max_packet != 0 && real_max_packet != 8) {
+    // bMaxPacketSize0 is the size itself, except on SuperSpeed, where
+    // it's an exponent (9 -> 512) - which is already what the context
+    // holds there, so only LS/FS devices ever need the correction.
+    uint32_t real_max_packet = speed >= 4 ? 512 : buf[7];
+    if (real_max_packet != 0 && real_max_packet != initial_mps) {
         zero_page(input);
         ctx_write(ctx_at(input, 0), 1, 0x2);  // Add flags: bit1=EP0 only
         void* ep0_ctx2 = ctx_at(input, 2);
@@ -560,7 +588,7 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
     out->product_id = (uint16_t) (buf[10] | (buf[11] << 8));
     out->device_class = buf[4];
     out->address = hw_slot_id;
-    out->max_packet_size = real_max_packet != 0 ? real_max_packet : 8;
+    out->max_packet_size = (uint8_t) (real_max_packet != 0 && real_max_packet <= 255 ? real_max_packet : 64);
 
     build_setup(setup, 0x80, REQ_GET_DESCRIPTOR, (uint16_t) (DESC_CONFIGURATION << 8), 0, 9);
     if (control_transfer(st, hw_slot_id, setup, buf, 9, true) < 9) {
@@ -579,11 +607,12 @@ bool xhci_enumerate_port(int port, usb_device_info* out) {
     out->interface_protocol = 0;
     out->endpoint = 0;
     parse_hid_endpoint(buf, got, &out->endpoint, &out->interface_protocol);
+    parse_mass_storage(buf, got, out);
 
     build_setup(setup, 0x00, REQ_SET_CONFIGURATION, config_value, 0, 0);
     control_transfer(st, hw_slot_id, setup, NULL, 0, true);
 
-    out->valid = out->endpoint != 0;
+    out->valid = out->endpoint != 0 || out->is_mass_storage;
     return out->valid;
 }
 
@@ -655,6 +684,39 @@ void xhci_arm_periodic(int slot, const usb_device_info* dev, uint8_t* buf) {
     requeue_normal(slot);
 }
 
+// A Transfer Event for one of the two periodic (HID) slots: records the
+// report as ready. Called for every event drained here, and for any
+// unrelated event wait_for_event() sees while waiting for something
+// else (a bulk transfer completing while HID reports keep arriving) -
+// so neither consumer loses the other's events.
+static void note_periodic_event(const xhci_trb* entry) {
+    uint8_t type = (uint8_t) ((entry->control >> TRB_TYPE_SHIFT) & 0x3F);
+    if (type != TRB_TRANSFER_EVENT) {
+        return;
+    }
+    uint8_t evt_slot_id = (uint8_t) ((entry->control >> 24) & 0xFF);
+    uint8_t evt_dci = (uint8_t) ((entry->control >> 16) & 0x1F);
+    uint32_t completion_code = (entry->status >> 24) & 0xFF;
+    uint32_t residual = entry->status & 0xFFFFFF;
+    if (completion_code != 1 && completion_code != 13) {  // not Success and not Short Packet
+        return;
+    }
+    if (evt_slot_id == 0 || evt_slot_id > XHCI_MAX_SLOTS) {
+        return;
+    }
+    int p = -1;
+    if (g_periodic_hw_slot[0] == evt_slot_id && g_slot_state[evt_slot_id].hid_dci == evt_dci) {
+        p = 0;
+    } else if (g_periodic_hw_slot[1] == evt_slot_id && g_slot_state[evt_slot_id].hid_dci == evt_dci) {
+        p = 1;
+    }
+    if (p >= 0) {
+        uint32_t requested = g_periodic_max_packet[p];
+        g_periodic_actual_len[p] = requested > residual ? requested - residual : 0;
+        g_periodic_ready[p] = true;
+    }
+}
+
 // Drains every currently-available Event Ring entry (shared across
 // both slots) and updates each periodic slot's own "new report ready"
 // flag - idempotent, safe to call from either slot's own poll in the
@@ -663,28 +725,7 @@ void xhci_arm_periodic(int slot, const usb_device_info* dev, uint8_t* buf) {
 static void drain_pending_events(void) {
     xhci_trb entry;
     while (try_consume_event(&entry)) {
-        uint8_t type = (uint8_t) ((entry.control >> TRB_TYPE_SHIFT) & 0x3F);
-        if (type != TRB_TRANSFER_EVENT) {
-            continue;  // a stray command completion (shouldn't happen - single-outstanding design) - drop
-        }
-        uint8_t evt_slot_id = (uint8_t) ((entry.control >> 24) & 0xFF);
-        uint8_t evt_dci = (uint8_t) ((entry.control >> 16) & 0x1F);
-        uint32_t completion_code = (entry.status >> 24) & 0xFF;
-        uint32_t residual = entry.status & 0xFFFFFF;
-        if (completion_code != 1 && completion_code != 13) {  // not Success and not Short Packet
-            continue;
-        }
-        int p = -1;
-        if (g_periodic_hw_slot[0] == evt_slot_id && g_slot_state[evt_slot_id].hid_dci == evt_dci) {
-            p = 0;
-        } else if (g_periodic_hw_slot[1] == evt_slot_id && g_slot_state[evt_slot_id].hid_dci == evt_dci) {
-            p = 1;
-        }
-        if (p >= 0) {
-            uint32_t requested = g_periodic_max_packet[p];
-            g_periodic_actual_len[p] = requested > residual ? requested - residual : 0;
-            g_periodic_ready[p] = true;
-        }
+        note_periodic_event(&entry);
     }
 }
 
@@ -704,4 +745,136 @@ bool xhci_poll_periodic(int slot, uint32_t* actual_len) {
 
 int xhci_device_node(void) {
     return g_xhci_node;
+}
+
+// --- bulk endpoints (USB mass storage, kernel/drivers/usb/usb_storage.c) ---
+
+#define EP_TYPE_BULK_OUT 2
+#define EP_TYPE_BULK_IN 6
+#define COMPLETION_SUCCESS 1
+#define COMPLETION_STALL 6
+#define COMPLETION_SHORT_PACKET 13
+
+static xhci_slot_state* slot_state_for(uint8_t hw_slot_id) {
+    if (hw_slot_id == 0 || hw_slot_id > XHCI_MAX_SLOTS || !g_slot_state[hw_slot_id].used) {
+        return NULL;
+    }
+    return &g_slot_state[hw_slot_id];
+}
+
+static xhci_trb* new_ring(void) {
+    xhci_trb* ring = (xhci_trb*) alloc_frame();
+    if (ring != NULL) {
+        zero_page(ring);
+        init_ring_link(ring);
+    }
+    return ring;
+}
+
+static void write_bulk_ep_ctx(void* input, uint8_t dci, uint32_t type, uint16_t max_packet, xhci_trb* ring) {
+    void* ep_ctx = ctx_at(input, dci + 1);
+    ctx_write(ep_ctx, 0, 0);
+    ctx_write(ep_ctx, 1, (3u << 1) | (type << 3) | ((uint32_t) max_packet << 16));  // CErr=3, no bursts
+    ctx_write(ep_ctx, 2, (phys_of(ring) & ~0xFull) | 1);
+    ctx_write(ep_ctx, 3, (uint32_t) (phys_of(ring) >> 32));
+    ctx_write(ep_ctx, 4, max_packet);  // Average TRB Length
+}
+
+bool xhci_configure_bulk(uint8_t hw_slot_id, uint8_t in_endpoint, uint8_t out_endpoint, uint16_t max_packet) {
+    xhci_slot_state* st = slot_state_for(hw_slot_id);
+    if (st == NULL || in_endpoint == 0 || out_endpoint == 0 || max_packet == 0) {
+        return false;
+    }
+    st->bulk_in_ring = new_ring();
+    st->bulk_out_ring = new_ring();
+    void* input = alloc_frame();
+    if (st->bulk_in_ring == NULL || st->bulk_out_ring == NULL || input == NULL) {
+        return false;
+    }
+    st->bulk_in_dci = (uint8_t) (2 * in_endpoint + 1);  // IN: DCI = 2n + 1
+    st->bulk_out_dci = (uint8_t) (2 * out_endpoint);    // OUT: DCI = 2n
+    st->bulk_in_enqueue = 0;
+    st->bulk_in_cycle = 1;
+    st->bulk_out_enqueue = 0;
+    st->bulk_out_cycle = 1;
+    uint8_t max_dci = st->bulk_in_dci > st->bulk_out_dci ? st->bulk_in_dci : st->bulk_out_dci;
+
+    zero_page(input);
+    ctx_write(ctx_at(input, 0), 1, 0x1u | (1u << st->bulk_in_dci) | (1u << st->bulk_out_dci));
+    void* slot_ctx = ctx_at(input, 1);
+    ctx_write(slot_ctx, 0, ((uint32_t) st->speed << 20) | ((uint32_t) max_dci << 27));
+    ctx_write(slot_ctx, 1, (uint32_t) st->root_hub_port << 16);
+    write_bulk_ep_ctx(input, st->bulk_in_dci, EP_TYPE_BULK_IN, max_packet, st->bulk_in_ring);
+    write_bulk_ep_ctx(input, st->bulk_out_dci, EP_TYPE_BULK_OUT, max_packet, st->bulk_out_ring);
+
+    uint32_t status;
+    bool ok = ring_command(phys_of(input), 0,
+                           ((uint32_t) TRB_CONFIGURE_ENDPOINT << TRB_TYPE_SHIFT) | ((uint32_t) hw_slot_id << 24),
+                           &status, 0)
+        && completion_ok(status);
+    free_frame(input);
+    return ok;
+}
+
+int xhci_device_control(uint8_t hw_slot_id, uint8_t setup[8], uint8_t* data, uint16_t data_len, bool data_is_in) {
+    xhci_slot_state* st = slot_state_for(hw_slot_id);
+    if (st == NULL) {
+        return -1;
+    }
+    return control_transfer(st, hw_slot_id, setup, data, data_len, data_is_in);
+}
+
+// A halted bulk endpoint: Reset Endpoint (Halted -> Stopped), move its
+// dequeue pointer past the failed TD, then CLEAR_FEATURE(ENDPOINT_HALT)
+// so the device side resets its data toggle too.
+static void recover_stall(xhci_slot_state* st, uint8_t hw_slot_id, bool in) {
+    uint8_t dci = in ? st->bulk_in_dci : st->bulk_out_dci;
+    xhci_trb* ring = in ? st->bulk_in_ring : st->bulk_out_ring;
+    uint32_t enqueue = in ? st->bulk_in_enqueue : st->bulk_out_enqueue;
+    uint32_t cycle = in ? st->bulk_in_cycle : st->bulk_out_cycle;
+    uint32_t status;
+    ring_command(0, 0, ((uint32_t) TRB_RESET_ENDPOINT << TRB_TYPE_SHIFT) | ((uint32_t) dci << 16)
+                     | ((uint32_t) hw_slot_id << 24),
+                 &status, 0);
+    ring_command(phys_of(&ring[enqueue]) | cycle, 0,
+                 ((uint32_t) TRB_SET_TR_DEQUEUE << TRB_TYPE_SHIFT) | ((uint32_t) dci << 16)
+                     | ((uint32_t) hw_slot_id << 24),
+                 &status, 0);
+    uint8_t endpoint_address = (uint8_t) ((dci / 2) | (in ? 0x80 : 0));
+    uint8_t setup[8];
+    build_setup(setup, 0x02, 0x01, 0, endpoint_address, 0);  // CLEAR_FEATURE(ENDPOINT_HALT) to the endpoint
+    control_transfer(st, hw_slot_id, setup, NULL, 0, true);
+}
+
+int xhci_bulk_transfer(uint8_t hw_slot_id, bool in, uint8_t* buf, uint32_t len) {
+    xhci_slot_state* st = slot_state_for(hw_slot_id);
+    if (st == NULL || st->bulk_in_ring == NULL || len == 0 || len > 0x10000) {
+        return -1;
+    }
+    uint64_t trb_phys;
+    uint8_t dci;
+    if (in) {
+        trb_phys = ring_enqueue(st->bulk_in_ring, &st->bulk_in_enqueue, &st->bulk_in_cycle, phys_of(buf), len,
+                                ((uint32_t) TRB_NORMAL << TRB_TYPE_SHIFT) | TRB_IOC | TRB_ISP);
+        dci = st->bulk_in_dci;
+    } else {
+        trb_phys = ring_enqueue(st->bulk_out_ring, &st->bulk_out_enqueue, &st->bulk_out_cycle, phys_of(buf), len,
+                                ((uint32_t) TRB_NORMAL << TRB_TYPE_SHIFT) | TRB_IOC);
+        dci = st->bulk_out_dci;
+    }
+    reg_write32(g_db_base + (uint64_t) hw_slot_id * 4, dci);
+    uint32_t status;
+    if (!wait_for_event(TRB_TRANSFER_EVENT, trb_phys, &status, 0)) {
+        return -1;
+    }
+    uint32_t code = (status >> 24) & 0xFF;
+    if (code == COMPLETION_STALL) {
+        recover_stall(st, hw_slot_id, in);
+        return -2;
+    }
+    if (code != COMPLETION_SUCCESS && code != COMPLETION_SHORT_PACKET) {
+        return -1;
+    }
+    uint32_t residual = status & 0xFFFFFF;
+    return residual > len ? 0 : (int) (len - residual);
 }

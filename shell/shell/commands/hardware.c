@@ -130,8 +130,8 @@ void cmd_nic(void) {
 
 // Real, hand-checkable window into kernel/drivers/usb/usb_hid.c's own
 // live, polled state - same role cmd_mouse (shell/shell/commands/gui.c)
-// plays for the PS/2 driver. Deliberately doesn't re-run uhci_init()/
-// usb_hid_init() - those already ran once at boot (kmain.c); this just
+// plays for the PS/2 driver. Deliberately doesn't re-run usbhc_init()/
+// usb_bus_probe() - those already ran once at boot (kmain.c); this just
 // reports whatever they found.
 void cmd_usbinfo(void) {
     vga_print("usb mouse present=0x");

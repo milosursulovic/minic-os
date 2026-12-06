@@ -18,4 +18,7 @@ bool ata_write_sector(uint32_t lba, uint8_t* buffer);
 bool ata_read_sector_drive(uint8_t drive, uint32_t lba, uint8_t* buffer);
 bool ata_write_sector_drive(uint8_t drive, uint32_t lba, uint8_t* buffer);
 
+// True + size if a real ATA disk answers IDENTIFY as `drive` (0-3).
+bool ata_identify(uint8_t drive, uint32_t* sectors_out);
+
 #pragma GCC visibility pop

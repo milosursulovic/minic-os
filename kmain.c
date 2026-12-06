@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "kernel/drivers/io/io.h"
 #include "kernel/drivers/acpi/acpi.h"
+#include "kernel/drivers/usb/usb_bus.h"
 #include "kernel/drivers/interrupts_init/interrupts_init.h"
 #include "kernel/drivers/keyboard/keyboard.h"
 #include "kernel/drivers/device_manager/device_manager.h"
@@ -132,7 +133,7 @@ void _start(void) {
     // found-during-testing ordering bug - the first driver in this
     // codebase's own boot sequence to need paging this early).
     usbhc_init();
-    usb_hid_init();
+    usb_bus_probe();
 
     // Real hand-written Realtek RTL8852BE WiFi driver, Phase 1 (real-
     // hardware driver arc item 5) - firmware upload + chip bring-up
