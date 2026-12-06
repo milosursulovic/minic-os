@@ -7,8 +7,11 @@
 //   else ATA      -> legacy ATA PIO drive N (0/1 primary, 2 secondary),
 //                    if IDENTIFY finds a disk there
 //   else USB      -> the next unclaimed USB mass-storage device
-// (a device with nothing behind it keeps ATA and simply fails I/O, as
-// before).
+//   else none     -> every read/write fails at once.
+// "None" matters: probing an absent (or ATAPI CD-ROM) ATA drive spins a
+// bounded-but-long poll per sector, and under a hypervisor every one of
+// those port reads is a VM exit - booting from an ISO with no disk.img
+// attached looked like a hard freeze (2026-12-06).
 // Same plain if/else-on-a-tag idiom as the VFS's backend dispatch.
 
 #include "blockdev.h"
@@ -24,6 +27,7 @@
 #define BACKEND_AHCI 1
 #define BACKEND_NVME 2
 #define BACKEND_USB 3
+#define BACKEND_NONE 4
 
 static uint8_t g_backend[BLOCKDEV_COUNT];
 static uint8_t g_usb_index[BLOCKDEV_COUNT];
@@ -83,14 +87,14 @@ void blockdev_init(void) {
             g_usb_index[dev] = (uint8_t) next_usb;
             next_usb = next_usb + 1;
         } else {
-            g_backend[dev] = BACKEND_ATA;  // nothing there - I/O fails, as it always did
+            g_backend[dev] = BACKEND_NONE;
         }
         dev = dev + 1;
     }
 }
 
 bool blockdev_read_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
-    if (dev >= BLOCKDEV_COUNT) {
+    if (dev >= BLOCKDEV_COUNT || g_backend[dev] == BACKEND_NONE) {
         return false;
     }
     if (g_backend[dev] == BACKEND_NVME) {
@@ -106,7 +110,7 @@ bool blockdev_read_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
 }
 
 bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
-    if (dev >= BLOCKDEV_COUNT) {
+    if (dev >= BLOCKDEV_COUNT || g_backend[dev] == BACKEND_NONE) {
         return false;
     }
     if (g_backend[dev] == BACKEND_NVME) {
