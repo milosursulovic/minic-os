@@ -203,7 +203,7 @@ int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr,
 // simply always failed for testprog.bin from that point on, with no
 // crash - just spawn_process()-family syscalls silently returning -1.
 // 65536 is real headroom, not another exact-fit.
-#define LOADED_IMAGE_BUF_SIZE (256 * 1024)  // grown again: testprog.bin passed 64KB (~135KB now)
+#define LOADED_IMAGE_BUF_SIZE (512 * 1024)  // grown again: testprog.bin passed 256KB (~285KB now)
 static uint8_t g_loaded_image_buf[LOADED_IMAGE_BUF_SIZE];
 
 // Faza I point 14, item 17: this is a real trust boundary - path can

@@ -121,3 +121,23 @@ void cmd_smp(void) {
         t = t + 1;
     }
 }
+
+#include "../../../kernel/gfx/desktop_ipc/desktop_ipc.h"
+
+// The system clipboard as the kernel sees it (Faza II point 27) - shows
+// that what one app copied is there for everyone else.
+void cmd_clipboard(void) {
+    static uint8_t data[CLIPBOARD_MAX];
+    uint32_t type = 0;
+    int len = clipboard_get(&type, data, sizeof(data) - 1);
+    out_hex("clipboard: seq=", clipboard_sequence());
+    out_hex(" type=", type);
+    out_hex(" len=", (uint64_t) (int64_t) len);
+    out("\n");
+    if (len > 0) {
+        data[len < (int) sizeof(data) - 1 ? len : (int) sizeof(data) - 1] = 0;
+        out("clipboard: ");
+        out((const char*) data);
+        out("\n");
+    }
+}

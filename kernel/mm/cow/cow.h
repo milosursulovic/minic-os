@@ -11,7 +11,7 @@
 // proc/ipc/shared_memory/shared_memory.c's own g_shared_regions[SHM_SLOTS]
 // already established, not a giant per-physical-frame array (frames.c
 // itself has zero per-frame metadata today).
-#define COW_SLOTS 64
+#define COW_SLOTS 1024  // one per shared page: a fork shares every page of the parent (ring3prog alone is ~90)
 
 typedef struct {
     bool used;

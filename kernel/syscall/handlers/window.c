@@ -1,4 +1,6 @@
 #include "../../gfx/ttf/ttf.h"
+#include "../../gfx/desktop_ipc/desktop_ipc.h"
+#include "../../sched/task.h"
 #include "window.h"
 #include "../../gfx/window/window.h"
 #include "../../drivers/mouse/mouse.h"
@@ -48,6 +50,97 @@ typedef struct __attribute__((packed)) {
     uint32_t body_color;
 } window_create_borderless_args;
 
+// Faza II point 27 - clipboard (137-139), drag & drop (140-141),
+// notifications (142-143). Argument structs mirror
+// proc/gui_toolkit/desktop.h.
+typedef struct __attribute__((packed)) {
+    uint64_t buf;
+    uint32_t max;
+    uint32_t type;   // out
+    int32_t x;       // out (drag & drop only)
+    int32_t y;       // out
+} desktop_read_args;
+
+typedef struct __attribute__((packed)) {
+    uint32_t id;
+    int32_t sender_process;
+    char title[NOTIFY_TITLE_MAX];
+    char body[NOTIFY_BODY_MAX];
+} notification_out;
+
+static bool caller_owns_window(int id) {
+    return id >= 0 && id < WINDOW_SLOTS && g_windows[id].used
+        && g_windows[id].owner_process == g_tasks[g_current_task].process_index;
+}
+
+static bool syscall_desktop_ipc(uint64_t num, uint64_t a1, uint64_t a2, uint64_t* result) {
+    int caller = g_tasks[g_current_task].process_index;
+    *result = (uint64_t) -1;
+    if (num == 137) {  // clipboard_set(type, args{buf=data, max=length}) -> new sequence number
+        desktop_read_args* args = (desktop_read_args*) a2;
+        if (args != NULL && clipboard_set((uint32_t) a1, (const uint8_t*) args->buf, args->max, caller)) {
+            *result = clipboard_sequence();
+        }
+    } else if (num == 138) {  // clipboard_get(args) -> full length
+        desktop_read_args* args = (desktop_read_args*) a1;
+        if (args != NULL) {
+            uint32_t type = 0;
+            int len = clipboard_get(&type, (uint8_t*) args->buf, args->max);
+            if (len >= 0) {
+                args->type = type;
+                *result = (uint64_t) len;
+            }
+        }
+    } else if (num == 139) {
+        *result = clipboard_sequence();
+    } else if (num == 140) {  // dnd_begin(window, args{buf=data, max=len, type})
+        desktop_read_args* args = (desktop_read_args*) a2;
+        if (args != NULL && caller_owns_window((int) a1)
+            && dnd_begin((int) a1, args->type, (const uint8_t*) args->buf, args->max)) {
+            *result = 0;
+        }
+    } else if (num == 141) {  // dnd_take(window, args) -> length
+        desktop_read_args* args = (desktop_read_args*) a2;
+        if (args != NULL && caller_owns_window((int) a1)) {
+            uint32_t type = 0;
+            int32_t x = 0;
+            int32_t y = 0;
+            int len = dnd_take((int) a1, &type, (uint8_t*) args->buf, args->max, &x, &y);
+            if (len >= 0) {
+                args->type = type;
+                args->x = x;
+                args->y = y;
+                *result = (uint64_t) len;
+            }
+        }
+    } else if (num == 142) {  // notify_post(title, body) -> id
+        if (a1 != 0 && a2 != 0) {
+            *result = notify_post((const char*) a1, (const char*) a2, caller);
+        }
+    } else if (num == 143) {  // notify_next(after_id, out) -> 1 if one was copied
+        notification n;
+        notification_out* out = (notification_out*) a2;
+        if (out != NULL && notify_next((uint32_t) a1, &n)) {
+            out->id = n.id;
+            out->sender_process = n.sender_process;
+            int i = 0;
+            while (i < NOTIFY_TITLE_MAX) {
+                out->title[i] = n.title[i];
+                i = i + 1;
+            }
+            i = 0;
+            while (i < NOTIFY_BODY_MAX) {
+                out->body[i] = n.body[i];
+                i = i + 1;
+            }
+            *result = 1;
+        } else {
+            *result = 0;
+        }
+    }
+    return true;
+}
+
 bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     if (num == 26) {
         if (!g_fb_enabled) {
@@ -60,6 +153,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = (uint64_t) -1;
             return true;
         }
+        g_windows[id].owner_process = g_tasks[g_current_task].process_index;
         compositor_redraw();
         *result = (uint64_t) id;
         return true;
@@ -113,6 +207,9 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             | ((uint64_t) g_mouse_buttons << 32);
         *result = packed;
         return true;
+    }
+    if (num >= 137 && num <= 143) {
+        return syscall_desktop_ipc(num, a1, a2, result);
     }
     if (num == 136) {
         // window_at(x, y) - which window a click there would land on.
@@ -184,6 +281,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = (uint64_t) -1;
             return true;
         }
+        g_windows[id].owner_process = g_tasks[g_current_task].process_index;
         compositor_redraw();
         *result = (uint64_t) id;
         return true;

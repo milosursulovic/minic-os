@@ -132,7 +132,8 @@ static __attribute__((unused)) int gt_read_key(int window_id) {
 typedef enum {
     GT_INPUT_EVENT_KEY_DOWN = 0,
     GT_INPUT_EVENT_MOUSE_BUTTON = 1,
-    GT_INPUT_EVENT_MOUSE_WHEEL = 2
+    GT_INPUT_EVENT_MOUSE_WHEEL = 2,
+    GT_INPUT_EVENT_DROP = 3  // a drag & drop landed on this window - gt_dnd_take() (desktop.h)
 } gt_input_event_type;
 
 #define GT_INPUT_MODIFIER_SHIFT 0x01

@@ -94,6 +94,8 @@ static bool parse_permission(span value, app_manifest* out) {
         out->permissions = out->permissions | MANIFEST_PERM_DEVICES;
     } else if (span_is(word, "services")) {
         out->permissions = out->permissions | MANIFEST_PERM_SERVICES;
+    } else if (span_is(word, "clipboard")) {
+        out->permissions = out->permissions | MANIFEST_PERM_CLIPBOARD;
     } else {
         return false;
     }

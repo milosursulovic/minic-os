@@ -12,6 +12,7 @@
 #include "../cursor_image/cursor_image.h"
 #include "../wallpaper/wallpaper.h"
 #include "../ttf/ttf.h"
+#include "../desktop_ipc/desktop_ipc.h"
 
 int g_terminal_window_id = -1;
 int g_focused_window_id = -1;
@@ -191,6 +192,7 @@ int window_create(int32_t x, int32_t y, uint32_t width, uint32_t height, uint32_
 
     g_windows[id].used = true;
     g_windows[id].batch_depth = 0;
+    g_windows[id].owner_process = -1;
     g_windows[id].redraw_pending = false;
     g_windows[id].x = x;
     g_windows[id].y = y;
@@ -231,6 +233,7 @@ int window_create_borderless(int32_t x, int32_t y, uint32_t width, uint32_t heig
 
     g_windows[id].used = true;
     g_windows[id].batch_depth = 0;
+    g_windows[id].owner_process = -1;
     g_windows[id].redraw_pending = false;
     g_windows[id].x = x;
     g_windows[id].y = y;
@@ -823,6 +826,10 @@ bool compositor_handle_mouse(void) {
     } else if (!left_down_now && left_down_before) {
         g_wm_mode = WM_IDLE;
         g_wm_target = -1;
+        if (dnd_active()) {
+            dnd_release(g_mouse_x, g_mouse_y);  // a drag & drop ends where the button comes up
+            changed = true;
+        }
     }
 
     g_wm_prev_buttons = buttons;

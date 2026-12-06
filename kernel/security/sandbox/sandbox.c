@@ -93,6 +93,9 @@ int sandbox_policy_from_manifest(const app_manifest* manifest) {
     if ((manifest->permissions & MANIFEST_PERM_SERVICES) == 0) {
         deny_range(p, 65, 68);  // service manager
     }
+    if ((manifest->permissions & MANIFEST_PERM_CLIPBOARD) == 0) {
+        deny_range(p, 137, 139);  // clipboard: what other apps copied is private to the user
+    }
     p->restrict_paths = true;
     int i = 0;
     while (i < manifest->prefix_count) {

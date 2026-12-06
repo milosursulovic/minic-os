@@ -1,6 +1,7 @@
 #pragma once
 #include "../core.h"
 #include "../window.h"
+#include "../desktop.h"
 #include "../../../kernel/gfx/font/font.h"
 
 // TextBox - single-line, append/backspace-at-the-end only (no arrow-key
@@ -88,9 +89,44 @@ static __attribute__((unused)) void text_box_init(text_box* self, int window_id,
     text_box_draw(self);
 }
 
-static __attribute__((unused)) bool text_box_poll(text_box* self) {
-    int key = gt_read_key(self->window_id);
-    if (key < 0) {
+// One input event: typing, Backspace, and the clipboard shortcuts
+// (Faza II point 27) - Ctrl+C copies the text, Ctrl+X copies and clears
+// it, Ctrl+V appends the clipboard's text (printable characters only, up
+// to the box's capacity). True if the text changed or was copied.
+static __attribute__((unused)) bool text_box_on_event(text_box* self, const gt_input_event_t* evt) {
+    if (evt->type != GT_INPUT_EVENT_KEY_DOWN) {
+        return false;
+    }
+    char key = evt->ascii;
+    if ((evt->modifiers & GT_INPUT_MODIFIER_CTRL) != 0) {
+        if (key == 'c' || key == 'C' || key == 'x' || key == 'X') {
+            gt_clipboard_set_text(self->text);
+            if (key == 'x' || key == 'X') {
+                self->length = 0;
+                self->text[0] = '\0';
+                text_box_draw(self);
+            }
+            return true;
+        }
+        if (key == 'v' || key == 'V') {
+            char pasted[TEXT_BOX_MAX_LEN];
+            uint32_t type = 0;
+            int n = gt_clipboard_get(pasted, sizeof(pasted), &type);
+            if (n < 0 || type != GT_CLIP_TEXT) {
+                return false;
+            }
+            int i = 0;
+            while (i < n && i < (int) sizeof(pasted) && self->length < TEXT_BOX_MAX_LEN - 1) {
+                if (pasted[i] >= 32 && pasted[i] < 127) {
+                    self->text[self->length] = pasted[i];
+                    self->length = self->length + 1;
+                }
+                i = i + 1;
+            }
+            self->text[self->length] = '\0';
+            text_box_draw(self);
+            return true;
+        }
         return false;
     }
     if (key == 0x08) {  // Backspace
@@ -102,15 +138,22 @@ static __attribute__((unused)) bool text_box_poll(text_box* self) {
         text_box_draw(self);
         return true;
     }
-    if (key == '\n') {  // single-line, no submit semantics yet - ignored
-        return false;
+    if (key == '\n' || key == 0 || self->length >= TEXT_BOX_MAX_LEN - 1) {
+        return false;  // single-line, no submit semantics yet
     }
-    if (self->length >= TEXT_BOX_MAX_LEN - 1) {
-        return false;
-    }
-    self->text[self->length] = (char) key;
+    self->text[self->length] = key;
     self->length = self->length + 1;
     self->text[self->length] = '\0';
     text_box_draw(self);
     return true;
+}
+
+// Handles the next queued input event, if any (an app that also wants
+// other events reads them itself and calls text_box_on_event()).
+static __attribute__((unused)) bool text_box_poll(text_box* self) {
+    gt_input_event_t evt;
+    if (!gt_read_event(self->window_id, &evt)) {
+        return false;
+    }
+    return text_box_on_event(self, &evt);
 }

@@ -47,6 +47,10 @@
 // fast TCG happens to be running the timer.
 #define UPTIME_REDRAW_TICK_INTERVAL 50
 
+#define TOAST_WIDTH 320
+#define TOAST_HEIGHT 64
+#define TOAST_TICKS 300
+
 // kernel/drivers/rtc/rtc.c reads the raw RTC value - QEMU's own RTC
 // defaults to UTC, confirmed empirically (screendump'd clock matched host
 // `date -u`). Real timezone/DST handling would need the RTC's date too
@@ -135,6 +139,12 @@ void _start(void) {
     // Sentinel: no real tick count is ever this value on a fresh boot, so
     // the first loop iteration always draws the label once.
     uint64_t last_rendered_ticks = (uint64_t) -1;
+
+    // Desktop notifications (Faza II point 27): each new one is shown as
+    // a toast above the taskbar's right end for TOAST_TICKS.
+    uint32_t last_note_id = 0;
+    int toast_id = -1;
+    uint64_t toast_until = 0;
 
     for (;;) {
         if (button_poll(&launcher)) {
@@ -323,6 +333,30 @@ void _start(void) {
         // Poll at the timer's rate, not flat out: a spinning loop kept a
         // whole CPU busy (and, under SMP, kept taking the big kernel lock
         // on every syscall) for a UI that only needs ~100 checks/second.
+        gt_notification note;
+        if (gt_notify_next(last_note_id, &note)) {
+            last_note_id = note.id;
+            if (toast_id >= 0) {
+                gt_window_close(toast_id);
+            }
+            toast_id = gt_window_create_borderless(SCREEN_WIDTH - TOAST_WIDTH - 8,
+                                                   SCREEN_HEIGHT - TASKBAR_HEIGHT - TOAST_HEIGHT - 8, TOAST_WIDTH,
+                                                   TOAST_HEIGHT, 0x2B3A55);
+            if (toast_id >= 0) {
+                gt_batch_begin(toast_id);
+                gt_fill(toast_id, gt_make_rect(0, 0, TOAST_WIDTH, TOAST_HEIGHT), 0x2B3A55);
+                gt_fill(toast_id, gt_make_rect(0, 0, 4, TOAST_HEIGHT), 0x4C8DF6);
+                gt_window_draw_text_ttf(toast_id, 14, 8, 15, 0xFFFFFF, note.title);
+                gt_window_draw_text_ttf(toast_id, 14, 32, 13, 0xC8D2E0, note.body);
+                gt_batch_end(toast_id);
+                toast_until = gt_get_ticks() + TOAST_TICKS;
+            }
+        }
+        if (toast_id >= 0 && gt_get_ticks() >= toast_until) {
+            gt_window_close(toast_id);
+            toast_id = -1;
+        }
+
         gt_sleep_ticks(1);
     }
 }

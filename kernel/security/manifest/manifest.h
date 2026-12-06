@@ -18,6 +18,7 @@
 //   permission: spawn            start other programs, fork, register services
 //   permission: devices          device objects, raw port I/O, WiFi control
 //   permission: services         control the service manager
+//   permission: clipboard        read/write the system clipboard
 //   permission: files /tmp       file access, only under this path (up to 4)
 //
 // Anything unrecognized makes the whole manifest invalid - and an invalid
@@ -31,6 +32,7 @@
 #define MANIFEST_PERM_SPAWN 2
 #define MANIFEST_PERM_DEVICES 4
 #define MANIFEST_PERM_SERVICES 8
+#define MANIFEST_PERM_CLIPBOARD 16
 
 typedef struct {
     char name[MANIFEST_NAME_MAX];

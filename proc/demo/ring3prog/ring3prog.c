@@ -68,6 +68,8 @@ void _start(void) {
     int probe_log_port = gt_port_connect("log");  // ungated
     do_syscall(1, (uint64_t) "manifest_probe netport=0x", (uint64_t) (probe_net_port >= 0), 0);
     do_syscall(1, (uint64_t) "manifest_probe logport=0x", (uint64_t) (probe_log_port >= 0), 0);
+    // Faza II point 27: the clipboard needs `permission: clipboard`.
+    do_syscall(1, (uint64_t) "manifest_probe clipboard=0x", (uint64_t) (gt_syscall(139, 0, 0, 0) != (uint64_t) -1), 0);
     if (probe_net_port >= 0) {
         gt_handle_close(probe_net_port);
     }

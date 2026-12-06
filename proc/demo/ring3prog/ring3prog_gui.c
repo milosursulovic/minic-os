@@ -58,6 +58,108 @@ static gt_tree_view g_w2_tree;
 static gt_context_menu g_w2_ctx;
 
 bool run_trigger_gui(uint64_t trigger_value) {
+    if (trigger_value == 48) {
+        // Clipboard round trip + sequence numbers.
+        uint32_t seq0 = gt_clipboard_sequence();
+        uint32_t seq1 = gt_clipboard_set_text("pozdrav iz ring3");
+        char clip[64];
+        uint32_t clip_type = 0;
+        int clip_len = gt_clipboard_get(clip, sizeof(clip) - 1, &clip_type);
+        if (clip_len >= 0 && clip_len < (int) sizeof(clip)) {
+            clip[clip_len] = '\0';
+        }
+        do_syscall(1, (uint64_t) "dsk: clipboard seq advanced=0x", (uint64_t) (seq1 == seq0 + 1), 0);
+        do_syscall(1, (uint64_t) "dsk: clipboard len=0x", (uint64_t) (int64_t) clip_len, 0);
+        do_syscall(1, (uint64_t) "dsk: clipboard type=0x", clip_type, 0);
+        do_syscall(1, (uint64_t) "dsk: clipboard text:", 0, 0);
+        do_syscall(1, (uint64_t) clip, 0, 0);
+        uint32_t note = gt_notify("MiniC-OS", "Pozdrav iz ring3 aplikacije!");
+        do_syscall(1, (uint64_t) "dsk: notification id=0x", note, 0);
+
+        // Window A: a text box (clipboard shortcuts) and a drag source.
+        // Window B: a drop target. Window A's "Otvori..." opens the file
+        // dialog.
+        int a = gt_window_create(40, 60, 340, 220, 0xFFFFFF, 0x2D5A9E);
+        int b = gt_window_create(420, 60, 340, 220, 0xFFFFFF, 0x6A3D9A);
+        text_box box;
+        gt_rect drag_item = gt_make_rect(10, 60, 150, 40);
+        gt_rect open_button = gt_make_rect(180, 60, 140, 40);
+        gt_batch_begin(a);
+        gt_fill(a, gt_make_rect(0, 0, 340, 200), 0xF5F6F8);
+        text_box_init(&box, a, 10, 10, 300, 24, 0xFFFFFF, 0x101010, 0x9AA5B5, "kopiraj me");
+        gt_fill(a, drag_item, 0xF2C14E);
+        gt_text_in_box(a, drag_item.x + 10, drag_item.y, drag_item.height, 0x202020, "Prevuci me");
+        gt_fill(a, open_button, 0x3875D7);
+        gt_text_in_box(a, open_button.x + 22, open_button.y, open_button.height, 0xFFFFFF, "Otvori...");
+        gt_batch_end(a);
+        gt_batch_begin(b);
+        gt_fill(b, gt_make_rect(0, 0, 340, 200), 0xEDE7F6);
+        gt_text_in_box(b, 10, 10, 24, 0x404040, "Pusti ovde");
+        gt_batch_end(b);
+        gt_focus_window(a);
+        do_syscall(1, (uint64_t) "dsk: ready", 0, 0);
+
+        bool was_down = false;
+        for (;;) {
+            int32_t x;
+            int32_t y;
+            uint8_t mb;
+            if (gt_mouse_local(a, &x, &y, &mb)) {
+                bool down = (mb & 1) != 0;
+                bool press = gt_widget_press(a, down, was_down);
+                was_down = down;
+                if (press && gt_rect_contains(drag_item, x, y)) {
+                    const char* payload = "/ext2/hello.txt";
+                    do_syscall(1, (uint64_t) "dsk: drag started=0x",
+                               (uint64_t) gt_dnd_begin(a, GT_CLIP_FILES, payload, 15), 0);
+                } else if (press && gt_rect_contains(open_button, x, y)) {
+                    char path[GT_FD_PATH_MAX];
+                    bool chosen = gt_file_dialog(false, "/ext2/docs", path, sizeof(path));
+                    do_syscall(1, (uint64_t) "dsk: dialog chosen=0x", (uint64_t) chosen, 0);
+                    if (chosen) {
+                        do_syscall(1, (uint64_t) "dsk: dialog path:", 0, 0);
+                        do_syscall(1, (uint64_t) path, 0, 0);
+                        uint8_t content[64];
+                        int n = gt_vfs_read(path, content, sizeof(content) - 1);
+                        if (n >= 0) {
+                            content[n] = 0;
+                            do_syscall(1, (uint64_t) "dsk: dialog file content:", 0, 0);
+                            do_syscall(1, (uint64_t) content, 0, 0);
+                        }
+                    }
+                    gt_focus_window(a);
+                }
+            }
+            gt_input_event_t evt;
+            while (gt_read_event(a, &evt)) {
+                if (text_box_on_event(&box, &evt)) {
+                    do_syscall(1, (uint64_t) "dsk: textbox now:", 0, 0);
+                    do_syscall(1, (uint64_t) box.text, 0, 0);
+                }
+            }
+            while (gt_read_event(b, &evt)) {
+                if (evt.type == GT_INPUT_EVENT_DROP) {
+                    char dropped[64];
+                    uint32_t type = 0;
+                    int32_t dx = 0;
+                    int32_t dy = 0;
+                    int n = gt_dnd_take(b, dropped, sizeof(dropped) - 1, &type, &dx, &dy);
+                    if (n >= 0) {
+                        dropped[n] = '\0';
+                    }
+                    do_syscall(1, (uint64_t) "dsk: drop len=0x", (uint64_t) (int64_t) n, 0);
+                    do_syscall(1, (uint64_t) "dsk: drop type=0x", type, 0);
+                    do_syscall(1, (uint64_t) "dsk: drop at x/y=0x", ((uint64_t) (uint32_t) dx << 16) | (uint32_t) dy, 0);
+                    do_syscall(1, (uint64_t) "dsk: drop payload:", 0, 0);
+                    do_syscall(1, (uint64_t) dropped, 0, 0);
+                    do_syscall(1, (uint64_t) "dsk: second take (must fail)=0x",
+                               (uint64_t) (int64_t) gt_dnd_take(b, dropped, sizeof(dropped), &type, &dx, &dy), 0);
+                    gt_focus_window(a);
+                }
+            }
+            gt_sleep_ticks(1);
+        }
+    }
     if (trigger_value == 47) {
         // Layout arithmetic, checked against hand computation: a 400x300
         // vertical box, padding 8, spacing 4, items fixed 24 / stretch 1 /

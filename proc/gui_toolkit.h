@@ -31,6 +31,7 @@
 #include "gui_toolkit/port.h"
 #include "gui_toolkit/services.h"
 
+#include "gui_toolkit/desktop.h"
 #include "gui_toolkit/widgets/button.h"
 #include "gui_toolkit/widgets/label.h"
 #include "gui_toolkit/widgets/checkbox.h"
@@ -44,3 +45,4 @@
 #include "gui_toolkit/widgets/table.h"
 #include "gui_toolkit/widgets/tree_view.h"
 #include "gui_toolkit/widgets/menu.h"
+#include "gui_toolkit/widgets/file_dialog.h"

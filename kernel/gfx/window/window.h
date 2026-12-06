@@ -58,6 +58,9 @@ typedef struct {
     // doesn't recomposite the screen after every call - the whole batch
     // is composited once when it ends (window_batch()).
     uint32_t batch_depth;
+    // The process that created it (-1 = the kernel). Only it may take a
+    // drag & drop payload dropped onto the window, or start a drag from it.
+    int owner_process;
     bool redraw_pending;
     int32_t restore_x;
     int32_t restore_y;
@@ -99,7 +102,8 @@ bool window_focus(int id);
 typedef enum {
     INPUT_EVENT_KEY_DOWN,
     INPUT_EVENT_MOUSE_BUTTON,
-    INPUT_EVENT_MOUSE_WHEEL
+    INPUT_EVENT_MOUSE_WHEEL,
+    INPUT_EVENT_DROP  // Faza II point 27: a drag & drop landed here - read it with dnd_take()
 } input_event_type;
 
 // modifiers bit0=shift bit1=ctrl bit2=alt
