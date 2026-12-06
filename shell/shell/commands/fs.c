@@ -4,13 +4,13 @@
 #include "../../../kernel/drivers/io/io.h"
 #include "../../../kernel/drivers/keyboard/keyboard.h"
 #include "../../../kernel/lib/strings.h"
-#include "../../../kernel/fs/ata/ata.h"
+#include "../../../kernel/fs/blockdev/blockdev.h"
 #include "../../../kernel/fs/minifs/minifs.h"
 #include "../../../kernel/fs/vfs/vfs.h"
 
 void cmd_disk(void) {
     uint8_t buf[512];
-    bool ok = ata_read_sector(1, buf);
+    bool ok = blockdev_read_sector(BLOCKDEV_SYSTEM, 1, buf);
     if (!ok) {
         vga_print("disk read failed");
         serial_print("disk read failed");
@@ -30,14 +30,14 @@ void cmd_disk_write(void) {
         write_buf[i] = (uint8_t) (i & 0xFF);
         i = i + 1;
     }
-    bool wrote = ata_write_sector(100, write_buf);
+    bool wrote = blockdev_write_sector(BLOCKDEV_SYSTEM, 100, write_buf);
     if (!wrote) {
         vga_print("disk write failed");
         serial_print("disk write failed");
         return;
     }
     uint8_t read_buf[512];
-    bool read_ok = ata_read_sector(100, read_buf);
+    bool read_ok = blockdev_read_sector(BLOCKDEV_SYSTEM, 100, read_buf);
     if (!read_ok) {
         vga_print("disk write ok, readback failed");
         serial_print("disk write ok, readback failed");

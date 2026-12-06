@@ -32,6 +32,7 @@
 #define DEVICE_CATEGORY_BUS 4
 #define DEVICE_CATEGORY_USB 5
 #define DEVICE_CATEGORY_CPU 6
+#define DEVICE_CATEGORY_STORAGE 7
 
 #define DEVICE_DRIVER_NAME_MAX 32
 
@@ -40,7 +41,8 @@ typedef struct {
     char name[32];
     int category;
     // Category-specific: PCI/USB pack (vendor_id << 16 | device_id);
-    // INPUT is the IRQ number; CPU is the APIC id; BUS is 0.
+    // INPUT is the IRQ number; CPU is the APIC id; STORAGE is the size in
+    // MB; BUS is 0.
     uint32_t info;
     int parent;  // -1 = a root (bus) node
     char driver[DEVICE_DRIVER_NAME_MAX];  // "" = no driver bound

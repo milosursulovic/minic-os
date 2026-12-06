@@ -60,6 +60,9 @@ static const char* category_label(int category) {
     if (category == DEVICE_CATEGORY_CPU) {
         return " [CPU]";
     }
+    if (category == DEVICE_CATEGORY_STORAGE) {
+        return " [STORAGE]";
+    }
     return " [?]";
 }
 

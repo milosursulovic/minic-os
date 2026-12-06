@@ -41,6 +41,11 @@ if the image is attached (serial prints `ext2: mounted /ext2 read-write`
 or `ext2: no volume`). `ext2check` writes to `ext2.img`; check it from
 the host afterwards with `e2fsck -fn ext2.img` (exit 0 = clean).
 
+Add `-machine q35` to run the same three `if=ide` drives through the
+chipset's built-in AHCI controller instead of legacy IDE (kernel/fs/ahci,
+DMA) - `devices` then shows them as `SATA disk 0..2` under
+`AHCI SATA controller`. The default (i440fx) machine exercises ATA PIO.
+
 **`-drive file=disk.img,format=raw,if=ide` is required for almost everything.**
 MiniFS (`kernel/fs/minifs/minifs.c`) is backed by real ATA PIO sectors
 (`kernel/fs/ata/ata.c`), not memory - and `/system` (where most demo/shell
