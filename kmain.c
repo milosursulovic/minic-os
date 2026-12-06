@@ -174,7 +174,9 @@ void _start(void) {
     // - error_code=0x15 - into a not-present fault - error_code=0x6 -
     // silently testing the wrong thing). stack_vaddr keeps the same
     // 128KB gap every call site here already relied on.
-    spawn_process(&g_test_prog_start, &g_test_prog_end, RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR, false, NULL);
+    process_set_name(spawn_process(&g_test_prog_start, &g_test_prog_end, RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR,
+                                   false, NULL),
+                     "ring3prog");
     create_isolated_task(&proc_receiver_entry);
 
     // Real block-device dispatch (kernel/fs/blockdev) - probes for a
@@ -258,7 +260,12 @@ void _start(void) {
     service_register("helloservice", &g_hello_service_prog_start, &g_hello_service_prog_end, true);
 
     uint64_t init_load_vaddr = randomize_load_vaddr(0x80000000);
-    spawn_process(&g_init_prog_start, &g_init_prog_end, init_load_vaddr, init_load_vaddr + 0x20000, false, NULL);
+    int init_index = spawn_process(&g_init_prog_start, &g_init_prog_end, init_load_vaddr, init_load_vaddr + 0x20000,
+                                   false, NULL);
+    process_set_name(init_index, "init");
+    if (init_index >= 0) {
+        g_processes[init_index].critical = true;
+    }
 
     // Desktop shell: wallpaper + taskbar + launcher, runs forever from
     // boot (not shell-triggered like ring3prog.c's demos) - activates the
@@ -268,8 +275,12 @@ void _start(void) {
     // (kernel/syscall/syscall.c's gui_app_bounds()), so only the shell
     // itself needs to exist at boot.
     uint64_t desktop_shell_load_vaddr = randomize_load_vaddr(0x80000000);
-    spawn_process(&g_desktop_shell_prog_start, &g_desktop_shell_prog_end,
-                  desktop_shell_load_vaddr, desktop_shell_load_vaddr + 0x20000, false, NULL);
+    int desktop_index = spawn_process(&g_desktop_shell_prog_start, &g_desktop_shell_prog_end, desktop_shell_load_vaddr,
+                                      desktop_shell_load_vaddr + 0x20000, false, NULL);
+    process_set_name(desktop_index, "desktop");
+    if (desktop_index >= 0) {
+        g_processes[desktop_index].critical = true;
+    }
 
     __asm__ volatile("sti");
 

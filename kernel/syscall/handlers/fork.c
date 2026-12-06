@@ -184,6 +184,8 @@ bool syscall_fork(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
         g_processes[proc_index].cr3 = child_cr3;
         g_processes[proc_index].task_index = task_index;
         g_processes[proc_index].uid = g_processes[parent_process].uid;
+        process_set_name(proc_index, g_processes[parent_process].name);
+        g_processes[proc_index].critical = false;
         g_processes[proc_index].main_stack_vaddr = g_processes[parent_process].main_stack_vaddr;
         g_processes[proc_index].next_thread_stack_vaddr = g_processes[parent_process].next_thread_stack_vaddr;
         env_inherit(proc_index, parent_process);

@@ -23,6 +23,8 @@ extern uint8_t g_editor_prog_start;
 extern uint8_t g_editor_prog_end;
 extern uint8_t g_calculator_prog_start;
 extern uint8_t g_calculator_prog_end;
+extern uint8_t g_taskmgr_prog_start;
+extern uint8_t g_taskmgr_prog_end;
 extern uint8_t g_wifi_prog_end;
 #pragma GCC visibility pop
 
@@ -84,6 +86,11 @@ static bool gui_app_bounds(int app_id, uint8_t** start_out, uint8_t** end_out) {
         *end_out = &g_calculator_prog_end;
         return true;
     }
+    if (app_id == 8) {
+        *start_out = &g_taskmgr_prog_start;
+        *end_out = &g_taskmgr_prog_end;
+        return true;
+    }
     return false;
 }
 
@@ -99,9 +106,23 @@ int spawn_gui_app_index(int app_id) {
         return -1;
     }
     uint64_t load_vaddr = randomize_load_vaddr(BUILTIN_LOAD_BASE);
+    const char* names = "terminal|files|settings|devices|services|wifi|editor|calculator|taskmgr";
+    char name[PROCESS_NAME_MAX];
+    int field = 0;
+    int n = 0;
+    for (const char* c = names; *c != '\0'; c++) {
+        if (*c == '|') {
+            field++;
+        } else if (field == app_id && n < PROCESS_NAME_MAX - 1) {
+            name[n++] = *c;
+        }
+    }
+    name[n] = '\0';
     // 512KB between image and stack: the Faza II framework apps (TrueType
     // widgets, dialogs) outgrow the 128KB the first apps fit in.
-    return spawn_process(start, end, load_vaddr, load_vaddr + 0x80000, false, NULL);
+    int index = spawn_process(start, end, load_vaddr, load_vaddr + 0x80000, false, NULL);
+    process_set_name(index, name);
+    return index;
 }
 
 bool syscall_system(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {

@@ -266,6 +266,30 @@ static bool clone_cow_pass(uint64_t parent_pml4_phys, uint64_t child_pml4_phys) 
 // those are the shared kernel/heap sub-tables. Caller must not still be
 // running on this address space (or its own kernel stack, which this
 // doesn't touch).
+uint32_t count_private_pages(uint64_t pml4_phys) {
+    uint64_t* pml4 = (uint64_t*) pml4_phys;
+    uint64_t* pdpt = (uint64_t*) (pml4[0] & ~((uint64_t) 0xFFF));
+    uint32_t pages = 0;
+    for (uint32_t i3 = 2; i3 < 512; i3++) {  // same range free_address_space() owns
+        if ((pdpt[i3] & 1) == 0) {
+            continue;
+        }
+        uint64_t* pd = (uint64_t*) (pdpt[i3] & ~((uint64_t) 0xFFF));
+        for (uint32_t i2 = 0; i2 < 512; i2++) {
+            if ((pd[i2] & 1) == 0) {
+                continue;
+            }
+            uint64_t* pt = (uint64_t*) (pd[i2] & ~((uint64_t) 0xFFF));
+            for (uint32_t i1 = 0; i1 < 512; i1++) {
+                if ((pt[i1] & 1) != 0) {
+                    pages++;
+                }
+            }
+        }
+    }
+    return pages;
+}
+
 void free_address_space(uint64_t pml4_phys) {
     uint64_t* pml4 = (uint64_t*) pml4_phys;
     uint64_t* pdpt = (uint64_t*) (pml4[0] & ~((uint64_t) 0xFFF));

@@ -4,6 +4,7 @@
 #include "../../mm/paging/paging.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/process.h"
+#include "../../isr/isr.h"
 
 // Save/restore IF - same established pattern proc/process.c's
 // spawn_process() and kernel/syscall/handlers/fork.c's syscall_fork()
@@ -203,13 +204,22 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     }
     if (num == 132) {
         // cpu_info(field): 0 = CPUs online, 1 = the CPU this call runs
-        // on, 2 = mask of online CPUs.
+        // on, 2 = mask of online CPUs, 3 = timer ticks taken by all CPUs
+        // together (the BSP's PIT ticks plus every AP's LAPIC ticks) -
+        // the denominator for a process's share of CPU time, since
+        // ticks_run is charged from the same ticks.
         if (a1 == 0) {
             *result = (uint64_t) g_cpu_count;
         } else if (a1 == 1) {
             *result = (uint64_t) cpu_index();
         } else if (a1 == 2) {
             *result = g_online_cpu_mask;
+        } else if (a1 == 3) {
+            uint64_t total = g_tick_count;
+            for (int c = 1; c < g_cpu_count; c++) {
+                total += g_cpus[c].timer_ticks;
+            }
+            *result = total;
         } else {
             *result = (uint64_t) -1;
         }

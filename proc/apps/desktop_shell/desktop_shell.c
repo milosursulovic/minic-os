@@ -29,7 +29,7 @@
 // small explicitly-scoped dropdown, not a full window-manager menu.
 #define POPUP_WIDTH 100
 #define POPUP_ITEM_HEIGHT 18
-#define POPUP_ITEM_COUNT 8
+#define POPUP_ITEM_COUNT 9
 #define POPUP_HEIGHT (POPUP_ITEM_HEIGHT * POPUP_ITEM_COUNT)
 #define POPUP_X 4
 #define POPUP_Y (SCREEN_HEIGHT - TASKBAR_HEIGHT - POPUP_HEIGHT)
@@ -131,7 +131,7 @@ void _start(void) {
     // of string pointers needs 64-bit absolute relocations the ELF32
     // build container can't represent.
     char* popup_labels[POPUP_ITEM_COUNT] = {
-        "TERMINAL", "FILES", "SETTINGS", "DEVICES", "SERVICES", "WIFI", "EDITOR", "CALCULATOR",
+        "TERMINAL", "FILES", "SETTINGS", "DEVICES", "SERVICES", "WIFI", "EDITOR", "CALCULATOR", "TASKS",
     };
     // Single-instance apps - no window-focus/bring-to-front concept
     // exists yet, so re-selecting one that is still running is a
@@ -139,7 +139,7 @@ void _start(void) {
     // its process has exited (window closed), the menu starts it again.
     // Tracked by pid, which the kernel never reuses. The editor and the
     // calculator are multi-instance.
-    const bool popup_single[POPUP_ITEM_COUNT] = {true, true, true, true, true, true, false, false};
+    const bool popup_single[POPUP_ITEM_COUNT] = {true, true, true, true, true, true, false, false, true};
     button popup_items[POPUP_ITEM_COUNT];
     int app_pid[POPUP_ITEM_COUNT];
     for (int i = 0; i < POPUP_ITEM_COUNT; i++) {

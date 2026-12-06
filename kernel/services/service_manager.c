@@ -91,6 +91,7 @@ static int service_spawn(int slot) {
         }
     }
     if (proc_index >= 0) {
+        process_set_name(proc_index, g_services[slot].name);
         g_services[slot].process_index = proc_index;
         g_services[slot].running = true;
     }

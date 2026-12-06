@@ -13,6 +13,7 @@
 // 6 plus real headroom (not another exact-fit) for the shell's own
 // "spawn"/"install" demo commands.
 #define MAX_PROCESSES 16
+#define PROCESS_NAME_MAX 16
 
 // Per-process environment (Faza I point 3) - a small fixed table of
 // KEY=VALUE strings, copied parent -> child at spawn_process()/fork().
@@ -32,6 +33,10 @@ typedef struct {
     // which a later process takes over once this one exits. "Is the
     // process I started still running?" must ask by pid.
     uint32_t pid;
+    char name[PROCESS_NAME_MAX];  // what Task Manager shows; set by whoever spawned it
+    // init and the desktop shell: process_kill (syscall 147) refuses
+    // them - ending either takes the whole session down with it.
+    bool critical;
     uint64_t cr3;
     int task_index;
     // Defaults to 0 (root) for every process - see kernel/syscall/syscall.c
@@ -57,6 +62,10 @@ extern int g_process_count;
 uint32_t process_next_pid(void);
 // True while a process with this pid exists.
 bool process_pid_alive(uint32_t pid);
+// The slot of the running process with this pid, or -1.
+int process_index_of_pid(uint32_t pid);
+// Sets a process's display name (truncated to PROCESS_NAME_MAX - 1).
+void process_set_name(int process_index, const char* name);
 
 void process_entry_trampoline(void);
 // sandboxed: Faza I point 14, item 17 - true atomically grants the new

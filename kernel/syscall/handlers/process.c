@@ -8,6 +8,7 @@
 #include "../../mm/paging/paging.h"
 #include "../../lib/rand.h"
 #include "../../security/exec_sign/exec_sign.h"
+#include "../../services/service_manager.h"
 
 #pragma GCC visibility push(hidden)
 extern uint8_t g_hello_service_prog_start;
@@ -63,7 +64,113 @@ static bool builtin_program_bounds(int index, uint8_t** start_out, uint8_t** end
     return false;
 }
 
+// Syscall 146's output - mirrored by proc/gui_toolkit/process.h's
+// gt_process_info.
+typedef struct __attribute__((packed)) {
+    uint32_t pid;
+    uint8_t uid;
+    uint8_t state;      // 0 running on a CPU now, 1 ready, 2 waiting (every thread blocked)
+    uint8_t sandboxed;  // runs under a sandbox policy (loaded from disk)
+    uint8_t critical;   // init / desktop: process_kill refuses
+    uint8_t service;    // owned by the service manager
+    uint8_t reserved;
+    uint16_t threads;
+    uint32_t pages;     // resident 4KB pages of its own (count_private_pages)
+    uint64_t cpu_ticks; // timer ticks charged to its threads, all CPUs
+    char name[PROCESS_NAME_MAX];
+} process_info_out;
+
+static bool process_is_sandboxed(int process_index) {
+    for (int h = 0; h < HANDLES_PER_PROCESS; h++) {
+        handle* hd = &g_handle_tables[process_index][h];
+        if (hd->used && g_objects[hd->object_index].type == OBJ_SANDBOX) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Syscall 146: 1 with *out filled if process slot `slot` is in use, 0 if
+// it's free, -1 past the last slot (so a caller can walk 0, 1, 2, ...).
+static uint64_t process_info(int slot, process_info_out* out) {
+    if (slot < 0 || slot >= MAX_PROCESSES) {
+        return (uint64_t) -1;
+    }
+    process* p = &g_processes[slot];
+    if (slot >= g_process_count || !p->used) {
+        return 0;
+    }
+    out->pid = p->pid;
+    out->uid = p->uid;
+    out->sandboxed = process_is_sandboxed(slot) ? 1 : 0;
+    out->critical = p->critical ? 1 : 0;
+    out->service = service_owns_process(slot) ? 1 : 0;
+    out->reserved = 0;
+    out->pages = count_private_pages(p->cr3);
+    uint16_t threads = 0;
+    uint64_t ticks = 0;
+    bool running = false;
+    bool runnable = false;
+    for (int t = 0; t < g_task_count; t++) {
+        task* k = &g_tasks[t];
+        if (!k->used || k->process_index != slot) {
+            continue;
+        }
+        threads++;
+        ticks += k->ticks_run;
+        running = running || k->on_cpu >= 0;
+        runnable = runnable || !k->blocked;
+    }
+    out->threads = threads;
+    out->cpu_ticks = ticks;
+    out->state = running ? 0 : (runnable ? 1 : 2);
+    int i = 0;
+    while (i < PROCESS_NAME_MAX - 1 && p->name[i] != '\0') {
+        out->name[i] = p->name[i];
+        i++;
+    }
+    while (i < PROCESS_NAME_MAX) {
+        out->name[i++] = '\0';
+    }
+    return 1;
+}
+
+// Syscall 147: ends the process with this pid. 0 on success; -1 no such
+// process, -2 critical (init/desktop), -3 a service (stop it through the
+// service manager, which would otherwise restart it or later act on a
+// reused slot), -4 another user's process (only root may), -5 the
+// caller itself (that's process_exit, syscall 12).
+static uint64_t process_kill(uint32_t pid) {
+    int caller = g_tasks[g_current_task].process_index;
+    int target = process_index_of_pid(pid);
+    if (target < 0) {
+        return (uint64_t) -1;
+    }
+    if (g_processes[target].critical) {
+        return (uint64_t) -2;
+    }
+    if (service_owns_process(target)) {
+        return (uint64_t) -3;
+    }
+    if (caller >= 0 && g_processes[caller].uid != 0 && g_processes[caller].uid != g_processes[target].uid) {
+        return (uint64_t) -4;
+    }
+    if (target == caller) {
+        return (uint64_t) -5;
+    }
+    process_terminate(target);
+    return 0;
+}
+
 bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
+    if (num == 146) {
+        *result = process_info((int) a1, (process_info_out*) a2);
+        return true;
+    }
+    if (num == 147) {
+        *result = process_kill((uint32_t) a1);
+        return true;
+    }
     if (num == 3) {
         int caller_process = g_tasks[g_current_task].process_index;
         if (caller_process < 0) {
@@ -156,6 +263,7 @@ bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
             *result = (uint64_t) -1;
             return true;
         }
+        process_set_name(proc_index, (int) a1 == 0 ? "hello_service" : "registered");
         *result = (uint64_t) g_processes[proc_index].task_index;
         return true;
     }

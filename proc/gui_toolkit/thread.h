@@ -64,3 +64,9 @@ static __attribute__((unused)) int gt_cpu_count(void) {
 static __attribute__((unused)) int gt_current_cpu(void) {
     return (int) gt_syscall(132, 1, 0, 0);
 }
+
+// Timer ticks taken by all CPUs together since boot - a process's
+// cpu_ticks delta over this delta is its share of the whole machine.
+static __attribute__((unused)) uint64_t gt_cpu_total_ticks(void) {
+    return gt_syscall(132, 3, 0, 0);
+}

@@ -65,3 +65,42 @@ static __attribute__((unused)) bool gt_env_unset(const char* key) {
 static __attribute__((unused)) int gt_env_entry(int index, char* out, uint32_t out_len) {
     return (int) gt_syscall(110, (uint64_t) index, (uint64_t) out, out_len);
 }
+
+// One process as Task Manager sees it (syscall 146) - mirrors
+// kernel/syscall/handlers/process.c's process_info_out field for field.
+#define GT_PROCESS_NAME_MAX 16
+#define GT_PROCESS_RUNNING 0
+#define GT_PROCESS_READY 1
+#define GT_PROCESS_WAITING 2
+
+typedef struct __attribute__((packed)) {
+    uint32_t pid;
+    uint8_t uid;
+    uint8_t state;      // GT_PROCESS_*
+    uint8_t sandboxed;
+    uint8_t critical;   // init / desktop: gt_process_kill refuses
+    uint8_t service;    // owned by the service manager
+    uint8_t reserved;
+    uint16_t threads;
+    uint32_t pages;     // resident 4KB pages of its own
+    uint64_t cpu_ticks; // timer ticks its threads ran, all CPUs
+    char name[GT_PROCESS_NAME_MAX];
+} gt_process_info;
+
+// Process table slot `slot`: 1 = in use (*out filled), 0 = free slot,
+// -1 = past the last slot.
+static __attribute__((unused)) int gt_process_info_at(int slot, gt_process_info* out) {
+    return (int) (int64_t) gt_syscall(146, (uint64_t) slot, (uint64_t) out, 0);
+}
+
+#define GT_KILL_OK 0
+#define GT_KILL_NO_PROCESS (-1)
+#define GT_KILL_CRITICAL (-2)
+#define GT_KILL_SERVICE (-3)
+#define GT_KILL_NOT_PERMITTED (-4)
+#define GT_KILL_SELF (-5)
+
+// Ends the process with this pid - a GT_KILL_* result.
+static __attribute__((unused)) int gt_process_kill(uint32_t pid) {
+    return (int) (int64_t) gt_syscall(147, (uint64_t) pid, 0, 0);
+}

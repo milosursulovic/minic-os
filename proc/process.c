@@ -31,15 +31,32 @@ uint32_t process_next_pid(void) {
     return pid;
 }
 
-bool process_pid_alive(uint32_t pid) {
+int process_index_of_pid(uint32_t pid) {
     int p = 0;
     while (p < g_process_count) {
         if (g_processes[p].used && g_processes[p].pid == pid) {
-            return true;
+            return p;
         }
         p = p + 1;
     }
-    return false;
+    return -1;
+}
+
+bool process_pid_alive(uint32_t pid) {
+    return process_index_of_pid(pid) >= 0;
+}
+
+void process_set_name(int process_index, const char* name) {
+    if (process_index < 0 || process_index >= MAX_PROCESSES) {
+        return;
+    }
+    char* out = g_processes[process_index].name;
+    int i = 0;
+    while (i < PROCESS_NAME_MAX - 1 && name[i] != '\0') {
+        out[i] = name[i];
+        i = i + 1;
+    }
+    out[i] = '\0';
 }
 
 // Save/restore IF - same established pattern kernel/mm/frames/frames.c's
@@ -160,6 +177,8 @@ int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr,
     }
     g_processes[proc_index].used = true;
     g_processes[proc_index].pid = process_next_pid();
+    g_processes[proc_index].name[0] = '\0';
+    g_processes[proc_index].critical = false;
     g_processes[proc_index].cr3 = cr3;
     g_processes[proc_index].task_index = task_index;
     g_processes[proc_index].uid = 0;
@@ -238,6 +257,13 @@ int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stac
     if (n < 0) {
         return -1;
     }
+    // Named after the file: "/system/testprog.bin" -> "testprog.bin".
+    const char* base = path;
+    for (const char* c = path; *c != '\0'; c++) {
+        if (*c == '/') {
+            base = c + 1;
+        }
+    }
     const uint8_t* payload;
     uint32_t payload_len;
     const uint8_t* manifest_text;
@@ -252,9 +278,14 @@ int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stac
         if (!manifest_parse(manifest_text, manifest_len, &manifest)) {
             return -1;
         }
-        return spawn_process((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr, stack_vaddr, true, &manifest);
+        int index = spawn_process((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr, stack_vaddr, true,
+                                  &manifest);
+        process_set_name(index, base);
+        return index;
     }
-    return spawn_process((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr, stack_vaddr, true, NULL);
+    int index = spawn_process((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr, stack_vaddr, true, NULL);
+    process_set_name(index, base);
+    return index;
 }
 
 void process_terminate(int process_index) {

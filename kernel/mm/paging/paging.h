@@ -30,6 +30,10 @@ uint64_t clone_address_space(void);
 // failure partway through (out of frames for a new intermediate table).
 bool clone_address_space_cow(uint64_t parent_pml4_phys, uint64_t child_pml4_phys);
 void free_address_space(uint64_t pml4_phys);
+// Present 4KB pages in a process's own part of its address space (2GB
+// and up - below that is the shared identity map). COW-shared pages
+// count for every process mapping them.
+uint32_t count_private_pages(uint64_t pml4_phys);
 void load_cr3(uint64_t phys);
 void set_tss_rsp0(uint64_t rsp0);
 
