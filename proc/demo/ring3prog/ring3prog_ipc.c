@@ -357,6 +357,74 @@ bool run_trigger_ipc(u64 trigger_value) {
 
         do_syscall(1, (u64) "aio: close queue ok=0x", (u64) gt_handle_close(cq), 0);
         do_syscall(1, (u64) "aio: poll after close=0x", (u64) (i64) gt_cq_poll(cq, &c), 0);
+    } else if (trigger_value == 45) {
+        // trigger 45 (ring3services): the init-started system services
+        // over named ports (proc/ipc/port/port.h, Faza I point 11).
+        int before = gt_log_count();
+        int seq = gt_log("ring3services: hello log");
+        int after = gt_log_count();
+        char line[LOG_LINE_MAX + 16];
+        int line_len = gt_log_read((u32) seq, line, sizeof(line) - 1);
+        if (line_len < 0) {
+            line_len = 0;
+        }
+        line[line_len] = '\0';
+        do_syscall(1, (u64) "svc: log count before=0x", (u64) (i64) before, 0);
+        do_syscall(1, (u64) "svc: log write seq=0x", (u64) (i64) seq, 0);
+        do_syscall(1, (u64) "svc: log count after=0x", (u64) (i64) after, 0);
+        do_syscall(1, (u64) "svc: log readback:", 0, 0);
+        gt_debug_print(line, 0);
+
+        u8 h = 0, mi = 0, s = 0, d = 0, mo = 0;
+        u16 y = 0;
+        bool time_ok = gt_get_time(&h, &mi, &s);
+        bool date_ok = gt_get_date(&d, &mo, &y);
+        do_syscall(1, (u64) "svc: time ok=0x", (u64) time_ok, 0);
+        do_syscall(1, (u64) "svc: hh:mm:ss=0x", ((u64) h << 16) | ((u64) mi << 8) | s, 0);
+        do_syscall(1, (u64) "svc: date ok=0x", (u64) date_ok, 0);
+        do_syscall(1, (u64) "svc: yyyy/mm/dd=0x", ((u64) y << 16) | ((u64) mo << 8) | d, 0);
+        int time_port = gt_port_connect("time");
+        u8 op = TIME_OP_UPTIME;
+        u64 up1 = 0, up2 = 0;
+        int up_len = gt_port_call(time_port, &op, 1, &up1, sizeof(up1));
+        gt_sleep_ticks(10);
+        gt_port_call(time_port, &op, 1, &up2, sizeof(up2));
+        do_syscall(1, (u64) "svc: uptime reply len=0x", (u64) (i64) up_len, 0);
+        do_syscall(1, (u64) "svc: uptime advanced=0x", (u64) (up2 > up1), 0);
+        gt_handle_close(time_port);
+
+        // Raw calls so the reply's from_cache flag is visible.
+        int net_port = gt_port_connect("net");
+        do_syscall(1, (u64) "svc: net connect ok=0x", (u64) (net_port >= 0), 0);
+        const char* host = "example.com";
+        u8 req[1 + NET_HOSTNAME_MAX];
+        req[0] = NET_OP_RESOLVE;
+        u32 hn = 0;
+        while (host[hn] != '\0') {
+            req[1 + hn] = (u8) host[hn];
+            hn = hn + 1;
+        }
+        gt_resolve_reply r1;
+        gt_resolve_reply r2;
+        r1.ok = 0;
+        r2.ok = 0;
+        gt_port_call(net_port, req, 1 + hn, &r1, sizeof(r1));
+        gt_port_call(net_port, req, 1 + hn, &r2, sizeof(r2));
+        u32 ip1 = r1.ip;
+        u32 ip2 = r2.ip;
+        do_syscall(1, (u64) "svc: resolve#1 ok=0x", (u64) r1.ok, 0);
+        do_syscall(1, (u64) "svc: resolve#1 from_cache=0x", (u64) r1.from_cache, 0);
+        do_syscall(1, (u64) "svc: resolve#1 ip=0x", (u64) ip1, 0);
+        do_syscall(1, (u64) "svc: resolve#2 from_cache=0x", (u64) r2.from_cache, 0);
+        do_syscall(1, (u64) "svc: same ip=0x", (u64) (ip1 == ip2 && ip1 != 0), 0);
+        gt_handle_close(net_port);
+        u32 bad_ip = 0;
+        do_syscall(1, (u64) "svc: resolve bad..name ok=0x", (u64) gt_dns_resolve("bad..name", &bad_ip), 0);
+
+        // Only service-manager-run processes may claim a name.
+        int stolen = gt_port_create("log2", 0);
+        do_syscall(1, (u64) "svc: port_create from app=0x", (u64) (i64) stolen, 0);
+        do_syscall(1, (u64) "svc: connect nosuch=0x", (u64) (i64) gt_port_connect("nosuch"), 0);
     } else {
         return false;
     }

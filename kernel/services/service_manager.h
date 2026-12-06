@@ -13,11 +13,10 @@
 // where checking a real exit is just `!g_processes[i].used`, the exact
 // flag process_exit() itself clears.
 //
-// "stop" is scoped honestly: this kernel has no way to forcibly
-// terminate another process from outside (only self-exit via syscall 12
-// exists) - real preemptive cross-process kill is a separate, bigger
-// feature. stop means "don't respawn the next time this exits", not a
-// fake instant kill that doesn't actually exist yet.
+// stop/kill really end the process (proc/process.h's process_terminate):
+// stop also disables auto-restart; kill leaves it on, which is exactly a
+// crash from the service manager's point of view - the worker below
+// brings it back.
 #define SERVICE_SLOTS 8
 
 typedef struct {
@@ -29,6 +28,8 @@ typedef struct {
     bool running;
     int process_index;   // valid only while running
     u32 restart_count;   // real, observable - bumped only on a genuine respawn
+    u16 io_port_lo;      // nonzero: granted [lo, hi] as handle 1 on every (re)spawn
+    u16 io_port_hi;
 } service_entry;
 
 extern service_entry g_services[SERVICE_SLOTS];
@@ -36,8 +37,17 @@ extern service_entry g_services[SERVICE_SLOTS];
 // Adds a named definition, not yet running - matches real service
 // managers (registered != started).
 int service_register(const char* name, u8* image_start, u8* image_end, bool auto_restart);
+// A service that drives a device directly (the time service owns the
+// CMOS RTC ports) gets that port range as handle 1 every time it runs.
+bool service_set_io_ports(const char* name, u16 lo, u16 hi);
 bool service_start(const char* name);
-// Real, honest "don't bring it back" - see the file comment above.
+// Terminates the running process but keeps auto-restart - a real crash
+// as far as the restart logic can tell.
+bool service_kill(const char* name);
+// True if process_index is a currently running service - only those may
+// create named ports (proc/ipc/port/port.h).
+bool service_owns_process(int process_index);
+// Terminates it and disables auto-restart.
 bool service_stop(const char* name);
 bool service_restart(const char* name);
 bool service_get_status(const char* name, bool* running_out, u32* restart_count_out, int* process_index_out);

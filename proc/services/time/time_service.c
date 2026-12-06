@@ -1,20 +1,17 @@
-// Real ring3 driver isolation proof of concept (Faza I point 14, item
-// 14): the CMOS RTC's actual port I/O now happens from HERE, in ring3,
-// through the capability-gated syscall 99 (proc/gui_toolkit/port_io.h) -
-// not from kernel code. Reimplements kernel/drivers/rtc/rtc.c's own
-// BCD/12-24h conversion logic verbatim; that kernel-side copy stays
-// exactly as it is, used only for the kernel's own tiny, early-boot,
-// unavoidable need (kernel/lib/rand.c's ASLR seed, which runs before any
-// ring3 process could exist) - an explicit, documented exception, not a
-// silent contradiction of "isolation".
+// The "time" service (Faza I point 11) - wall clock + uptime for any
+// process, over the named port "time" (proc/gui_toolkit/services.h has
+// the protocol and the gt_get_time()/gt_get_date() clients). Grew out of
+// the ring3 RTC driver (Faza I point 14, item 14): the CMOS port I/O
+// still happens here in ring3, through the capability-gated syscall 99,
+// and kernel/drivers/rtc/rtc.c stays only for the kernel's early-boot
+// ASLR seed. What changed is reach: the driver used to answer exactly one
+// client (desktop_shell) over two channels kmain.c hand-wired at boot;
+// as a service-manager-run service it answers anyone, and a crash just
+// means the service manager starts it again.
 //
-// Fixed, documented handle layout - granted by kmain.c at spawn time,
-// before any preemption is possible (same no-yield-yet boot window
-// spawn_process()'s own handle-0-self wiring already relies on):
-//   handle 0 = self (spawn_process()'s own default)
-//   handle 1 = OBJ_IO_PORT_RANGE capability, ports 0x70-0x71 only
-//   handle 2 = request channel (RIGHT_RECEIVE) - a 1-byte op code, 0=time/1=date
-//   handle 3 = response channel (RIGHT_SEND) - an rtc_response struct
+// Handle layout: 0 = self, 1 = OBJ_IO_PORT_RANGE for ports 0x70-0x71,
+// granted by the service manager on every (re)spawn
+// (service_set_io_ports in kmain.c).
 //
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
@@ -23,8 +20,6 @@
 #include "../../gui_toolkit.h"
 
 #define IO_HANDLE 1
-#define REQUEST_CHANNEL_HANDLE 2
-#define RESPONSE_CHANNEL_HANDLE 3
 
 #define CMOS_INDEX_PORT 0x70
 #define CMOS_DATA_PORT 0x71
@@ -40,13 +35,6 @@
 #define STATUS_B_BINARY_MODE 0x04
 #define STATUS_B_24_HOUR_MODE 0x02
 #define HOUR_PM_BIT 0x80
-
-typedef struct {
-    bool is_date;
-    u8 v1;   // hour or day
-    u8 v2;   // minute or month
-    u16 v3;  // second or year
-} rtc_response;
 
 static u8 cmos_read(u8 reg) {
     gt_port_outb(IO_HANDLE, CMOS_INDEX_PORT, reg);
@@ -120,27 +108,40 @@ static void read_date(u8* day, u8* month, u16* year) {
 
 __attribute__((section(".text.start")))
 void _start(void) {
+    int port = gt_port_create("time", 0);
+    if (port < 0) {
+        gt_syscall(12, 0, 0, 0);  // couldn't claim the name - exit, the service manager decides
+    }
     for (;;) {
-        u8 op;
-        gt_channel_receive_msg(REQUEST_CHANNEL_HANDLE, &op, 1);
-
-        rtc_response resp;
-        if (op == 0) {
+        u8 request[GT_PORT_MSG_MAX];
+        u32 call_id;
+        int client;
+        int n = gt_port_receive(port, request, sizeof(request), &call_id, &client);
+        if (n < 1) {
+            continue;
+        }
+        if (request[0] == TIME_OP_TIME) {
             u8 hour, minute, second;
             read_time(&hour, &minute, &second);
-            resp.is_date = false;
-            resp.v1 = hour;
-            resp.v2 = minute;
-            resp.v3 = second;
-        } else {
+            gt_time_reply r;
+            r.hour = hour;
+            r.minute = minute;
+            r.second = second;
+            gt_port_reply(port, call_id, &r, sizeof(r));
+        } else if (request[0] == TIME_OP_DATE) {
             u8 day, month;
             u16 year;
             read_date(&day, &month, &year);
-            resp.is_date = true;
-            resp.v1 = day;
-            resp.v2 = month;
-            resp.v3 = year;
+            gt_date_reply r;
+            r.day = day;
+            r.month = month;
+            r.year = year;
+            gt_port_reply(port, call_id, &r, sizeof(r));
+        } else if (request[0] == TIME_OP_UPTIME) {
+            u64 ticks = gt_get_ticks();
+            gt_port_reply(port, call_id, &ticks, sizeof(ticks));
+        } else {
+            gt_port_reply(port, call_id, NULL, 0);  // unknown op: empty reply
         }
-        gt_channel_send_msg(RESPONSE_CHANNEL_HANDLE, &resp, sizeof(resp));
     }
 }

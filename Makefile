@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/drivers/rtc_driver/rtc_driver.c' -not -path './proc/apps/desktop_shell/desktop_shell.c' -not -path './proc/apps/terminal/terminal.c' -not -path './proc/apps/file_manager/file_manager.c' -not -path './proc/apps/settings/settings.c' -not -path './proc/apps/device_manager/device_manager.c' -not -path './proc/apps/service_manager/service_manager.c' -not -path './proc/apps/wifi/wifi.c' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/services/*' -not -path './proc/apps/desktop_shell/desktop_shell.c' -not -path './proc/apps/terminal/terminal.c' -not -path './proc/apps/file_manager/file_manager.c' -not -path './proc/apps/settings/settings.c' -not -path './proc/apps/device_manager/device_manager.c' -not -path './proc/apps/service_manager/service_manager.c' -not -path './proc/apps/wifi/wifi.c' -not -path './.claude/*' -not -path './tools/*'))
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 
 .PHONY: all run iso disk clean sign_exec
@@ -156,15 +156,6 @@ $(BUILD_DIR)/proc/demo/hello_service/hello_service.bin: proc/demo/hello_service/
 
 -include $(BUILD_DIR)/proc/demo/hello_service/hello_service.d
 
-$(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver.bin: proc/drivers/rtc_driver/rtc_driver.c proc/ring3.ld
-	@mkdir -p $(BUILD_DIR)/proc/drivers/rtc_driver
-	$(CC) $(CFLAGS) -MMD -MP -MT $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver.bin -MF $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver.d -S -o $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver.gen.s proc/drivers/rtc_driver/rtc_driver.c
-	{ echo ".code64"; cat $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver_linked.elf $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver_raw.o
-	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents \
-		$(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver_linked.elf $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver.bin
-
--include $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver.d
 
 # The desktop shell - same shape again, auto-spawned by kmain.c alongside
 # init (not shell-triggered like ring3prog.c's demos).
@@ -268,10 +259,6 @@ $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o: proc/demo/hello_servi
 	@mkdir -p $(BUILD_DIR)/proc/demo/hello_service
 	cd proc/demo/hello_service && $(AS) --32 hello_service_blob.s -o ../../../$@
 
-$(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver_blob.o: proc/drivers/rtc_driver/rtc_driver_blob.s $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver.bin
-	@mkdir -p $(BUILD_DIR)/proc/drivers/rtc_driver
-	cd proc/drivers/rtc_driver && $(AS) --32 rtc_driver_blob.s -o ../../../$@
-
 $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_blob.o: proc/apps/desktop_shell/desktop_shell_blob.s $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell.bin
 	@mkdir -p $(BUILD_DIR)/proc/apps/desktop_shell
 	cd proc/apps/desktop_shell && $(AS) --32 desktop_shell_blob.s -o ../../../$@
@@ -330,8 +317,31 @@ $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o: kernel/net/rtw89/rtw89_fw_blob.s 
 	@mkdir -p $(BUILD_DIR)/kernel/net/rtw89
 	cd kernel/net/rtw89 && $(AS) --32 rtw89_fw_blob.s -o ../../../$@
 
-kernel.elf: $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver_blob.o $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_blob.o $(BUILD_DIR)/proc/apps/terminal/terminal_blob.o $(BUILD_DIR)/proc/apps/file_manager/file_manager_blob.o $(BUILD_DIR)/proc/apps/settings/settings_blob.o $(BUILD_DIR)/proc/apps/device_manager/device_manager_blob.o $(BUILD_DIR)/proc/apps/service_manager/service_manager_blob.o $(BUILD_DIR)/proc/apps/wifi/wifi_blob.o $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
-	$(LD) -m elf_i386 -T kernel/boot/linker.ld -o $@ $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(BUILD_DIR)/proc/drivers/rtc_driver/rtc_driver_blob.o $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_blob.o $(BUILD_DIR)/proc/apps/terminal/terminal_blob.o $(BUILD_DIR)/proc/apps/file_manager/file_manager_blob.o $(BUILD_DIR)/proc/apps/settings/settings_blob.o $(BUILD_DIR)/proc/apps/device_manager/device_manager_blob.o $(BUILD_DIR)/proc/apps/service_manager/service_manager_blob.o $(BUILD_DIR)/proc/apps/wifi/wifi_blob.o $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
+# Faza I point 11: the system services (proc/services/<name>/
+# <name>_service.c) - each one the same standalone link + flat blob +
+# .incbin wrapper as every program above, generated from one template
+# instead of another copy of the same nine lines per service.
+SERVICE_NAMES := log time net
+
+define SERVICE_RULES
+$(BUILD_DIR)/proc/services/$(1)/$(1)_service.bin: proc/services/$(1)/$(1)_service.c proc/gui_toolkit.h proc/ring3.ld
+	@mkdir -p $(BUILD_DIR)/proc/services/$(1)
+	$(CC) $(CFLAGS) -MMD -MP -MT $$@ -MF $(BUILD_DIR)/proc/services/$(1)/$(1)_service.d -S -o $(BUILD_DIR)/proc/services/$(1)/$(1)_service.gen.s $$<
+	{ echo ".code64"; cat $(BUILD_DIR)/proc/services/$(1)/$(1)_service.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/services/$(1)/$(1)_service_raw.o
+	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/services/$(1)/$(1)_service_linked.elf $(BUILD_DIR)/proc/services/$(1)/$(1)_service_raw.o
+	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents $(BUILD_DIR)/proc/services/$(1)/$(1)_service_linked.elf $$@
+
+$(BUILD_DIR)/proc/services/$(1)/$(1)_service_blob.o: proc/services/$(1)/$(1)_service_blob.s $(BUILD_DIR)/proc/services/$(1)/$(1)_service.bin
+	cd proc/services/$(1) && $(AS) --32 $(1)_service_blob.s -o ../../../$$@
+
+-include $(BUILD_DIR)/proc/services/$(1)/$(1)_service.d
+endef
+
+$(foreach s,$(SERVICE_NAMES),$(eval $(call SERVICE_RULES,$(s))))
+SERVICE_BLOBS := $(foreach s,$(SERVICE_NAMES),$(BUILD_DIR)/proc/services/$(s)/$(s)_service_blob.o)
+
+kernel.elf: $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(SERVICE_BLOBS) $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_blob.o $(BUILD_DIR)/proc/apps/terminal/terminal_blob.o $(BUILD_DIR)/proc/apps/file_manager/file_manager_blob.o $(BUILD_DIR)/proc/apps/settings/settings_blob.o $(BUILD_DIR)/proc/apps/device_manager/device_manager_blob.o $(BUILD_DIR)/proc/apps/service_manager/service_manager_blob.o $(BUILD_DIR)/proc/apps/wifi/wifi_blob.o $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
+	$(LD) -m elf_i386 -T kernel/boot/linker.ld -o $@ $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(SERVICE_BLOBS) $(BUILD_DIR)/proc/apps/desktop_shell/desktop_shell_blob.o $(BUILD_DIR)/proc/apps/terminal/terminal_blob.o $(BUILD_DIR)/proc/apps/file_manager/file_manager_blob.o $(BUILD_DIR)/proc/apps/settings/settings_blob.o $(BUILD_DIR)/proc/apps/device_manager/device_manager_blob.o $(BUILD_DIR)/proc/apps/service_manager/service_manager_blob.o $(BUILD_DIR)/proc/apps/wifi/wifi_blob.o $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
 	@echo "built kernel.elf"
 
 disk.img:

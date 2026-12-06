@@ -96,34 +96,18 @@ static __attribute__((unused)) int gt_socket_recvfrom(int handle, u8* buf, u32 m
     return n;
 }
 
-// Real A-record lookup through the kernel's DNS client (syscalls 22/23).
-static __attribute__((unused)) bool gt_dns_resolve(const char* hostname, u32* ip_out) {
-    u64 request = gt_syscall(22, (u64) hostname, 0, 0);
-    if (request == (u64) -1) {
-        return false;
-    }
-    u8 ip[4];
-    if (gt_syscall(23, request, (u64) &ip[0], 0) != 1) {
-        return false;
-    }
-    *ip_out = GT_IP(ip[0], ip[1], ip[2], ip[3]);
-    return true;
+// The network stack's live addressing (DHCP lease or fallback) -
+// syscall 130. Every address uses GT_IP() packing.
+typedef struct __attribute__((packed)) {
+    u32 ip;
+    u32 mask;
+    u32 gateway;
+    u32 dns;
+} gt_net_config;
+
+static __attribute__((unused)) bool gt_get_net_config(gt_net_config* out) {
+    return gt_syscall(130, (u64) out, 0, 0) == 0;
 }
 
-// The roadmap's native shape: Socket.tcp() + connect("example.com", 443)
-// in one call - resolve, create, connect. Returns the handle, or -1.
-static __attribute__((unused)) int gt_socket_tcp_connect(const char* hostname, u16 port) {
-    u32 ip;
-    if (!gt_dns_resolve(hostname, &ip)) {
-        return -1;
-    }
-    int handle = gt_socket_create(GT_SOCKET_STREAM);
-    if (handle < 0) {
-        return -1;
-    }
-    if (!gt_socket_connect(handle, ip, port)) {
-        gt_socket_close(handle);
-        return -1;
-    }
-    return handle;
-}
+// Hostname resolution and connect-by-name live in services.h - they go
+// through the userspace "net" service.

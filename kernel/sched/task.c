@@ -42,6 +42,10 @@ int g_current_task;
 void scheduler_init(void) {
     g_tasks[0].used = true;
     g_tasks[0].cr3 = g_pml4_phys;  // the shell/main loop keeps using the boot-time kernel space
+    // A plain kernel task, like every create_task() one. Left at the
+    // zero-initialized default it looked like g_processes[0]'s - and
+    // process_terminate(0) (ring3prog faulting) took the shell with it.
+    g_tasks[0].process_index = -1;
     g_tasks[0].priority = TASK_PRIORITY_DEFAULT;
     g_tasks[0].quantum_left = TASK_PRIORITY_DEFAULT;
     g_task_count = 1;

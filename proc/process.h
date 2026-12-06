@@ -10,7 +10,7 @@
 // terminal, file_manager, settings - see kmain.c), so this needs at least
 // 6 plus real headroom (not another exact-fit) for the shell's own
 // "spawn"/"install" demo commands.
-#define MAX_PROCESSES 8
+#define MAX_PROCESSES 16
 
 // Per-process environment (Faza I point 3) - a small fixed table of
 // KEY=VALUE strings, copied parent -> child at spawn_process()/fork().
@@ -64,6 +64,12 @@ int spawn_process(u8* image_start, u8* image_end, u64 load_vaddr, u64 stack_vadd
 // Frees every handle the process holds and the objects behind them
 // (including sandbox policies) - process exit, and aborted spawns/forks.
 void process_release_handles(int process_index);
+// Ends a process from anywhere - its own exit, a fatal fault in its
+// ring3 code, or the service manager stopping it: every one of its
+// threads stops being schedulable and every resource it holds is
+// released. If the caller is one of its threads it must yield() right
+// after and never return to ring3.
+void process_terminate(int process_index);
 int spawn_process_from_path(const char* path, u64 load_vaddr, u64 stack_vaddr);
 
 // Replaces child's whole environment with a copy of parent's (parent < 0

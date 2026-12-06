@@ -1,57 +1,36 @@
-// The kernel's first real init process - spawns hello_service.c via
-// spawn_builtin (syscall 11), then supervises it: polls its handle
-// until the exit-aware query (syscall 3) reports it gone, closes that
-// handle (syscall 13), and restarts it. Loops 3 times - safe now that
-// handle_close frees the query handle's object each round instead of
-// leaking it (the exact aggressive-restart scenario that exhausted
-// g_objects[8] during milestone 40's own testing, before reclaim
-// existed at all). No yield/sleep syscall exists for ring3 - polling
-// busy-spins.
+// init - the first userspace process (Faza I point 11). Brings the
+// system services up through the service manager, in dependency order
+// (log first, so every later step can log), records each step in the
+// system log, then stays resident.
+//
+// Supervision is the service manager's job, not init's: the kernel-side
+// worker (kernel/services/service_manager.c) restarts any service that
+// exits or crashes - a ring3 fault now kills just the faulting process
+// (kernel/isr/isr.c), so a crashing service no longer takes the machine
+// down with it.
+//
+// _start must be at offset 0 - same .text.start + ring3.ld requirement
+// as every flat-loaded program.
 
 #include "../../../types.h"
+#include "../../gui_toolkit.h"
 
-#define SYS_QUERY 3
-#define SYS_SPAWN_BUILTIN 11
-#define SYS_OPEN_PROCESS 10
-#define SYS_HANDLE_CLOSE 13
-
-#define RIGHT_QUERY 1
-#define BUILTIN_HELLO_SERVICE 0
-
-static u64 do_syscall(u64 num, u64 arg1, u64 arg2, u64 arg3) {
-    u64 result;
-    register u64 r_num __asm__("rax") = num;
-    register u64 r_arg1 __asm__("rdi") = arg1;
-    register u64 r_arg2 __asm__("rsi") = arg2;
-    register u64 r_arg3 __asm__("rdx") = arg3;
-    __asm__ volatile("int $0x80"
-                      : "+r"(r_num)
-                      : "r"(r_arg1), "r"(r_arg2), "r"(r_arg3)
-                      : "memory");
-    result = r_num;
-    return result;
+static void start_service(char* name, const char* started_line, const char* failed_line) {
+    bool ok = gt_service_start(name);
+    // The log service itself may be what just failed - then there is
+    // nowhere to log to, and the serial echo below is all there is.
+    if (gt_log(ok ? started_line : failed_line) < 0) {
+        gt_debug_print(ok ? started_line : failed_line, 0);
+    }
 }
 
-// Same supervision loop every boot always ran - real, working (proves
-// exit-aware query + handle reclaim across 3 restart rounds), just
-// silenced by default. See ring3prog.c's _start() for the same reasoning.
 __attribute__((section(".text.start")))
 void _start(void) {
-    u64 task_index = do_syscall(SYS_SPAWN_BUILTIN, BUILTIN_HELLO_SERVICE, 0, 0);
-
-    int round = 0;
-    while (round < 3) {
-        u64 handle = do_syscall(SYS_OPEN_PROCESS, task_index, RIGHT_QUERY, 0);
-        u64 status;
-        do {
-            status = do_syscall(SYS_QUERY, handle, 0, 0);
-        } while (status != (u64) -1);
-        do_syscall(SYS_HANDLE_CLOSE, handle, 0, 0);
-
-        task_index = do_syscall(SYS_SPAWN_BUILTIN, BUILTIN_HELLO_SERVICE, 0, 0);
-        round = round + 1;
-    }
-
+    start_service("log", "init: started log", "init: FAILED to start log");
+    start_service("time", "init: started time", "init: FAILED to start time");
+    start_service("net", "init: started net", "init: FAILED to start net");
+    gt_log("init: services up");
     for (;;) {
+        gt_sleep_ticks(100000);  // stays resident without spinning
     }
 }

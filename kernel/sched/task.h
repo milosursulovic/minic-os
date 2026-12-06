@@ -9,7 +9,7 @@
 // desktop_shell/terminal/file_manager/settings) - real headroom beyond
 // that, not another exact-fit, so the shell's own spawn/ring3* demo
 // commands still have room.
-#define MAX_TASKS 24
+#define MAX_TASKS 32
 
 typedef struct {
     u64 saved_rsp;

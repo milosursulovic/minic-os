@@ -27,6 +27,12 @@ void cmd_service(void) {
         bool ok = service_restart(name);
         vga_print(ok ? "service restarted" : "service restart failed (unknown name?)");
         serial_print(ok ? "service restarted" : "service restart failed (unknown name?)");
+    } else if (streq(subcmd, "kill")) {
+        // Ends the process but leaves auto-restart on - exactly what a
+        // crash looks like to the service manager, which brings it back.
+        bool ok = service_kill(name);
+        vga_print(ok ? "service killed (auto-restart decides)" : "service kill failed (unknown or not running?)");
+        serial_print(ok ? "service killed (auto-restart decides)" : "service kill failed (unknown or not running?)");
     } else if (streq(subcmd, "status")) {
         bool running;
         u32 restart_count;
@@ -46,7 +52,7 @@ void cmd_service(void) {
         serial_print(" process_index=0x");
         print_hex((u64) (process_index < 0 ? 0xFFFFFFFF : (u32) process_index));
     } else {
-        vga_print("usage: service <start|stop|restart|status> <name>");
-        serial_print("usage: service <start|stop|restart|status> <name>");
+        vga_print("usage: service <start|stop|restart|kill|status> <name>");
+        serial_print("usage: service <start|stop|restart|kill|status> <name>");
     }
 }

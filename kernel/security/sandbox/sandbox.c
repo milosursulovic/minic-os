@@ -23,8 +23,11 @@ static int alloc_policy(void) {
     while (i < SANDBOX_POLICY_SLOTS) {
         if (!g_sandbox_policies[i].used) {
             g_sandbox_policies[i].used = true;
-            g_sandbox_policies[i].denied_low = 0;
-            g_sandbox_policies[i].denied_high = 0;
+            int w = 0;
+            while (w < SANDBOX_SYSCALL_WORDS) {
+                g_sandbox_policies[i].denied[w] = 0;
+                w = w + 1;
+            }
             g_sandbox_policies[i].restrict_paths = false;
             g_sandbox_policies[i].prefix_count = 0;
             restore_interrupts(saved_flags);
@@ -39,17 +42,15 @@ static int alloc_policy(void) {
 int sandbox_policy_create(u64 denied_low, u64 denied_high) {
     int slot = alloc_policy();
     if (slot >= 0) {
-        g_sandbox_policies[slot].denied_low = denied_low;
-        g_sandbox_policies[slot].denied_high = denied_high;
+        g_sandbox_policies[slot].denied[0] = denied_low;
+        g_sandbox_policies[slot].denied[1] = denied_high;
     }
     return slot;
 }
 
 static void deny(sandbox_policy* p, u64 syscall_num) {
-    if (syscall_num < 64) {
-        p->denied_low = p->denied_low | ((u64) 1 << syscall_num);
-    } else if (syscall_num < 128) {
-        p->denied_high = p->denied_high | ((u64) 1 << (syscall_num - 64));
+    if (syscall_num < SANDBOX_SYSCALL_LIMIT) {
+        p->denied[syscall_num / 64] = p->denied[syscall_num / 64] | ((u64) 1 << (syscall_num % 64));
     }
 }
 
@@ -74,6 +75,7 @@ int sandbox_policy_from_manifest(const app_manifest* manifest) {
         deny_range(p, 20, 25);  // ping/DNS/TCP requests
         deny_range(p, 59, 63);    // sockets
         deny_range(p, 119, 124);  // socket create/bind/listen/connect/sendto/recvfrom
+        deny(p, 130);             // network configuration
     }
     if ((manifest->permissions & MANIFEST_PERM_SPAWN) == 0) {
         deny(p, 6);   // spawn from path
@@ -157,14 +159,11 @@ bool sandbox_denies(int process_index, u64 syscall_num) {
             int obj_index = g_handle_tables[process_index][h].object_index;
             if (g_objects[obj_index].type == OBJ_SANDBOX) {
                 int slot = g_objects[obj_index].data_index;
-                if (syscall_num < 64) {
-                    if ((g_sandbox_policies[slot].denied_low & ((u64) 1 << syscall_num)) != 0) {
-                        return true;
-                    }
-                } else if (syscall_num < 128) {
-                    if ((g_sandbox_policies[slot].denied_high & ((u64) 1 << (syscall_num - 64))) != 0) {
-                        return true;
-                    }
+                if (syscall_num >= SANDBOX_SYSCALL_LIMIT) {
+                    return true;
+                }
+                if ((g_sandbox_policies[slot].denied[syscall_num / 64] & ((u64) 1 << (syscall_num % 64))) != 0) {
+                    return true;
                 }
             }
         }

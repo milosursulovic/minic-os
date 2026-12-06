@@ -2,6 +2,7 @@
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/socket/socket.h"
+#include "../../net/ip/ip.h"
 
 // Fixed blocking bounds (3 syscall args leave no room for a timeout) -
 // the same 3000 ticks accept/receive have always used.
@@ -45,7 +46,29 @@ static int grant_socket(int caller_process, int slot) {
     return handle_idx;
 }
 
+// Syscall 130's output - mirrored by proc/gui_toolkit/socket.h.
+typedef struct __attribute__((packed)) {
+    u32 ip;
+    u32 mask;
+    u32 gateway;
+    u32 dns;
+} net_config_out;
+
 bool syscall_socket(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
+    if (num == 130) {  // net_config(out): the stack's live addressing (DHCP or fallback)
+        net_config_out* out = (net_config_out*) a1;
+        if (out == NULL) {
+            *result = (u64) -1;
+            return true;
+        }
+        ensure_ip_configured();
+        out->ip = pack_ip(&g_my_ip[0]);
+        out->mask = pack_ip(&g_subnet_mask[0]);
+        out->gateway = pack_ip(&g_gateway_ip[0]);
+        out->dns = pack_ip(&g_dns_server_ip[0]);
+        *result = 0;
+        return true;
+    }
     bool ours = (num >= 59 && num <= 63) || (num >= 119 && num <= 124);
     if (!ours) {
         return false;

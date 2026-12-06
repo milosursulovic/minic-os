@@ -28,6 +28,8 @@
 #include "gui_toolkit/process.h"
 #include "gui_toolkit/port_io.h"
 #include "gui_toolkit/wifi.h"
+#include "gui_toolkit/port.h"
+#include "gui_toolkit/services.h"
 
 #include "gui_toolkit/widgets/button.h"
 #include "gui_toolkit/widgets/label.h"

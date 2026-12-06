@@ -5,6 +5,7 @@
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/aio/aio.h"
 #include "../../../proc/ipc/socket/socket.h"
+#include "../../../proc/ipc/port/port.h"
 
 // 1 print (message + one hex value, tagged with task/process index),
 // 13 handle_close (generic across every object type via
@@ -57,6 +58,12 @@ bool syscall_core(u64 num, u64 a1, u64 a2, u64 a3, u64* result) {
         }
         if (obj->type == OBJ_COMPLETION_QUEUE) {
             cq_destroy(obj->data_index);  // the queue itself, not just its object entry
+        }
+        if (obj->type == OBJ_PORT && (g_handle_tables[caller_process][handle_idx].rights & RIGHT_RECEIVE) != 0) {
+            int slot = port_resolve(obj->data_index);
+            if (slot >= 0 && g_ports[slot].owner_process == caller_process) {
+                port_destroy(obj->data_index);  // the service closed its port: unregister the name
+            }
         }
         if (obj->type == OBJ_SOCKET) {
             socket_close(obj->data_index);  // used to leak the socket slot (and its TCP connection)

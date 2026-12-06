@@ -3,6 +3,8 @@
 #include "../sched/task.h"
 #include "../lib/strings.h"
 #include "../lib/rand.h"
+#include "../drivers/io_port_range/io_port_range.h"
+#include "../../proc/ipc/object/object.h"
 
 service_entry g_services[SERVICE_SLOTS];
 
@@ -47,6 +49,8 @@ int service_register(const char* name, u8* image_start, u8* image_end, bool auto
             g_services[i].running = false;
             g_services[i].process_index = -1;
             g_services[i].restart_count = 0;
+            g_services[i].io_port_lo = 0;
+            g_services[i].io_port_hi = 0;
             g_services[i].used = true;
             return i;
         }
@@ -55,23 +59,84 @@ int service_register(const char* name, u8* image_start, u8* image_end, bool auto
     return -1;
 }
 
+static u64 disable_interrupts(void) {
+    u64 saved_flags;
+    __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
+    return saved_flags;
+}
+
+static void restore_interrupts(u64 saved_flags) {
+    __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
+}
+
+static bool service_alive(int slot) {
+    return g_services[slot].running && g_services[slot].process_index >= 0
+        && g_processes[g_services[slot].process_index].used;
+}
+
+// The one spawn path for start and respawn. Interrupts stay off until
+// any device grant is in place, so the service can't run its first
+// instruction without the handle it was promised.
+static int service_spawn(int slot) {
+    u64 load_vaddr = randomize_load_vaddr(SERVICE_LOAD_BASE);
+    u64 flags = disable_interrupts();
+    int proc_index = spawn_process(g_services[slot].image_start, g_services[slot].image_end,
+                                    load_vaddr, load_vaddr + 0x20000, false, NULL);
+    if (proc_index >= 0 && g_services[slot].io_port_lo != 0) {
+        int io_slot = io_port_range_create(g_services[slot].io_port_lo, g_services[slot].io_port_hi);
+        int io_obj = io_slot >= 0 ? alloc_object(OBJ_IO_PORT_RANGE, io_slot) : -1;
+        if (io_obj < 0 || alloc_handle(proc_index, io_obj, RIGHT_READ | RIGHT_WRITE) != 1) {
+            process_terminate(proc_index);  // a driver without its device is no service
+            proc_index = -1;
+        }
+    }
+    if (proc_index >= 0) {
+        g_services[slot].process_index = proc_index;
+        g_services[slot].running = true;
+    }
+    restore_interrupts(flags);
+    return proc_index;
+}
+
+bool service_set_io_ports(const char* name, u16 lo, u16 hi) {
+    int slot = find_service(name);
+    if (slot < 0 || lo == 0 || hi < lo) {
+        return false;
+    }
+    g_services[slot].io_port_lo = lo;
+    g_services[slot].io_port_hi = hi;
+    return true;
+}
+
+bool service_owns_process(int process_index) {
+    int i = 0;
+    while (i < SERVICE_SLOTS) {
+        if (g_services[i].used && service_alive(i) && g_services[i].process_index == process_index) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+bool service_kill(const char* name) {
+    int slot = find_service(name);
+    if (slot < 0 || !service_alive(slot)) {
+        return false;
+    }
+    process_terminate(g_services[slot].process_index);
+    return true;
+}
+
 bool service_start(const char* name) {
     int slot = find_service(name);
     if (slot < 0) {
         return false;
     }
-    if (g_services[slot].running) {
+    if (service_alive(slot)) {
         return true;  // already running - starting again is a no-op success
     }
-    u64 load_vaddr = randomize_load_vaddr(SERVICE_LOAD_BASE);
-    int proc_index = spawn_process(g_services[slot].image_start, g_services[slot].image_end,
-                                    load_vaddr, load_vaddr + 0x20000, false, NULL);
-    if (proc_index < 0) {
-        return false;
-    }
-    g_services[slot].process_index = proc_index;
-    g_services[slot].running = true;
-    return true;
+    return service_spawn(slot) >= 0;
 }
 
 bool service_stop(const char* name) {
@@ -80,6 +145,10 @@ bool service_stop(const char* name) {
         return false;
     }
     g_services[slot].auto_restart = false;
+    if (service_alive(slot)) {
+        process_terminate(g_services[slot].process_index);
+    }
+    g_services[slot].running = false;
     return true;
 }
 
@@ -89,6 +158,10 @@ bool service_restart(const char* name) {
         return false;
     }
     g_services[slot].auto_restart = true;
+    if (service_alive(slot)) {
+        process_terminate(g_services[slot].process_index);
+    }
+    g_services[slot].running = false;
     return service_start(name);
 }
 
@@ -103,7 +176,7 @@ bool service_get_status(const char* name, bool* running_out, u32* restart_count_
     // false races the worker and can permanently starve it (whichever
     // sees the exit first "wins" - if status wins, the worker's own
     // used&&running&&auto_restart condition never becomes true again).
-    bool actually_alive = g_services[slot].running && g_processes[g_services[slot].process_index].used;
+    bool actually_alive = service_alive(slot);
     *running_out = actually_alive;
     *restart_count_out = g_services[slot].restart_count;
     *process_index_out = actually_alive ? g_services[slot].process_index : -1;
@@ -115,7 +188,7 @@ bool service_list_entry(int index, char* name_out, u32* flags_out, u32* restart_
         return false;
     }
     copy_bounded(name_out, g_services[index].name, 32);
-    bool actually_alive = g_services[index].running && g_processes[g_services[index].process_index].used;
+    bool actually_alive = service_alive(index);
     u32 flags = 1;  // used
     if (actually_alive) {
         flags = flags | 2;
@@ -138,14 +211,10 @@ void service_manager_worker_entry(void) {
                     // proc/demo/init/init.c already proved works, just
                     // generalized to any registered service and checked
                     // directly (kernel-side) instead of via syscall query.
-                    u64 load_vaddr = randomize_load_vaddr(SERVICE_LOAD_BASE);
-                    int proc_index = spawn_process(g_services[i].image_start, g_services[i].image_end,
-                                                    load_vaddr, load_vaddr + 0x20000, false, NULL);
-                    if (proc_index >= 0) {
-                        g_services[i].process_index = proc_index;
+                    if (service_spawn(i) >= 0) {
                         g_services[i].restart_count = g_services[i].restart_count + 1;
                     } else {
-                        g_services[i].running = false;  // out of process slots - stop trying this tick
+                        g_services[i].running = false;  // out of process slots - stop trying
                     }
                 }
             }

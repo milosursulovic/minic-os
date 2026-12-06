@@ -16,6 +16,7 @@
 #include "../../shell/editor/editor.h"
 #include "../../shell/shell/shell.h"
 #include "../syscall/handlers/system.h"
+#include "../../proc/process.h"
 
 u64 g_tick_count;
 
@@ -70,7 +71,9 @@ u64 read_cr2(void) {
     return value;
 }
 
-void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip) {
+static bool kill_faulting_process(u64 saved_cs);
+
+void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip, u64 saved_cs) {
     if (vector == 32) {
         g_tick_count = g_tick_count + 1;
         if (g_tick_count % 100 == 0) {
@@ -447,12 +450,20 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip) {
     }
 
     if (vector == 0) {
-        serial_print("divide by zero, halting\n");
+        serial_print("divide by zero, rip=0x");
+        print_hex(saved_rip);
+        if (kill_faulting_process(saved_cs)) {
+            return;
+        }
+        serial_print(", halting\n");
     } else if (vector == 13) {
         serial_print("general protection fault, error_code=0x");
         print_hex(error_code);
         serial_print(", rip=0x");
         print_hex(saved_rip);
+        if (kill_faulting_process(saved_cs)) {
+            return;
+        }
         serial_print(", halting\n");
     } else if (vector == 14) {
         u64 fault_addr = read_cr2();
@@ -500,6 +511,9 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip) {
         print_hex(error_code);
         serial_print(", rip=0x");
         print_hex(saved_rip);
+        if (kill_faulting_process(saved_cs)) {
+            return;
+        }
         serial_print(", halting\n");
     } else {
         serial_print("unhandled exception, halting\n");
@@ -507,4 +521,23 @@ void interrupt_handler(u64 vector, u64 error_code, u64 saved_rip) {
     for (;;) {
         __asm__ volatile("hlt");
     }
+}
+
+// Faza I point 11: a fault in ring3 code is that process's problem, not
+// the kernel's. Real bug fixed 2026-12-06: every ring3 page fault/GPF/
+// divide error used to halt the whole machine, so one crashing service
+// took the OS down with it and the service manager's restart could
+// never happen. Kernel-mode faults (CPL 0) still halt - there the
+// kernel's own state is what's broken.
+static bool kill_faulting_process(u64 saved_cs) {
+    int process_index = g_tasks[g_current_task].process_index;
+    if ((saved_cs & 3) != 3 || process_index < 0) {
+        return false;
+    }
+    serial_print(", killing process 0x");
+    print_hex((u64) process_index);
+    serial_print("\n");
+    process_terminate(process_index);
+    yield();  // never returns: this task is no longer schedulable
+    return true;
 }

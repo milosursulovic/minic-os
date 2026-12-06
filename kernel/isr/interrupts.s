@@ -102,6 +102,7 @@ isr_common_stub:
     mov rdi, [rsp + 120]
     mov rsi, [rsp + 128]
     mov rdx, [rsp + 136]
+    mov rcx, [rsp + 144]   # interrupted CS - its low 2 bits are the CPL the fault came from
 
     call interrupt_handler
 

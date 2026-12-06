@@ -58,6 +58,10 @@
 // Faza I point 7: a completion queue async I/O requests post into -
 // data_index into proc/ipc/aio/aio.h's g_completion_queues[].
 #define OBJ_COMPLETION_QUEUE 19
+// Faza I point 11: a named service port - data_index is proc/ipc/port/
+// port.h's encoded slot+generation. RECEIVE = the owning service,
+// SEND = a connected client.
+#define OBJ_PORT 20
 
 typedef struct {
     bool used;
@@ -70,7 +74,7 @@ typedef struct {
 // table, leaving no room for channels/io_requests/file objects together.
 // Same "bump the cap before the new consumer starves everyone else"
 // lesson as MAX_TASKS/MAX_PROCESSES earlier this session.
-#define OBJECT_SLOTS 32
+#define OBJECT_SLOTS 64
 extern kernel_object g_objects[OBJECT_SLOTS];
 extern int g_object_count;
 

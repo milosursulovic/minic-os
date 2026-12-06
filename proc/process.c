@@ -10,6 +10,8 @@
 #include "../kernel/security/exec_sign/exec_sign.h"
 #include "../kernel/security/sandbox/sandbox.h"
 #include "ipc/socket/socket.h"
+#include "ipc/port/port.h"
+#include "ipc/aio/aio.h"
 #include "../kernel/lib/strings.h"
 
 #pragma GCC visibility push(hidden)
@@ -233,6 +235,34 @@ int spawn_process_from_path(const char* path, u64 load_vaddr, u64 stack_vaddr) {
     return spawn_process((u8*) payload, (u8*) payload + payload_len, load_vaddr, stack_vaddr, true, NULL);
 }
 
+void process_terminate(int process_index) {
+    if (process_index < 0 || process_index >= MAX_PROCESSES) {
+        return;
+    }
+    u64 saved_flags = disable_interrupts();
+    if (!g_processes[process_index].used) {
+        restore_interrupts(saved_flags);
+        return;
+    }
+    g_processes[process_index].used = false;
+    aio_process_exit(process_index);   // before its pages go: nothing may copy into them after
+    port_process_exit(process_index);  // fail its callers, drop calls it was making
+    // Every thread, not just the caller. Real bug fixed 2026-12-06:
+    // process exit used to stop only the calling task, so any other
+    // thread of the same process kept running on an address space that
+    // had just been freed.
+    int t = 0;
+    while (t < g_task_count) {
+        if (g_tasks[t].used && g_tasks[t].process_index == process_index) {
+            g_tasks[t].used = false;
+        }
+        t = t + 1;
+    }
+    free_address_space(g_processes[process_index].cr3);
+    process_release_handles(process_index);  // also frees its sandbox policies
+    restore_interrupts(saved_flags);
+}
+
 void process_release_handles(int process_index) {
     int h = 0;
     while (h < HANDLES_PER_PROCESS) {
@@ -240,6 +270,12 @@ void process_release_handles(int process_index) {
         if (hd->used) {
             if (g_objects[hd->object_index].type == OBJ_SANDBOX) {
                 sandbox_policy_free(g_objects[hd->object_index].data_index);
+            }
+            if (g_objects[hd->object_index].type == OBJ_PORT && (hd->rights & RIGHT_RECEIVE) != 0) {
+                int slot = port_resolve(g_objects[hd->object_index].data_index);
+                if (slot >= 0 && g_ports[slot].owner_process == process_index) {
+                    port_destroy(g_objects[hd->object_index].data_index);
+                }
             }
             if (g_objects[hd->object_index].type == OBJ_SOCKET) {
                 // No FIN exchange: process exit runs with interrupts off.

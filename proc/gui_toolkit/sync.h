@@ -37,6 +37,16 @@ static __attribute__((unused)) void gt_timer_wait(int handle) {
     gt_syscall(82, (u64) handle, 0, 0);
 }
 
+// Blocks this thread for about `ticks` timer ticks (a one-shot Timer
+// object, closed again afterwards).
+static __attribute__((unused)) void gt_sleep_ticks(u64 ticks) {
+    int timer = gt_timer_create(ticks);
+    if (timer >= 0) {
+        gt_timer_wait(timer);
+        gt_syscall(13, (u64) timer, 0, 0);
+    }
+}
+
 // Real cross-process handle sharing (Faza I point 8) - wraps syscall 83.
 // Grants a real, valid handle for the SAME underlying object (any type)
 // into target_task_index's own process, at whatever handle index its

@@ -31,6 +31,7 @@
 #include "handlers/wifi.h"
 #include "handlers/memory.h"
 #include "handlers/aio.h"
+#include "handlers/service_port.h"
 
 u64 syscall_dispatch(u64 num, u64 a1, u64 a2, u64 a3) {
     // Faza I point 14, item 17: a sandboxed process (holding an
@@ -65,5 +66,6 @@ u64 syscall_dispatch(u64 num, u64 a1, u64 a2, u64 a3) {
     if (syscall_wifi(num, a1, a2, a3, &result)) return result;
     if (syscall_memory(num, a1, a2, a3, &result)) return result;
     if (syscall_aio(num, a1, a2, a3, &result)) return result;
+    if (syscall_service_port(num, a1, a2, a3, &result)) return result;
     return (u64) -1;  // unknown syscall
 }

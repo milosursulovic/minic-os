@@ -257,13 +257,15 @@ void _start(void) {
             label_args.text = &uptime_text[0];
             gt_syscall(32, (u64) &label_args, 0, 0);
 
-            // Real wall-clock time (kernel/drivers/rtc/rtc.c via syscall 42) -
-            // redrawn on the exact same throttled cadence as uptime above,
-            // not a second unthrottled poll path.
-            u8 hour;
-            u8 minute;
-            u8 second;
-            gt_get_time(&hour, &minute, &second);
+            // Real wall-clock time (the "time" service's own CMOS reads,
+            // proc/services/time/time_service.c) - redrawn on the exact
+            // same throttled cadence as uptime above, not a second
+            // unthrottled poll path. While the service is down (crashed,
+            // restarting) the call fails and the old text stays up.
+            u8 hour = 0;
+            u8 minute = 0;
+            u8 second = 0;
+            bool have_time = gt_get_time(&hour, &minute, &second);
             hour = (u8) ((hour + BELGRADE_UTC_OFFSET_HOURS) % 24);
             char clock_text[9];
             format_2digit(hour, &clock_text[0]);
@@ -280,18 +282,20 @@ void _start(void) {
             clock_args.fg_color = LABEL_COLOR;
             clock_args.bg_color = TASKBAR_COLOR;
             clock_args.text = &clock_text[0];
-            gt_syscall(32, (u64) &clock_args, 0, 0);
+            if (have_time) {
+                gt_syscall(32, (u64) &clock_args, 0, 0);
+            }
 
-            // Real date (kernel/drivers/rtc/rtc.c via syscall 43) - DD.MM.YYYY,
+            // Real date (same time service) - DD.MM.YYYY,
             // the natural local format, not reformatted for the Belgrade
             // offset above (a real rollover near midnight would need
             // carrying the day/month/year forward, real calendar-math
             // complexity not worth it for this small a feature - a known,
             // deliberate simplification).
-            u8 day;
-            u8 month;
-            u16 year;
-            gt_get_date(&day, &month, &year);
+            u8 day = 0;
+            u8 month = 0;
+            u16 year = 0;
+            bool have_date = gt_get_date(&day, &month, &year);
             char date_text[11];
             format_2digit(day, &date_text[0]);
             date_text[2] = '.';
@@ -307,7 +311,9 @@ void _start(void) {
             date_args.fg_color = LABEL_COLOR;
             date_args.bg_color = TASKBAR_COLOR;
             date_args.text = &date_text[0];
-            gt_syscall(32, (u64) &date_args, 0, 0);
+            if (have_date) {
+                gt_syscall(32, (u64) &date_args, 0, 0);
+            }
 
             last_rendered_ticks = current_ticks;
         }

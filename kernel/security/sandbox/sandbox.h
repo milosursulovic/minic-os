@@ -29,10 +29,17 @@
 
 #define SANDBOX_POLICY_SLOTS 8
 
+#define SANDBOX_SYSCALL_WORDS 4
+#define SANDBOX_SYSCALL_LIMIT (SANDBOX_SYSCALL_WORDS * 64)
+
 typedef struct {
     bool used;
-    u64 denied_low;   // syscalls 0-63, bit N = syscall N denied
-    u64 denied_high;  // syscalls 64-127, bit N = syscall (64+N) denied
+    // Bit (N % 64) of word N / 64 = syscall N denied. Covers every
+    // syscall number below SANDBOX_SYSCALL_LIMIT; a sandboxed process
+    // asking for anything at or above it is always refused (fail closed -
+    // real bug fixed 2026-12-06: this used to be two words, 0-127, so
+    // every syscall from 128 up was silently undeniable).
+    u64 denied[SANDBOX_SYSCALL_WORDS];
     // Manifest policies (Faza I point 14): when restrict_paths is set,
     // every path-taking syscall is refused unless its path lies under one
     // of prefixes[] (none declared = no file access at all).

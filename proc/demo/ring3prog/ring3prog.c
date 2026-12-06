@@ -64,6 +64,16 @@ void _start(void) {
         gt_socket_close(probe_sock);
     }
     do_syscall(1, (u64) "manifest_probe socket=0x", (u64) (probe_sock >= 0), 0);
+    int probe_net_port = gt_port_connect("net");  // gated on syscall 119
+    int probe_log_port = gt_port_connect("log");  // ungated
+    do_syscall(1, (u64) "manifest_probe netport=0x", (u64) (probe_net_port >= 0), 0);
+    do_syscall(1, (u64) "manifest_probe logport=0x", (u64) (probe_log_port >= 0), 0);
+    if (probe_net_port >= 0) {
+        gt_handle_close(probe_net_port);
+    }
+    if (probe_log_port >= 0) {
+        gt_handle_close(probe_log_port);
+    }
     if (sandbox_probe == (u64) -1) {
         // A sandboxed process must not be able to shed its sandbox by
         // closing the handle (handle 1 = the sandbox spawn_process() grants
