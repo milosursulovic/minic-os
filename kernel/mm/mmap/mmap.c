@@ -136,7 +136,7 @@ uint64_t mem_map(int process_index, uint64_t length, uint64_t prot) {
     }
 
     // Reserve slot + range atomically; populate afterwards with interrupts
-    // back on (zeroing up to 4MB is too long to hold IRQs off for).
+    // back on (zeroing up to 64MB is too long to hold IRQs off for).
     uint64_t saved_flags = disable_interrupts();
     mem_region* region = NULL;
     int i = 0;

@@ -97,6 +97,14 @@ void process_entry_trampoline(void) {
 // if one exists, else appends (bounded by 4).
 int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr, uint64_t stack_vaddr, bool sandboxed,
                   const app_manifest* manifest) {
+    return spawn_process_with_stack(image_start, image_end, load_vaddr, stack_vaddr, 1, sandboxed, manifest);
+}
+
+int spawn_process_with_stack(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr, uint64_t stack_vaddr,
+                             uint32_t stack_pages, bool sandboxed, const app_manifest* manifest) {
+    if (stack_pages == 0 || (uint64_t) (stack_pages - 1) * 4096 > stack_vaddr) {
+        return -1;
+    }
     int proc_index = -1;
     int p = 0;
     while (p < g_process_count) {
@@ -110,10 +118,11 @@ int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr,
         return -1;
     }
 
-    // The image must end below its own stack page - mapping the stack
+    // The image must end below its lowest stack page - mapping the stack
     // over the image's last pages would silently share them.
     uint64_t image_bytes = (uint64_t) image_end - (uint64_t) image_start;
-    if (load_vaddr < stack_vaddr + 4096 && stack_vaddr < load_vaddr + ((image_bytes + 4095) & ~((uint64_t) 4095))) {
+    uint64_t stack_low = stack_vaddr - (uint64_t) (stack_pages - 1) * 4096;
+    if (load_vaddr < stack_vaddr + 4096 && stack_low < load_vaddr + ((image_bytes + 4095) & ~((uint64_t) 4095))) {
         return -1;
     }
 
@@ -146,14 +155,19 @@ int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr,
         page_index = page_index + 1;
     }
 
-    void* stack_frame = alloc_frame();
-    if (stack_frame == NULL) {
-        return -1;
-    }
     // NX on the stack only - the image itself has no code/data split to mark NX.
-    if (!map_page_in(cr3, stack_vaddr, (uint64_t) stack_frame, 0x06 | PAGE_NX)) {
-        free_frame(stack_frame);
-        return -1;
+    for (uint32_t s = 0; s < stack_pages; s++) {
+        uint8_t* stack_frame = (uint8_t*) alloc_frame();
+        if (stack_frame == NULL) {
+            return -1;
+        }
+        for (uint32_t b = 0; b < 4096; b++) {
+            stack_frame[b] = 0;  // fresh frames aren't zeroed; a stack must not leak old data
+        }
+        if (!map_page_in(cr3, stack_low + (uint64_t) s * 4096, (uint64_t) stack_frame, 0x06 | PAGE_NX)) {
+            free_frame(stack_frame);
+            return -1;
+        }
     }
 
     // Critical section: from the moment the task exists (and is therefore

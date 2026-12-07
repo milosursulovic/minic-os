@@ -3,7 +3,8 @@
 // ext2) through syscall 37, with an icon per entry. Built on the
 // application framework (gui_toolkit/app.h).
 //
-// Double-click (or Enter) opens a folder; Up (or Backspace) goes back.
+// Double-click (or Enter) opens a folder, or a PNG/BMP image in the
+// Image Viewer; Up (or Backspace) goes back.
 // New file / New folder / Delete work under /system only - the other
 // mounts either reflect live kernel state (/devices, /processes) or are
 // read-only here. The MiniFS create/delete calls (syscalls 38/39) take
@@ -307,8 +308,45 @@ static void ensure_visible(int i) {
 
 // ---- actions ----
 
+// Hands an image to the Image Viewer (app id 10, port "app.viewer"),
+// starting it first if it isn't running - its port appears once its
+// _start has run gt_app_init, so retry for a moment.
+#define VIEWER_APP_ID 10
+#define VIEWER_START_TICKS 300
+
+static void open_in_viewer(const char* name) {
+    char msg[8 + MAX_PATH_LEN];
+    copy_text(msg, "open ", sizeof(msg));
+    char path[MAX_PATH_LEN];
+    join_path(path, g_path, name);
+    append_text(msg, sizeof(msg), path);
+    char reply[8];
+    int n = gt_app_send("viewer", msg, length_of(msg), reply, sizeof(reply));
+    if (n < 0) {
+        gt_widget_set_text(g_status, "Starting Image Viewer...");
+        if (gt_spawn_app(VIEWER_APP_ID) < 0) {
+            gt_widget_set_text(g_status, "Image Viewer couldn't start.");
+            return;
+        }
+        uint64_t until = gt_get_ticks() + VIEWER_START_TICKS;
+        while (n < 0 && gt_get_ticks() < until) {
+            gt_sleep_ticks(2);
+            n = gt_app_send("viewer", msg, length_of(msg), reply, sizeof(reply));
+        }
+    }
+    bool ok = n == 2 && reply[0] == 'o' && reply[1] == 'k';
+    char s[64];
+    copy_text(s, name, sizeof(s));
+    append_text(s, sizeof(s), ok ? " opened in Image Viewer." : " couldn't be opened.");
+    gt_widget_set_text(g_status, s);
+}
+
 static void open_entry(int i) {
     if (i < 0 || i >= g_count) {
+        return;
+    }
+    if (!g_entries[i].is_dir && entry_icon(&g_entries[i]) == GT_ICON_IMAGE) {
+        open_in_viewer(g_entries[i].name);
         return;
     }
     if (!g_entries[i].is_dir) {

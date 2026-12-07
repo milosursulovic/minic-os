@@ -332,7 +332,7 @@ bool run_trigger_security(uint64_t trigger_value) {
         do_syscall(1, (uint64_t) "mmap: frames used by p+q=0x", (uint64_t) (free_start - free_now), 0);
 
         bool rejected = gt_mem_map(0, GT_MEM_READ) == 0
-            && gt_mem_map(4 * 1024 * 1024 + 1, GT_MEM_READ) == 0
+            && gt_mem_map(64 * 1024 * 1024 + 1, GT_MEM_READ) == 0
             && gt_mem_map(4096, 0) == 0
             && gt_mem_map(4096, GT_MEM_WRITE) == 0
             && gt_mem_map(4096, GT_MEM_READ | 8) == 0

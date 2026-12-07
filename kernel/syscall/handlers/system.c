@@ -10,6 +10,9 @@
 #include "../../sched/task.h"
 #include "../../../proc/process.h"
 
+// Main-thread stack of every compiled-in GUI app (see spawn_gui_app_index).
+#define GUI_APP_STACK_PAGES 16
+
 #pragma GCC visibility push(hidden)
 extern uint8_t g_terminal_prog_start;
 extern uint8_t g_terminal_prog_end;
@@ -30,6 +33,8 @@ extern uint8_t g_taskmgr_prog_start;
 extern uint8_t g_taskmgr_prog_end;
 extern uint8_t g_sysmon_prog_start;
 extern uint8_t g_sysmon_prog_end;
+extern uint8_t g_image_viewer_prog_start;
+extern uint8_t g_image_viewer_prog_end;
 extern uint8_t g_wifi_prog_end;
 #pragma GCC visibility pop
 
@@ -101,6 +106,11 @@ static bool gui_app_bounds(int app_id, uint8_t** start_out, uint8_t** end_out) {
         *end_out = &g_sysmon_prog_end;
         return true;
     }
+    if (app_id == 10) {
+        *start_out = &g_image_viewer_prog_start;
+        *end_out = &g_image_viewer_prog_end;
+        return true;
+    }
     return false;
 }
 
@@ -116,7 +126,7 @@ int spawn_gui_app_index(int app_id) {
         return -1;
     }
     uint64_t load_vaddr = randomize_load_vaddr(BUILTIN_LOAD_BASE);
-    const char* names = "terminal|files|settings|devices|services|wifi|editor|calculator|taskmgr|sysmon";
+    const char* names = "terminal|files|settings|devices|services|wifi|editor|calculator|taskmgr|sysmon|viewer";
     char name[PROCESS_NAME_MAX];
     int field = 0;
     int n = 0;
@@ -129,8 +139,10 @@ int spawn_gui_app_index(int app_id) {
     }
     name[n] = '\0';
     // 512KB between image and stack: the Faza II framework apps (TrueType
-    // widgets, dialogs) outgrow the 128KB the first apps fit in.
-    int index = spawn_process(start, end, load_vaddr, load_vaddr + 0x80000, false, NULL);
+    // widgets, dialogs) outgrow the 128KB the first apps fit in. A 64KB
+    // stack below that top page (a single page overflowed as soon as the
+    // Image Viewer inflated a PNG).
+    int index = spawn_process_with_stack(start, end, load_vaddr, load_vaddr + 0x80000, GUI_APP_STACK_PAGES, false, NULL);
     process_set_name(index, name);
     return index;
 }

@@ -81,6 +81,13 @@ void process_entry_trampoline(void);
 // of them too - and if any policy can't be granted, nothing runs (-1).
 int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr, uint64_t stack_vaddr, bool sandboxed,
                   const app_manifest* manifest);
+// Same, with stack_pages pages of main-thread stack: stack_vaddr stays
+// the top page, the rest are mapped below it (spawn_process() maps just
+// the one - the unmapped page under it is the guard ring3prog's stack
+// test relies on). For GUI apps, whose toolkit and decoders (inflate's
+// Huffman tables alone take ~6KB) outgrow a single page.
+int spawn_process_with_stack(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr, uint64_t stack_vaddr,
+                             uint32_t stack_pages, bool sandboxed, const app_manifest* manifest);
 // Frees every handle the process holds and the objects behind them
 // (including sandbox policies) - process exit, and aborted spawns/forks.
 void process_release_handles(int process_index);

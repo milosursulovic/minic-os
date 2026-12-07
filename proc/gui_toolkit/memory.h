@@ -11,7 +11,7 @@
 #define GT_MEM_WRITE 2
 #define GT_MEM_EXEC 4
 
-// Returns the region's base address, or 0 on failure. length: 1 byte to 4MB
+// Returns the region's base address, or 0 on failure. length: 1 byte to 64MB
 // (rounded up to whole pages).
 static __attribute__((unused)) uint64_t gt_mem_map(uint64_t length, uint64_t prot) {
     uint64_t base = gt_syscall(111, length, prot, 0);

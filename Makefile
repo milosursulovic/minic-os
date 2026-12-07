@@ -162,7 +162,7 @@ $(BUILD_DIR)/proc/demo/hello_service/hello_service.bin: proc/demo/hello_service/
 # desktop_shell is auto-spawned by kmain.c; every other one is launched
 # on demand via syscall 41 (kernel/syscall/handlers/system.c's
 # gui_app_bounds(), desktop_shell.c's MENU dropdown).
-APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon
+APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer
 
 define APP_RULES
 $(BUILD_DIR)/proc/apps/$(1)/$(1).bin: proc/apps/$(1)/$(1).c proc/ring3.ld
@@ -300,15 +300,18 @@ fat32.img:
 # and `e2fsck -fn ext2.img` afterwards checks what it wrote.
 #   16MB, 1K blocks = 2 block groups; big.txt (25000 x 12-byte
 #   "line NNNNNN" lines = 300000 bytes) needs double-indirect blocks.
+#   pictures/ holds the repo's own PNG assets for the Image Viewer.
 EXT2_SEED_DIR := $(BUILD_DIR)/ext2_seed
 
-ext2.img:
+ext2.img: $(wildcard assets/*.png)
 	rm -rf $(EXT2_SEED_DIR)
 	@mkdir -p $(EXT2_SEED_DIR)/docs
 	printf 'hello from a real ext2 volume, created by mke2fs' > $(EXT2_SEED_DIR)/hello.txt
 	printf 'nested file in docs/' > $(EXT2_SEED_DIR)/docs/readme.txt
 	seq -f 'line %06g' 1 25000 > $(EXT2_SEED_DIR)/big.txt
 	printf 'long name' > $(EXT2_SEED_DIR)/a-rather-long-file-name.txt
+	@mkdir -p $(EXT2_SEED_DIR)/pictures
+	cp assets/wallpaper.png assets/icon.png assets/cursor.png assets/linkedin_banner.png assets/facebook_banner.png $(EXT2_SEED_DIR)/pictures/
 	rm -f ext2.img
 	mke2fs -q -t ext2 -b 1024 -L MINICEXT2 -E root_owner=0:0 -d $(EXT2_SEED_DIR) ext2.img 16M
 
