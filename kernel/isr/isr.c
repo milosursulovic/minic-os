@@ -260,7 +260,9 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
         // no g_scancode_table entry - the console handles it via its own
         // dedicated branch below, so a focused window needs the same
         // explicit case).
-        if (g_focused_window_id >= 0) {
+        // The Terminal window is the console shell's own GUI: its keys
+        // fall through to the console below like with nothing focused.
+        if (g_focused_window_id >= 0 && g_focused_window_id != g_terminal_window_id) {
             if (extended && scancode < 0x80) {
                 input_event_t evt;
                 evt.type = INPUT_EVENT_KEY_DOWN;
@@ -555,7 +557,7 @@ static bool kill_faulting_process(uint64_t saved_cs) {
         return false;
     }
     serial_print(", killing process 0x");
-    print_hex((uint64_t) process_index);
+    serial_print_hex((uint64_t) process_index);
     serial_print("\n");
     process_terminate(process_index);
     yield();  // never returns: this task is no longer schedulable

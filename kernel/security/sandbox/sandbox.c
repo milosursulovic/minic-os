@@ -50,6 +50,8 @@ int sandbox_policy_create(uint64_t denied_low, uint64_t denied_high) {
         // display_set_mode: a system setting, same trust.
         g_sandbox_policies[slot].denied[150 / 64] |= (uint64_t) 1 << (150 % 64);
         g_sandbox_policies[slot].denied[156 / 64] |= (uint64_t) 1 << (156 % 64);  // power
+        // register_terminal_window: its keystrokes would reach the console shell.
+        g_sandbox_policies[slot].denied[58 / 64] |= (uint64_t) 1 << (58 % 64);
     }
     return slot;
 }
@@ -101,6 +103,7 @@ int sandbox_policy_from_manifest(const app_manifest* manifest) {
         deny(p, 147);           // process_kill: same trust as controlling services
         deny(p, 150);           // display_set_mode: a system setting
         deny(p, 156);           // power off / reboot
+        deny(p, 58);            // register_terminal_window: keys reach the console shell
     }
     if ((manifest->permissions & MANIFEST_PERM_CLIPBOARD) == 0) {
         deny_range(p, 137, 139);  // clipboard: what other apps copied is private to the user

@@ -1,21 +1,14 @@
-// The terminal emulator (Faza II point 23) - a real GUI window mirroring
-// the kernel console shell's actual output. Auto-spawned by kmain.c at
-// boot (Mechanism A, same as desktop_shell.c/init.c/hello_service.c).
+// Terminal (Faza II point 23, rebuilt on the application framework for
+// Faza II point 30): the console shell in a window. Output is the
+// console's own text (kernel/drivers/io.c's g_term_scrollback, read with
+// syscall 36); input needs nothing from this app - the window registers
+// itself as the terminal (syscall 58), and while it has focus the kernel
+// hands keystrokes straight to the console shell (kernel/isr/isr.c), so
+// every one of run_command()'s commands, history and line editing work
+// exactly as on the console.
 //
-// Deliberately NOT a second keyboard-input target: the physical keyboard
-// still only ever fills g_line_buffer (kernel/isr/isr.c, unchanged) - this
-// window just polls kernel/drivers/io.c's g_term_scrollback (syscall 36,
-// gt_term_read) and redraws whatever the console shell already printed.
-// That's what lets this share every one of run_command()'s ~70 commands
-// with zero shell.c refactor, and zero risk to the console's own
-// existing keyboard-driven behavior (real regression risk otherwise -
-// see project memory on this session's QEMU sendkey test workflow).
-//
-// Known limitation: the font (kernel/gfx/font.h) only has A-Z, 0-9, space, and
-// `. , ! ? : -` - real shell output uses lowercase and other punctuation
-// (`=`, `/`, `<`, `>`, ...) constantly, so mirrored text will show gaps
-// wherever an unsupported character would be. Not fixed here - expanding
-// the font is its own future milestone.
+// Monospace TrueType text (DejaVu Sans Mono), a scrollback of
+// SCROLLBACK lines (mouse wheel), long lines wrapped at the window width.
 //
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
@@ -24,220 +17,210 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../../gui_toolkit.h"
-#include "../../../kernel/gfx/font/font.h"  // FONT_GLYPH_WIDTH/HEIGHT only - font_get_glyph() itself is never called from ring3
 
-#define WINDOW_X 100
-#define WINDOW_Y 60
-#define WINDOW_WIDTH 500
-#define WINDOW_HEIGHT 320
-#define TITLEBAR_HEIGHT 20
-#define BODY_WIDTH WINDOW_WIDTH
-#define BODY_HEIGHT (WINDOW_HEIGHT - TITLEBAR_HEIGHT)
+#define WINDOW_W 720
+#define WINDOW_H 460
+#define FONT GT_FONT_MONO(14)
+#define PAD 8
+#define SCROLLBACK 400
+#define LINE_MAX 240
+#define READ_CHUNK 1024
+#define WHEEL_LINES 3
+#define TAB_WIDTH 8
 
-#define CHAR_W (FONT_GLYPH_WIDTH + 1)
-#define CHAR_H (FONT_GLYPH_HEIGHT + 1)
-#define COLS (BODY_WIDTH / CHAR_W)
-#define ROWS (BODY_HEIGHT / CHAR_H)
+#define BG_COLOR 0x1E2229u
+#define TEXT_COLOR 0xD8DEE9u
+#define CURSOR_COLOR 0x8FBCBBu
+#define SCROLLBAR_COLOR 0x4C566Au
 
-#define BODY_COLOR 0x00000000u
-#define TITLE_COLOR 0x00303030u
-#define TEXT_COLOR 0x00FFFFFFu
+static gt_app g_app;
+static gt_widget* g_canvas;
 
-#define READ_CHUNK 512
+static char g_lines[SCROLLBACK][LINE_MAX + 1];
+static int g_first;  // ring index of the oldest line
+static int g_count = 1;
+static int g_col;    // cursor column on the last line
+static int g_view;   // lines scrolled back from the bottom (0 = following output)
+static int g_cols = 80;
+static uint32_t g_ten_w = 84;  // width of 10 characters (one is fractional)
+static uint32_t g_line_h = 17;
+static uint64_t g_read_pos;
 
-static char g_lines[ROWS][COLS + 1];
-static int g_cur_row;
-static int g_cur_col;
-static bool g_scrolled_this_batch;
-static bool g_cleared_this_batch;
-
-static void terminal_scroll_up(void) {
-    int row = 0;
-    while (row < ROWS - 1) {
-        int col = 0;
-        while (col <= COLS) {
-            g_lines[row][col] = g_lines[row + 1][col];
-            col = col + 1;
-        }
-        row = row + 1;
-    }
-    g_lines[ROWS - 1][0] = '\0';
-    g_scrolled_this_batch = true;
+static char* line_at(int i) {
+    return g_lines[(g_first + i) % SCROLLBACK];
 }
 
-static void terminal_feed(char c) {
-    if (c == '\f') {
-        // Real "clear" (kernel/drivers/io.c's term_scrollback_clear()) is
-        // just another byte in the mirrored stream - wipe this window's
-        // own local copy and force a full blank repaint of every row.
-        int row = 0;
-        while (row < ROWS) {
-            g_lines[row][0] = '\0';
-            row = row + 1;
-        }
-        g_cur_row = 0;
-        g_cur_col = 0;
-        g_cleared_this_batch = true;
-        return;
-    }
-    if (c == '\n') {
-        g_lines[g_cur_row][g_cur_col] = '\0';
-        g_cur_row = g_cur_row + 1;
-        g_cur_col = 0;
-        if (g_cur_row >= ROWS) {
-            terminal_scroll_up();
-            g_cur_row = ROWS - 1;
-        }
-        return;
-    }
-    if (c == (char) 0x02) {  // real cursor moved left (Left arrow, or a mid-line insert/delete repositioning) - no content change
-        if (g_cur_col > 0) {
-            g_cur_col = g_cur_col - 1;
-        }
-        return;
-    }
-    if (c == (char) 0x03) {  // real cursor moved right (Right arrow)
-        if (g_cur_col < COLS) {
-            g_cur_col = g_cur_col + 1;
-        }
-        return;
-    }
-    if (c == '\b') {
-        // The console's own backspace handling (isr.c) never crosses a
-        // line boundary either (same-line-only erase) - mirror that
-        // exactly, don't invent a "back onto the previous row" behavior
-        // the real console doesn't have.
-        if (g_cur_col > 0) {
-            g_cur_col = g_cur_col - 1;
-            g_lines[g_cur_row][g_cur_col] = '\0';
-        }
-        return;
-    }
-    if (g_cur_col < COLS) {
-        // Display-only uppercasing - the font (kernel/gfx/font.h) has no
-        // lowercase glyphs at all, so real shell output (almost all
-        // lowercase) would otherwise render as mostly blank cells. This
-        // doesn't touch the real shell/g_line_buffer/g_term_scrollback
-        // in any way, only what THIS window renders from its own local
-        // copy - so it's honest about being a display transform, not a
-        // claim that the console shell is actually uppercase.
-        if (c >= 'a' && c <= 'z') {
-            c = (char) (c - 'a' + 'A');
-        }
-        g_lines[g_cur_row][g_cur_col] = c;
-        g_cur_col = g_cur_col + 1;
-        g_lines[g_cur_row][g_cur_col] = '\0';
-    }
-    // Longer lines are truncated, not wrapped - a known, simple limit.
+static char* last_line(void) {
+    return line_at(g_count - 1);
 }
 
-// Redraws exactly one row: a bg-colored fill of its full cell width (so a
-// shorter new line doesn't leave stale pixels from a longer old one at
-// that row - window_draw_text() only paints as far as its string's own
-// length) then the row's text, if any.
-static void terminal_redraw_row(int window_id, int row) {
-    gt_window_fill_rect_args bg_args;
-    bg_args.id = window_id;
-    bg_args.x = 0;
-    bg_args.y = (uint32_t) (row * CHAR_H);
-    bg_args.width = BODY_WIDTH;
-    bg_args.height = CHAR_H;
-    bg_args.color = BODY_COLOR;
-    gt_syscall(30, (uint64_t) &bg_args, 0, 0);
+static void new_line(void) {
+    if (g_count < SCROLLBACK) {
+        g_count++;
+    } else {
+        g_first = (g_first + 1) % SCROLLBACK;
+    }
+    last_line()[0] = '\0';
+    g_col = 0;
+}
 
-    if (g_lines[row][0] != '\0') {
-        gt_window_draw_text_args text_args;
-        text_args.id = window_id;
-        text_args.x = 0;
-        text_args.y = (uint32_t) (row * CHAR_H);
-        text_args.fg_color = TEXT_COLOR;
-        text_args.bg_color = BODY_COLOR;
-        text_args.text = &g_lines[row][0];
-        gt_syscall(32, (uint64_t) &text_args, 0, 0);
+static void put_char(char c) {
+    if (g_col >= g_cols || g_col >= LINE_MAX) {
+        new_line();  // wrap
+    }
+    char* line = last_line();
+    line[g_col] = c;
+    g_col++;
+    // Same as the console: writing at the cursor ends the line there (a
+    // mid-line edit reprints the rest of the line after it).
+    line[g_col] = '\0';
+}
+
+static void feed(char c) {
+    if (c == '\f') {  // `clear`
+        g_first = 0;
+        g_count = 1;
+        g_lines[0][0] = '\0';
+        g_col = 0;
+    } else if (c == '\n') {
+        new_line();
+    } else if (c == (char) 0x02) {  // cursor left (no content change)
+        if (g_col > 0) {
+            g_col--;
+        }
+    } else if (c == (char) 0x03) {  // cursor right
+        if (last_line()[g_col] != '\0') {
+            g_col++;
+        }
+    } else if (c == '\b') {
+        // Same-line only, like the console's own Backspace.
+        if (g_col > 0) {
+            g_col--;
+            last_line()[g_col] = '\0';
+        }
+    } else if (c == '\t') {
+        do {
+            put_char(' ');
+        } while (g_col % TAB_WIDTH != 0);
+    } else if ((uint8_t) c >= 32 && c != 127) {
+        put_char(c);
+    }
+}
+
+static int visible_rows(gt_rect r) {
+    int rows = ((int) r.height - PAD * 2) / (int) g_line_h;
+    return rows < 1 ? 1 : rows;
+}
+
+static void canvas_draw(gt_widget* w, void* ctx) {
+    (void) ctx;
+    int id = w->window->id;
+    gt_rect r = w->r;
+    int cols = ((int) r.width - PAD * 2 - 8) * 10 / (int) g_ten_w;
+    g_cols = cols < 20 ? 20 : (cols > LINE_MAX ? LINE_MAX : cols);
+    int rows = visible_rows(r);
+    int max_view = g_count > rows ? g_count - rows : 0;
+    if (g_view > max_view) {
+        g_view = max_view;
+    }
+    int top = g_count - rows - g_view;
+    if (top < 0) {
+        top = 0;
+    }
+
+    gt_batch_begin(id);
+    gt_fill(id, r, BG_COLOR);
+    for (int row = 0; row < rows && top + row < g_count; row++) {
+        const char* line = line_at(top + row);
+        if (line[0] != '\0') {
+            gt_window_draw_text_ttf(id, r.x + PAD, r.y + PAD + row * (int32_t) g_line_h, FONT, TEXT_COLOR, line);
+        }
+    }
+    int cursor_row = g_count - 1 - top;
+    if (g_view == 0 && cursor_row >= 0 && cursor_row < rows) {
+        // Text is laid out with fractional advances: column * (10 chars / 10).
+        int32_t x = r.x + PAD + (int32_t) ((uint32_t) g_col * g_ten_w / 10);
+        int32_t y = r.y + PAD + cursor_row * (int32_t) g_line_h;
+        gt_fill(id, gt_make_rect(x, y + 1, (g_ten_w + 9) / 10, g_line_h - 2), CURSOR_COLOR);
+        // The character under the block cursor, in the background color.
+        char under[2];
+        under[0] = last_line()[g_col];
+        under[1] = '\0';
+        if (under[0] != '\0') {
+            gt_window_draw_text_ttf(id, x, y, FONT, BG_COLOR, under);
+        }
+    }
+    if (g_count > rows) {
+        // Scrollbar: the visible window into the whole scrollback.
+        uint32_t track = r.height - 8;
+        uint32_t thumb = track * (uint32_t) rows / (uint32_t) g_count;
+        if (thumb < 16) {
+            thumb = 16;
+        }
+        uint32_t thumb_y = (track - thumb) * (uint32_t) top / (uint32_t) max_view;
+        gt_fill(id, gt_make_rect(r.x + (int32_t) r.width - 7, r.y + 4 + (int32_t) thumb_y, 4, thumb), SCROLLBAR_COLOR);
+    }
+    gt_batch_end(id);
+}
+
+static void canvas_event(gt_widget* w, const gt_input_event_t* evt, void* ctx) {
+    (void) ctx;
+    if (evt->type == GT_INPUT_EVENT_MOUSE_WHEEL) {
+        g_view += evt->wheel_delta * WHEEL_LINES;  // up = back in time
+        if (g_view < 0) {
+            g_view = 0;
+        }
+        gt_widget_redraw(w);  // canvas_draw clamps the top end
+    }
+}
+
+static void on_output_timer(gt_app* app, void* ctx) {
+    (void) app;
+    (void) ctx;
+    char buf[READ_CHUNK];
+    bool changed = false;
+    for (;;) {
+        uint32_t n = gt_term_read(g_read_pos, buf, READ_CHUNK);
+        if (n == 0) {
+            break;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            feed(buf[i]);
+        }
+        g_read_pos += n;
+        changed = true;
+    }
+    if (changed) {
+        g_view = 0;  // new output: follow it
+        gt_widget_redraw(g_canvas);
     }
 }
 
 __attribute__((section(".text.start")))
 void _start(void) {
-    int window_id = gt_window_create(WINDOW_X, WINDOW_Y, WINDOW_WIDTH, WINDOW_HEIGHT,
-                                      BODY_COLOR, TITLE_COLOR);
-    gt_register_terminal_window(window_id);
-
-    uint64_t last_pos = 0;
-    char buf[READ_CHUNK];
-
+    gt_app_init(&g_app, "terminal");
+    gt_app_window* w = gt_app_window_create(&g_app, "Terminal", WINDOW_W, WINDOW_H);
+    if (w == NULL) {
+        gt_syscall(12, 0, 0, 0);
+    }
+    gt_app_window_set_icon(w, GT_ICON_TERMINAL);
+    gt_register_terminal_window(w->id);
+    uint32_t line_h = 0;
+    uint32_t ten_w = 0;
+    if (gt_text_measure(FONT, "0000000000", &ten_w, &line_h) && ten_w > 0) {
+        g_ten_w = ten_w;
+        g_line_h = line_h;
+    }
+    gt_widget* root = gt_app_window_root(w);
+    gt_widget_set_padding(root, 0);
+    g_canvas = gt_canvas(root, canvas_draw, canvas_event, NULL, NULL, NULL);
+    gt_widget_stretch(g_canvas);
+    gt_app_window_show(w);
+    gt_focus_window(w->id);
+    on_output_timer(&g_app, NULL);
+    gt_app_add_timer(&g_app, 2, on_output_timer, NULL);
+    gt_app_run(&g_app);
+    gt_syscall(12, 0, 0, 0);  // process_exit - never returns
     for (;;) {
-        gt_exit_if_window_closed(window_id);
-        uint32_t copied = gt_term_read(last_pos, &buf[0], READ_CHUNK);
-        if (copied > 0) {
-            // Redrawing every row on every update - up to ROWS
-            // window_draw_text calls, each triggering its own full
-            // compositor_redraw() (an 800x600 back-buffer blit) - was
-            // real enough overhead, called from an unthrottled poll
-            // loop, that it looked like the terminal window had frozen
-            // entirely in real interactive use. A batch of newly-fed
-            // characters almost always only touches the row(s) between
-            // where this batch started and the current row - redraw
-            // just that range, and only fall back to a full repaint if
-            // a scroll actually shifted every row's content.
-            int row_before_batch = g_cur_row;
-            g_scrolled_this_batch = false;
-            g_cleared_this_batch = false;
-
-            uint32_t i = 0;
-            while (i < copied) {
-                terminal_feed(buf[i]);
-                i = i + 1;
-            }
-            last_pos = last_pos + copied;
-
-            if (g_cleared_this_batch) {
-                // Every row is uniformly blank after a clear - one single
-                // full-body fill (one compositor_redraw() pass) instead of
-                // ROWS separate per-row redraws (ROWS full passes, real
-                // enough synchronous overhead under an unthrottled poll
-                // loop to feel like the console had frozen for a moment -
-                // same overhead class this session already found and
-                // throttled for the uptime label/cursor/regular typing).
-                gt_window_fill_rect_args bg_args;
-                bg_args.id = window_id;
-                bg_args.x = 0;
-                bg_args.y = 0;
-                bg_args.width = BODY_WIDTH;
-                bg_args.height = BODY_HEIGHT;
-                bg_args.color = BODY_COLOR;
-                gt_syscall(30, (uint64_t) &bg_args, 0, 0);
-            } else if (g_scrolled_this_batch) {
-                int row = 0;
-                while (row < ROWS) {
-                    terminal_redraw_row(window_id, row);
-                    row = row + 1;
-                }
-            } else {
-                int row = row_before_batch;
-                while (row <= g_cur_row) {
-                    terminal_redraw_row(window_id, row);
-                    row = row + 1;
-                }
-            }
-
-            // Visual cursor indicator - a thin underline at the current
-            // (row, col). No extra row redraw needed to erase a stale mark
-            // from a previous position first: every branch above already
-            // repaints g_cur_row's own content this same batch (cleared ->
-            // the whole body just got blanked; scrolled -> every row,
-            // g_cur_row included; the common case -> the partial-range
-            // loop always includes g_cur_row), and terminal_redraw_row()
-            // does a full background fill before its text, which already
-            // wipes any old cursor pixels on that row.
-            gt_window_fill_rect_args cursor_args;
-            cursor_args.id = window_id;
-            cursor_args.x = (uint32_t) (g_cur_col * CHAR_W);
-            cursor_args.y = (uint32_t) (g_cur_row * CHAR_H + (CHAR_H - 2));
-            cursor_args.width = CHAR_W - 1;
-            cursor_args.height = 2;
-            cursor_args.color = TEXT_COLOR;
-            gt_syscall(30, (uint64_t) &cursor_args, 0, 0);
-        }
     }
 }

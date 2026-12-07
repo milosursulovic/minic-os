@@ -392,7 +392,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     if (num == 134) {
         // text_measure(pixel_size, text) -> (line height << 32) | width.
         const char* text = (const char*) a2;
-        if (text == NULL || a1 < 6 || a1 > 200) {
+        if (text == NULL || TTF_SIZE_PIXELS(a1) < 6 || TTF_SIZE_PIXELS(a1) > 200 || TTF_SIZE_FACE(a1) >= TTF_FACE_COUNT) {
             *result = (uint64_t) -1;
             return true;
         }
@@ -447,9 +447,14 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         return true;
     }
     if (num == 58) {
-        // register_terminal_window (window id via a1) - self-registration
-        // convenience, same permissive tone as syscall 49's sys_setuid:
-        // no check that the caller actually owns/created that window id.
+        // register_terminal_window (window id via a1): the console shell's
+        // GUI. Keys typed while it is focused go to the console shell
+        // (kernel/isr/isr.c), so only the window's own creator may do
+        // this, and sandboxed programs can't at all.
+        if (!caller_owns_window((int) a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         g_terminal_window_id = (int) a1;
         *result = 0;
         return true;

@@ -511,7 +511,9 @@ void _start(void) {
         }
     }
     read_wallpaper();
-    g_canvas = gt_canvas(gt_app_window_root(w), canvas_draw, NULL, canvas_press, NULL, NULL);
+    gt_widget* root = gt_app_window_root(w);
+    gt_widget_set_padding(root, 0);
+    g_canvas = gt_canvas(root, canvas_draw, NULL, canvas_press, NULL, NULL);
     gt_widget_stretch(g_canvas);
     gt_app_window_show(w);
     gt_app_add_timer(&g_app, ABOUT_REFRESH_TICKS, on_timer, NULL);

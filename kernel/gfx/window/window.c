@@ -402,6 +402,9 @@ bool window_close(int id) {
     if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used) {
         return false;
     }
+    if (g_terminal_window_id == id) {
+        g_terminal_window_id = -1;  // the slot may be reused by anything
+    }
     uint64_t saved_flags = disable_interrupts();
     int zi = zorder_index_of(id);
     if (zi < 0) {
@@ -589,11 +592,12 @@ static uint32_t blend_channel(uint32_t fg, uint32_t bg, uint32_t alpha) {
 // is alpha-blended over whatever the content buffer already holds, so
 // text sits cleanly on any background. (x, y) is the top-left of the
 // first line box; '\n' starts a new line.
-bool window_draw_text_ttf(int id, int32_t x, int32_t y, uint32_t pixel_size, uint32_t color, const char* text) {
+bool window_draw_text_ttf(int id, int32_t x, int32_t y, uint32_t size, uint32_t color, const char* text) {
+    uint32_t pixel_size = TTF_SIZE_PIXELS(size);  // size may name a face too
     if (id < 0 || id >= WINDOW_SLOTS || !g_windows[id].used || pixel_size < 6 || pixel_size > 200) {
         return false;
     }
-    const ttf_font* font = ttf_system_font();
+    const ttf_font* font = ttf_face(TTF_SIZE_FACE(size));
     if (font == NULL) {
         return false;
     }
@@ -609,11 +613,11 @@ bool window_draw_text_ttf(int id, int32_t x, int32_t y, uint32_t pixel_size, uin
         uint32_t codepoint = utf8_next(&text);
         if (codepoint == '\n') {
             pen = (int64_t) x << 16;
-            baseline = baseline + (int32_t) ttf_line_height(pixel_size);
+            baseline = baseline + (int32_t) ttf_line_height(size);
             continue;
         }
         uint32_t glyph = ttf_glyph_index(font, codepoint);
-        const ttf_bitmap* bm = ttf_cached_glyph(glyph, pixel_size);
+        const ttf_bitmap* bm = ttf_cached_glyph(glyph, size);
         if (bm != NULL && bm->coverage != NULL) {
             int32_t gx = (int32_t) (pen >> 16) + bm->left;
             int32_t gy = baseline - bm->top;

@@ -11,6 +11,8 @@ int strlen_(const char* s);
 bool starts_with(const char* s, const char* prefix);
 uint64_t parse_hex(const char* s);
 void print_hex(uint64_t value);
+// Serial only - for kernel log lines that don't belong on the console.
+void serial_print_hex(uint64_t value);
 int format_hex(uint64_t value, uint8_t* out);
 // Like format_hex but base-10, for callers that need decimal text (e.g. a
 // real Content-Length header value), not output straight to the console.

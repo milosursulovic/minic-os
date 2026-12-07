@@ -83,6 +83,12 @@ void print_hex(uint64_t value) {
 
 // Like print_hex but writes into a caller buffer (no null terminator) and
 // returns the digit count, for callers that need hex text, not output.
+void serial_print_hex(uint64_t value) {
+    uint8_t buf[17];
+    buf[format_hex(value, buf)] = 0;
+    serial_print((const char*) buf);
+}
+
 int format_hex(uint64_t value, uint8_t* out) {
     const char* digits = "0123456789abcdef";
     char buf[16];

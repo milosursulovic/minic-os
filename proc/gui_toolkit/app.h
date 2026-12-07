@@ -77,6 +77,7 @@ struct gt_widget {
     gt_rect r;
     bool stretch;
     uint32_t fixed_height;  // 0 = the kind's own preferred height
+    int32_t padding;        // a container's inner margin; -1 = the default
     char text[GT_APP_TEXT_MAX];
     uint32_t color;         // text color
     uint32_t background;    // a button's face
@@ -182,6 +183,7 @@ static __attribute__((unused)) gt_widget* gt_app_new_widget(gt_app_window* w, gt
     g->child_count = 0;
     g->stretch = false;
     g->fixed_height = 0;
+    g->padding = -1;
     g->text[0] = '\0';
     g->color = kind == GT_W_BUTTON ? 0xFFFFFF : 0x202020;
     g->background = 0x3875D7;
@@ -269,6 +271,19 @@ static __attribute__((unused)) gt_widget* gt_textbox(gt_widget* parent, const ch
         }
     }
     return g;
+}
+
+// A container's inner margin (a column's default is 10, a row's 0) - 0
+// lets a canvas fill the whole window body.
+static __attribute__((unused)) void gt_widget_set_padding(gt_widget* g, uint32_t padding) {
+    g->padding = (int32_t) padding;
+}
+
+// Makes a text box a password field (shown as '*', not copyable).
+static __attribute__((unused)) void gt_textbox_set_password(gt_widget* g) {
+    if (g != NULL && g->kind == GT_W_TEXTBOX) {
+        g->box.masked = true;
+    }
 }
 
 // A widget the app paints and drives itself (an editor's text area, a
@@ -385,7 +400,8 @@ static __attribute__((unused)) void gt_widget_layout(gt_widget* g, gt_rect area)
     }
     bool vertical = g->kind == GT_W_COLUMN;
     gt_layout l;
-    gt_layout_init(&l, area, vertical, vertical ? 10 : 0, 8);
+    uint32_t padding = g->padding >= 0 ? (uint32_t) g->padding : (vertical ? 10 : 0);
+    gt_layout_init(&l, area, vertical, padding, 8);
     int i = 0;
     while (i < g->child_count) {
         gt_widget* c = g->children[i];

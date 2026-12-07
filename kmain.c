@@ -290,7 +290,7 @@ void _start(void) {
     // running - the APs' LAPIC timers are calibrated against it).
     int cpus = smp_init();
     serial_print("smp: cpus online=0x");
-    print_hex((uint64_t) cpus);
+    serial_print_hex((uint64_t) cpus);
     serial_print("\n");
     print_prompt();
 

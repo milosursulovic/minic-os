@@ -359,13 +359,13 @@ bool dhcp_client(void) {
     }
 
     serial_print("DHCP: got real lease, ip=0x");
-    print_hex((uint64_t) ip_to_u32(&g_my_ip[0]));
+    serial_print_hex((uint64_t) ip_to_u32(&g_my_ip[0]));
     serial_print(" gateway=0x");
-    print_hex((uint64_t) ip_to_u32(&g_gateway_ip[0]));
+    serial_print_hex((uint64_t) ip_to_u32(&g_gateway_ip[0]));
     serial_print(" mask=0x");
-    print_hex((uint64_t) ip_to_u32(&g_subnet_mask[0]));
+    serial_print_hex((uint64_t) ip_to_u32(&g_subnet_mask[0]));
     serial_print(" dns=0x");
-    print_hex((uint64_t) ip_to_u32(&g_dns_server_ip[0]));
+    serial_print_hex((uint64_t) ip_to_u32(&g_dns_server_ip[0]));
     serial_print("\n");
     return true;
 }

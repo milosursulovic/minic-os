@@ -242,7 +242,7 @@ static bool tcp_send_reliable(uint8_t* gateway_mac, uint8_t* target_ip, uint16_t
         if (tcp_wait_segment(target_ip, target_port, local_port, TCP_RTO_TICKS, recv_buf, 1500, info_out)) {
             if (attempt > 0) {
                 serial_print("tcp_send_reliable: succeeded on attempt 0x");
-                print_hex((uint64_t) (attempt + 1));
+                serial_print_hex((uint64_t) (attempt + 1));
                 serial_print("\n");
             }
             return true;

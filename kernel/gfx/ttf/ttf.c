@@ -737,21 +737,32 @@ uint32_t utf8_next(const char** s) {
 #pragma GCC visibility push(hidden)
 extern uint8_t g_font_ttf_start;
 extern uint8_t g_font_ttf_end;
+extern uint8_t g_font_mono_ttf_start;
+extern uint8_t g_font_mono_ttf_end;
 #pragma GCC visibility pop
 
-static ttf_font g_system_font;
-static int g_system_font_state;  // 0 = not tried, 1 = ok, -1 = failed
+static ttf_font g_fonts[TTF_FACE_COUNT];
+static int g_font_state[TTF_FACE_COUNT];  // 0 = not tried, 1 = ok, -1 = failed
 
-const ttf_font* ttf_system_font(void) {
-    if (g_system_font_state == 0) {
-        uint32_t length = (uint32_t) (&g_font_ttf_end - &g_font_ttf_start);
-        g_system_font_state = ttf_init(&g_system_font, &g_font_ttf_start, length) ? 1 : -1;
+const ttf_font* ttf_face(uint32_t face) {
+    if (face >= TTF_FACE_COUNT) {
+        return NULL;
     }
-    return g_system_font_state == 1 ? &g_system_font : NULL;
+    if (g_font_state[face] == 0) {
+        const uint8_t* start = face == TTF_FACE_MONO ? &g_font_mono_ttf_start : &g_font_ttf_start;
+        const uint8_t* end = face == TTF_FACE_MONO ? &g_font_mono_ttf_end : &g_font_ttf_end;
+        g_font_state[face] = ttf_init(&g_fonts[face], start, (uint32_t) (end - start)) ? 1 : -1;
+    }
+    return g_font_state[face] == 1 ? &g_fonts[face] : NULL;
 }
 
-uint32_t ttf_text_width(const char* text, uint32_t pixel_size) {
-    const ttf_font* f = ttf_system_font();
+const ttf_font* ttf_system_font(void) {
+    return ttf_face(TTF_FACE_SANS);
+}
+
+uint32_t ttf_text_width(const char* text, uint32_t size) {
+    const ttf_font* f = ttf_face(TTF_SIZE_FACE(size));
+    uint32_t pixel_size = TTF_SIZE_PIXELS(size);
     if (f == NULL) {
         return 0;
     }
@@ -762,8 +773,9 @@ uint32_t ttf_text_width(const char* text, uint32_t pixel_size) {
     return (uint32_t) ((units * pixel_size + f->units_per_em / 2) / f->units_per_em);
 }
 
-uint32_t ttf_line_height(uint32_t pixel_size) {
-    const ttf_font* f = ttf_system_font();
+uint32_t ttf_line_height(uint32_t size) {
+    const ttf_font* f = ttf_face(TTF_SIZE_FACE(size));
+    uint32_t pixel_size = TTF_SIZE_PIXELS(size);
     if (f == NULL) {
         return 0;
     }
@@ -784,7 +796,7 @@ static cache_entry g_cache[GLYPH_CACHE_SLOTS];
 static uint32_t g_cache_next;
 
 const ttf_bitmap* ttf_cached_glyph(uint32_t glyph, uint32_t pixel_size) {
-    const ttf_font* f = ttf_system_font();
+    const ttf_font* f = ttf_face(TTF_SIZE_FACE(pixel_size));
     if (f == NULL) {
         return NULL;
     }
@@ -801,7 +813,7 @@ const ttf_bitmap* ttf_cached_glyph(uint32_t glyph, uint32_t pixel_size) {
         kfree(slot->bitmap.coverage);
     }
     slot->used = false;
-    if (!ttf_render_glyph(f, glyph, pixel_size, &slot->bitmap)) {
+    if (!ttf_render_glyph(f, glyph, TTF_SIZE_PIXELS(pixel_size), &slot->bitmap)) {
         return NULL;
     }
     slot->glyph = glyph;

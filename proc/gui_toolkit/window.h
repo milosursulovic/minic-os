@@ -212,6 +212,10 @@ static __attribute__((unused)) bool gt_window_draw_text_ttf(int id, int32_t x, i
 }
 
 // Width in pixels of `text` at pixel_size, and the font's line height.
+// A pixel size for the monospace face (DejaVu Sans Mono) instead of the UI
+// font - usable anywhere a TrueType pixel size is.
+#define GT_FONT_MONO(pixels) ((1u << 16) | (uint32_t) (pixels))
+
 static __attribute__((unused)) bool gt_text_measure(uint32_t pixel_size, const char* text, uint32_t* width_out,
                                                     uint32_t* line_height_out) {
     uint64_t r = gt_syscall(134, pixel_size, (uint64_t) text, 0);

@@ -25,12 +25,14 @@ bool syscall_core(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
         // it, so a bad-pointer report can be tied to a specific ring3
         // program instead of just "something, somewhere". Remove once
         // that bug is root-caused.
+        // Serial only: the console (and so the Terminal window) shows just
+        // the message.
         serial_print(" [task=0x");
-        print_hex((uint64_t) g_current_task);
+        serial_print_hex((uint64_t) g_current_task);
         serial_print(" proc=0x");
-        print_hex((uint64_t) g_tasks[g_current_task].process_index);
+        serial_print_hex((uint64_t) g_tasks[g_current_task].process_index);
         serial_print("]");
-        serial_print("\n");
+        new_line();  // ends the line on serial, the console and its scrollback
         *result = 0;
         return true;
     }

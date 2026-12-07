@@ -220,7 +220,7 @@ $(BUILD_DIR)/kernel/gfx/png/wallpaper_blob.o: kernel/gfx/png/wallpaper_blob.s as
 	@mkdir -p $(BUILD_DIR)/kernel/gfx/png
 	cd kernel/gfx/png && $(AS) --32 wallpaper_blob.s -o ../../../$@
 
-$(BUILD_DIR)/kernel/gfx/ttf/font_blob.o: kernel/gfx/ttf/font_blob.s assets/fonts/DejaVuSans.ttf
+$(BUILD_DIR)/kernel/gfx/ttf/font_blob.o: kernel/gfx/ttf/font_blob.s assets/fonts/DejaVuSans.ttf assets/fonts/DejaVuSansMono.ttf
 	@mkdir -p $(BUILD_DIR)/kernel/gfx/ttf
 	cd kernel/gfx/ttf && $(AS) --32 font_blob.s -o ../../../$@
 
