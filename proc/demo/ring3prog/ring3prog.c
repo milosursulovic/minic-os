@@ -203,6 +203,10 @@ void _start(void) {
         }
     }
 
+    // Done with this boot's one trigger: stay alive (the shell's later
+    // triggers are refused, not lost), but asleep - a bare spin here kept
+    // a whole CPU busy for the rest of the boot.
     for (;;) {
+        gt_sleep_ticks(1000);
     }
 }

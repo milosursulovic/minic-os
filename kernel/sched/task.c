@@ -473,7 +473,8 @@ void wifi_request_wait(int slot_index) {
 }
 
 // Demo tasks proving real switching: task1/2 cooperative, task3 a tight
-// busy loop (no yield), task4 sleeps 50 ticks between increments.
+// busy loop (no yield) for its first TASK3_SPIN_TICKS ticks, task4 sleeps
+// 50 ticks between increments.
 
 uint64_t g_task1_ticks;
 uint64_t g_task2_ticks;
@@ -494,13 +495,24 @@ void task2_entry(void) {
     }
 }
 
+// The preemption demo needs a stretch that never yields - task1/2's
+// counters still advancing meanwhile prove the timer took the CPU away.
+// A spin that never ends kept CPU 0 about half busy for the whole boot,
+// so it stops after a second (100 ticks) and sleeps from then on;
+// `tasks` shows its count frozen and task1/2's still growing.
+#define TASK3_SPIN_TICKS 100
+
 void task3_entry(void) {
-    for (;;) {
+    uint64_t start = g_tick_count;
+    while (g_tick_count - start < TASK3_SPIN_TICKS) {
         g_task3_ticks = g_task3_ticks + 1;
-        // Still never yields (it's the preemption demo), but a kernel
-        // loop holding the big kernel lock must offer it: otherwise the
-        // other CPUs' syscalls each wait up to a whole timer tick.
+        // Never yields, but a kernel loop holding the big kernel lock
+        // must offer it: otherwise the other CPUs' syscalls each wait up
+        // to a whole timer tick.
         bkl_yield_point();
+    }
+    for (;;) {
+        sleep_ticks(100000);
     }
 }
 
