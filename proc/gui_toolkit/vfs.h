@@ -90,6 +90,17 @@ static __attribute__((unused)) bool gt_vfs_stat(char* path, uint32_t* size_out, 
     return gt_syscall(97, (uint64_t) &args, 0, 0) == 0;
 }
 
+// Wraps syscall 158 - a folder at a VFS-absolute path on any mount that
+// has folders (MiniFS, FAT32, ext2).
+static __attribute__((unused)) bool gt_vfs_mkdir(const char* path) {
+    return gt_syscall(158, (uint64_t) path, 0, 0) == 0;
+}
+
+// Wraps syscall 159 - whether path's mount accepts writes at all.
+static __attribute__((unused)) bool gt_vfs_writable(const char* path) {
+    return gt_syscall(159, (uint64_t) path, 0, 0) == 1;
+}
+
 static __attribute__((unused)) bool gt_vfs_unlink(char* path) {
     return gt_syscall(98, (uint64_t) path, 0, 0) == 0;
 }

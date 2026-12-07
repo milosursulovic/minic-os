@@ -203,6 +203,7 @@ static int path_kind(uint64_t syscall_num) {
         case 44:                // file_open
         case 87:                // directory_open
         case 98:                // unlink
+        case 158: case 159:     // vfs_mkdir / vfs_writable
             return PATH_A1;
         case 37:                // directory listing (fs_list_args)
         case 97:                // stat (vfs_stat_args)

@@ -94,6 +94,17 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         *result = ok ? 0 : (uint64_t) -1;
         return true;
     }
+    if (num == 158) {
+        // vfs_mkdir(path) - a folder on any mount that has them (MiniFS,
+        // FAT32, ext2), unlike syscall 39's raw MiniFS-relative one.
+        *result = vfs_mkdir((const char*) a1) ? 0 : (uint64_t) -1;
+        return true;
+    }
+    if (num == 159) {
+        // vfs_writable(path) - 1 if path's mount takes writes, else 0.
+        *result = vfs_is_writable((const char*) a1) ? 1 : 0;
+        return true;
+    }
     if (num == 98) {
         int caller_process = g_tasks[g_current_task].process_index;
         uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
