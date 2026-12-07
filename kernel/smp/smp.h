@@ -41,6 +41,8 @@ typedef struct {
     uint64_t sync_cr3;  // which address space the pending sync is about
     int idle_task;  // APs only: the task that halts when nothing else can run
     uint64_t timer_ticks;  // LAPIC timer interrupts taken (APs)
+    volatile bool halted;  // inside cpu_idle_halt()'s hlt right now
+    uint64_t idle_ticks;   // timer ticks that found this CPU halted
     uint32_t tss[26];      // this CPU's 104-byte TSS (APs; CPU 0 uses boot.s's)
 } cpu_state;
 

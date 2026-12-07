@@ -35,4 +35,15 @@ uint16_t netdev_receive(uint8_t* buf, uint16_t max_len);
 // fallback rule as netdev_send/receive: e1000's real MAC otherwise.
 void netdev_get_mac(uint8_t* mac_out);
 
+// Frames and bytes through netdev_send/netdev_receive since boot, either
+// link (syscall 148, System Monitor's network graph).
+typedef struct {
+    uint64_t rx_bytes;
+    uint64_t tx_bytes;
+    uint64_t rx_frames;
+    uint64_t tx_frames;
+} netdev_stats;
+
+extern netdev_stats g_netdev_stats;
+
 #pragma GCC visibility pop

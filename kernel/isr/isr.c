@@ -568,6 +568,18 @@ static bool kill_faulting_process(uint64_t saved_cs) {
 // Everything else runs under the lock (kernel/smp/smp.h), taken here
 // only if the interrupted context didn't already hold it.
 void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
+    cpu_state* c = &g_cpus[cpu_index()];
+    if (c->halted) {
+        // This interrupt woke cpu_idle_halt()'s hlt. A timer tick that
+        // finds the CPU there is an idle tick (System Monitor's per-CPU
+        // load). Clear the flag here, not only once hlt returns: a tick
+        // that switches to another task leaves the halted context
+        // suspended, and that task's ticks are not idle.
+        c->halted = false;
+        if (vector == 32 || vector == LAPIC_TIMER_VECTOR) {
+            c->idle_ticks = c->idle_ticks + 1;
+        }
+    }
     if (vector == LAPIC_SYNC_VECTOR) {
         if (!smp_handle_sync_ipi()) {
             return;

@@ -100,6 +100,7 @@ void cmd_smp(void) {
             out_hex(" task=", (uint64_t) (int64_t) c->current_task);
             out_hex(" idle_task=", (uint64_t) (int64_t) c->idle_task);
             out_hex(" lapic_ticks=", c->timer_ticks);
+            out_hex(" idle_ticks=", c->idle_ticks);
             out("\n");
         }
         i = i + 1;

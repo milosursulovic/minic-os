@@ -5,6 +5,7 @@
 #include "../../fs/minifs/minifs.h"
 #include "../../mm/frames/frames.h"
 #include "../../lib/rand.h"
+#include "../../net/netdev/netdev.h"
 #include "../../../proc/process.h"
 
 #pragma GCC visibility push(hidden)
@@ -25,6 +26,8 @@ extern uint8_t g_calculator_prog_start;
 extern uint8_t g_calculator_prog_end;
 extern uint8_t g_taskmgr_prog_start;
 extern uint8_t g_taskmgr_prog_end;
+extern uint8_t g_sysmon_prog_start;
+extern uint8_t g_sysmon_prog_end;
 extern uint8_t g_wifi_prog_end;
 #pragma GCC visibility pop
 
@@ -91,6 +94,11 @@ static bool gui_app_bounds(int app_id, uint8_t** start_out, uint8_t** end_out) {
         *end_out = &g_taskmgr_prog_end;
         return true;
     }
+    if (app_id == 9) {
+        *start_out = &g_sysmon_prog_start;
+        *end_out = &g_sysmon_prog_end;
+        return true;
+    }
     return false;
 }
 
@@ -106,7 +114,7 @@ int spawn_gui_app_index(int app_id) {
         return -1;
     }
     uint64_t load_vaddr = randomize_load_vaddr(BUILTIN_LOAD_BASE);
-    const char* names = "terminal|files|settings|devices|services|wifi|editor|calculator|taskmgr";
+    const char* names = "terminal|files|settings|devices|services|wifi|editor|calculator|taskmgr|sysmon";
     char name[PROCESS_NAME_MAX];
     int field = 0;
     int n = 0;
@@ -169,6 +177,22 @@ bool syscall_system(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         // reused), or -1.
         int proc_index = spawn_gui_app_index((int) a1);
         *result = proc_index < 0 ? (uint64_t) -1 : (uint64_t) g_processes[proc_index].pid;
+        return true;
+    }
+    if (num == 148) {
+        // net_stats(field): 0 = bytes received, 1 = bytes sent, 2 =
+        // frames received, 3 = frames sent - since boot, either link.
+        if (a1 == 0) {
+            *result = g_netdev_stats.rx_bytes;
+        } else if (a1 == 1) {
+            *result = g_netdev_stats.tx_bytes;
+        } else if (a1 == 2) {
+            *result = g_netdev_stats.rx_frames;
+        } else if (a1 == 3) {
+            *result = g_netdev_stats.tx_frames;
+        } else {
+            *result = (uint64_t) -1;
+        }
         return true;
     }
     if (num == 145) {  // process_alive(pid) -> 1 while it runs, else 0

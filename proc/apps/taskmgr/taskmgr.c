@@ -7,7 +7,7 @@
 //     last refresh, over the ticks all CPUs took in that time (cpu_info
 //     field 3) - so 100 % is the whole machine, every CPU together. The
 //     "Kernel and idle" row is the rest: kernel tasks plus idle time.
-//   - Memorija: resident 4KB pages in the process's own part of its
+//   - Memory: resident 4KB pages in the process's own part of its
 //     address space (pages shared copy-on-write count for each sharer).
 // Ending a process goes through syscall 147, which refuses init and the
 // desktop, service-managed processes (they belong to Service Manager),

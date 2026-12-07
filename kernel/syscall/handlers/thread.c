@@ -207,7 +207,8 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         // on, 2 = mask of online CPUs, 3 = timer ticks taken by all CPUs
         // together (the BSP's PIT ticks plus every AP's LAPIC ticks) -
         // the denominator for a process's share of CPU time, since
-        // ticks_run is charged from the same ticks.
+        // ticks_run is charged from the same ticks. 4 = timer ticks taken
+        // by CPU a2 alone, 5 = how many of those found it halted (idle).
         if (a1 == 0) {
             *result = (uint64_t) g_cpu_count;
         } else if (a1 == 1) {
@@ -220,6 +221,13 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
                 total += g_cpus[c].timer_ticks;
             }
             *result = total;
+        } else if ((a1 == 4 || a1 == 5) && a2 < (uint64_t) g_cpu_count) {
+            cpu_state* c = &g_cpus[a2];
+            if (a1 == 5) {
+                *result = c->idle_ticks;
+            } else {
+                *result = a2 == 0 ? g_tick_count : c->timer_ticks;
+            }
         } else {
             *result = (uint64_t) -1;
         }

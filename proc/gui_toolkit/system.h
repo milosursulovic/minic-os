@@ -56,3 +56,13 @@ static __attribute__((unused)) uint32_t gt_term_read(uint64_t since_pos, char* o
     args.max_len = max_len;
     return (uint32_t) gt_syscall(36, (uint64_t) &args, 0, 0);
 }
+
+// Network traffic since boot through either link (syscall 148).
+#define GT_NET_RX_BYTES 0
+#define GT_NET_TX_BYTES 1
+#define GT_NET_RX_FRAMES 2
+#define GT_NET_TX_FRAMES 3
+
+static __attribute__((unused)) uint64_t gt_net_stat(int field) {
+    return gt_syscall(148, (uint64_t) field, 0, 0);
+}

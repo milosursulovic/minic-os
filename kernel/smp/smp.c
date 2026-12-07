@@ -302,7 +302,12 @@ void cpu_idle_halt(void) {
         c->holds_bkl = false;
         bkl_release();
     }
+    // The timer tick that wakes the hlt sees halted set and counts an
+    // idle tick (per-CPU load = 1 - idle_ticks / ticks) - interrupt_handler()
+    // clears it on every wake-up.
+    c->halted = true;
     __asm__ volatile("sti\n\thlt\n\tcli" : : : "memory");  // sti's one-instruction shadow covers hlt
+    c->halted = false;
     if (held) {
         bkl_spin(c);
         c->holds_bkl = true;

@@ -70,3 +70,14 @@ static __attribute__((unused)) int gt_current_cpu(void) {
 static __attribute__((unused)) uint64_t gt_cpu_total_ticks(void) {
     return gt_syscall(132, 3, 0, 0);
 }
+
+// Timer ticks CPU `cpu` alone took since boot (CPU 0's are the 100Hz PIT
+// ticks, i.e. uptime), and how many of them found it halted with nothing
+// to run. Load over an interval = 1 - idle delta / ticks delta.
+static __attribute__((unused)) uint64_t gt_cpu_ticks(int cpu) {
+    return gt_syscall(132, 4, (uint64_t) cpu, 0);
+}
+
+static __attribute__((unused)) uint64_t gt_cpu_idle_ticks(int cpu) {
+    return gt_syscall(132, 5, (uint64_t) cpu, 0);
+}
