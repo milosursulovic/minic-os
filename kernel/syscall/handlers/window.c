@@ -320,7 +320,8 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     }
     if (num == 149) {
         // display_info(field): 0 = width, 1 = height, 2/3 = the adapter's
-        // largest mode's width/height. Starts graphics mode if it isn't on
+        // largest mode's width/height, 4 = its video memory in bytes (0 =
+        // unknown) - a mode needs width * height * 4 of it. Starts graphics mode if it isn't on
         // yet, so the answer is the screen apps will actually get.
         if (!g_fb_enabled) {
             graphics_init(DEFAULT_SCREEN_WIDTH, DEFAULT_SCREEN_HEIGHT);
@@ -336,6 +337,8 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = max_w;
         } else if (a1 == 3) {
             *result = max_h;
+        } else if (a1 == 4) {
+            *result = vbe_vram_bytes();
         } else {
             *result = (uint64_t) -1;
         }

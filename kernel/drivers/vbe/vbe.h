@@ -35,7 +35,7 @@ bool graphics_init(uint32_t preferred_width, uint32_t preferred_height);
 // Switches a DISPI (Bochs/VirtualBox) framebuffer to width x height,
 // 32bpp, at runtime. False (mode unchanged) for a bootloader-set
 // framebuffer, a size outside 640x480..the adapter's max, a width not a
-// multiple of 8, or a mode the video memory can't hold.
+// multiple of 8, or a mode bigger than the measured video memory.
 bool vbe_set_mode(uint32_t width, uint32_t height);
 // The adapter's largest mode (DISPI caps); the current mode otherwise.
 void vbe_max_mode(uint32_t* width_out, uint32_t* height_out);
@@ -44,6 +44,9 @@ void vbe_max_mode(uint32_t* width_out, uint32_t* height_out);
 #define DEFAULT_SCREEN_HEIGHT 768
 uint16_t vbe_read_reg(uint16_t index);
 uint32_t vbe_lfb_phys(void);
+// Measured video memory of a DISPI adapter in bytes; 0 = unknown (a
+// bootloader-set framebuffer, whose mode can't change anyway).
+uint32_t vbe_vram_bytes(void);
 void fb_put_pixel(uint32_t x, uint32_t y, uint32_t color);
 uint32_t fb_get_pixel(uint32_t x, uint32_t y);
 void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);

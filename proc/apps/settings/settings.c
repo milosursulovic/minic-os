@@ -72,6 +72,7 @@ static int g_page;
 
 static uint32_t g_max_w;
 static uint32_t g_max_h;
+static uint32_t g_vram;  // bytes, 0 = unknown
 static int g_mode_selected = -1;
 static char g_status[64];
 static bool g_status_error;
@@ -173,7 +174,7 @@ static bool mode_supported(int mode) {
     uint32_t w;
     uint32_t h;
     mode_size(mode, &w, &h);
-    return w <= g_max_w && h <= g_max_h;
+    return w <= g_max_w && h <= g_max_h && (g_vram == 0 || (uint64_t) w * h * 4 <= g_vram);
 }
 
 static bool mode_current(int mode) {
@@ -316,7 +317,7 @@ static void draw_display(int id, gt_rect area) {
         text(id, apply.x + APPLY_W + 16, apply.y + 9, 13, g_status_error ? 0xC0392Bu : DIM_COLOR, g_status);
     }
     text(id, area.x + CONTENT_X, apply.y + APPLY_H + 20, 12, DIM_COLOR,
-         "Grayed-out modes are larger than this display adapter supports.");
+         "Grayed-out modes don't fit this display adapter or its video memory.");
 }
 
 static void draw_wallpaper(int id, gt_rect area) {
@@ -505,6 +506,7 @@ void _start(void) {
     }
     gt_app_window_set_icon(w, GT_ICON_SETTINGS);
     gt_screen_max(&g_max_w, &g_max_h);
+    g_vram = gt_screen_memory();
     for (int mode = 0; mode < MODE_COUNT; mode++) {
         if (mode_current(mode)) {
             g_mode_selected = mode;

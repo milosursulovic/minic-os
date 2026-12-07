@@ -249,6 +249,12 @@ static __attribute__((unused)) void gt_screen_max(uint32_t* width_out, uint32_t*
     *height_out = (uint32_t) gt_syscall(149, 3, 0, 0);
 }
 
+// The display adapter's video memory in bytes (0 = unknown); a mode
+// needs width * height * 4 of it.
+static __attribute__((unused)) uint32_t gt_screen_memory(void) {
+    return (uint32_t) gt_syscall(149, 4, 0, 0);
+}
+
 // Switches the screen to width x height; false if the adapter can't (the
 // mode stays as it was). Every window is pulled back on screen.
 static __attribute__((unused)) bool gt_set_screen_mode(uint32_t width, uint32_t height) {

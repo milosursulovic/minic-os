@@ -65,6 +65,9 @@ uint32_t g_fb_pitch;
 bool g_fb_enabled;
 
 static uint32_t g_fb_lfb_phys;
+// Video memory the DISPI adapter really has (measured by probe_vram()),
+// 0 when unknown (a bootloader-set framebuffer).
+static uint32_t g_fb_vram_bytes;
 // Pages of the LFB mapped at FB_VADDR so far - a mode switch to a bigger
 // mode maps only the pages past this. The LFB base never moves.
 static uint32_t g_fb_mapped_pages;
@@ -80,6 +83,10 @@ static void vbe_write_reg(uint16_t index, uint16_t value) {
 uint16_t vbe_read_reg(uint16_t index) {
     outw(VBE_DISPI_IOPORT_INDEX, index);
     return inw(VBE_DISPI_IOPORT_DATA);
+}
+
+uint32_t vbe_vram_bytes(void) {
+    return g_fb_vram_bytes;
 }
 
 uint32_t vbe_lfb_phys(void) {
@@ -120,6 +127,62 @@ static bool map_framebuffer_pages(uint64_t phys, uint32_t total_bytes) {
     return true;
 }
 
+// Size of the adapter's memory BAR (standard PCI sizing: write all ones,
+// read back the size mask, restore), with memory decoding off meanwhile
+// so nothing is decoded at the bogus all-ones address.
+static uint32_t pci_bar0_size(uint8_t bus, uint8_t device, uint8_t function) {
+    uint32_t command = pci_config_read_dword(bus, device, function, 0x04);
+    pci_config_write_dword(bus, device, function, 0x04, command & ~(uint32_t) 0x02);
+    uint32_t original = pci_config_read_dword(bus, device, function, 0x10);
+    pci_config_write_dword(bus, device, function, 0x10, 0xFFFFFFFFu);
+    uint32_t mask = pci_config_read_dword(bus, device, function, 0x10) & ~(uint32_t) 0xF;
+    pci_config_write_dword(bus, device, function, 0x10, original);
+    pci_config_write_dword(bus, device, function, 0x04, command);
+    return mask == 0 ? 0 : ~mask + 1;
+}
+
+#define VRAM_PROBE_STEP 0x10000u            // 64KB
+#define VRAM_PROBE_MAX (64u * 1024 * 1024)  // more than any mode here needs
+
+// Whether the last dword of the 64KB chunk `chunk` is real video memory:
+// it keeps what's written there, and writing it doesn't alias offset 0
+// (memory smaller than the BAR may wrap around). Both dwords restored.
+static bool vram_chunk_backed(volatile uint32_t* lfb, uint32_t chunk) {
+    volatile uint32_t* probe = &lfb[((chunk + 1) * VRAM_PROBE_STEP - 4) / 4];
+    uint32_t saved_probe = *probe;
+    uint32_t saved_first = lfb[0];
+    lfb[0] = 0x5A5A5A5Au;
+    *probe = 0xA5C3E10Fu;
+    bool backed = *probe == 0xA5C3E10Fu && lfb[0] == 0x5A5A5A5Au;
+    *probe = saved_probe;
+    lfb[0] = saved_first;
+    return backed;
+}
+
+// VirtualBox accepts a DISPI mode bigger than the VM's video memory (it
+// reads back as set), and every pixel written past the real memory then
+// traps to the hypervisor - a desktop that big looks frozen. So measure:
+// the BAR bounds the search, a binary search over 64KB chunks finds where
+// the backed memory ends. `known` bytes (the boot mode) are certainly backed.
+static uint32_t probe_vram(uint32_t bar_size, uint32_t known) {
+    uint32_t limit = bar_size != 0 && bar_size < VRAM_PROBE_MAX ? bar_size : VRAM_PROBE_MAX;
+    if (!map_framebuffer_pages((uint64_t) g_fb_lfb_phys, limit)) {
+        return known;
+    }
+    volatile uint32_t* lfb = (volatile uint32_t*) FB_VADDR;
+    uint32_t lo = known / VRAM_PROBE_STEP;  // chunks [0, lo) are backed
+    uint32_t hi = limit / VRAM_PROBE_STEP;  // chunks [hi, ...) are not
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (vram_chunk_backed(lfb, mid)) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo * VRAM_PROBE_STEP > known ? lo * VRAM_PROBE_STEP : known;
+}
+
 static void dispi_program(uint32_t width, uint32_t height) {
     vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_DISABLED);
     vbe_write_reg(VBE_DISPI_INDEX_XRES, (uint16_t) width);
@@ -155,6 +218,9 @@ bool vbe_set_mode(uint32_t width, uint32_t height) {
     vbe_max_mode(&max_w, &max_h);
     if (width < 640 || height < 480 || width > max_w || height > max_h || width % 8 != 0) {
         return false;
+    }
+    if (g_fb_vram_bytes != 0 && (uint64_t) width * 4 * height > g_fb_vram_bytes) {
+        return false;  // doesn't fit the video memory (see probe_vram)
     }
     dispi_program(width, height);
     // The adapter shrinks a mode its video memory can't hold instead of
@@ -199,6 +265,7 @@ bool vbe_init(uint32_t width, uint32_t height) {
     g_fb_pitch = pitch;
     g_fb_enabled = true;
     g_fb_dispi = true;
+    g_fb_vram_bytes = probe_vram(pci_bar0_size(bus, device, function), total_bytes);
     device_manager_bind(pci_node_of(bus, device, function), "Bochs VBE framebuffer");
     return true;
 }
