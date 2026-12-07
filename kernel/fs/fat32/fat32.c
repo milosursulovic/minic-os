@@ -158,7 +158,28 @@ static void free_cluster_chain(uint32_t start_cluster) {
     }
 }
 
-static void name_to_83(const char* input, char out[11]) {
+// A character a FAT short (8.3) name may hold, after upper-casing: letters,
+// digits and the spec's own list of allowed punctuation. No space - legal
+// on disk but the listing trims at it, so it would hide part of the name.
+static bool valid_83_char(char c) {
+    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+        return true;
+    }
+    const char* allowed = "!#$%&'()-@^_`{}~";
+    for (int i = 0; allowed[i] != '\0'; i++) {
+        if (c == allowed[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// "readme.txt" -> "README  TXT". False for anything that isn't a real 8.3
+// name (base over 8 or extension over 3 characters, a second dot, a
+// character 8.3 can't hold) - this driver has no long-name entries, and
+// silently cutting a name down would make two different names collide
+// on the same entry.
+static bool name_to_83(const char* input, char out[11]) {
     int i = 0;
     while (i < 11) {
         out[i] = ' ';
@@ -166,31 +187,38 @@ static void name_to_83(const char* input, char out[11]) {
     }
     int in_i = 0;
     int out_i = 0;
-    while (input[in_i] != '\0' && input[in_i] != '.' && out_i < 8) {
+    while (input[in_i] != '\0' && input[in_i] != '.') {
         char c = input[in_i];
         if (c >= 'a' && c <= 'z') {
             c = (char) (c - 'a' + 'A');
+        }
+        if (out_i == 8 || !valid_83_char(c)) {
+            return false;
         }
         out[out_i] = c;
         out_i = out_i + 1;
         in_i = in_i + 1;
     }
-    while (input[in_i] != '\0' && input[in_i] != '.') {
-        in_i = in_i + 1;
+    if (out_i == 0) {
+        return false;
     }
     if (input[in_i] == '.') {
         in_i = in_i + 1;
         int ext_i = 8;
-        while (input[in_i] != '\0' && ext_i < 11) {
+        while (input[in_i] != '\0') {
             char c = input[in_i];
             if (c >= 'a' && c <= 'z') {
                 c = (char) (c - 'a' + 'A');
+            }
+            if (ext_i == 11 || !valid_83_char(c)) {
+                return false;
             }
             out[ext_i] = c;
             ext_i = ext_i + 1;
             in_i = in_i + 1;
         }
     }
+    return true;
 }
 
 static bool name_matches_83(const fat32_dir_entry* e, const char name_83[11]) {
@@ -249,7 +277,9 @@ static int split_path(const char* path, char components[][12]) {
         while (*path == '/') {
             path = path + 1;
         }
-        name_to_83(raw, components[count]);
+        if (!name_to_83(raw, components[count])) {
+            return -1;  // a name no entry on this volume can have
+        }
         count = count + 1;
     }
     return count;
@@ -348,7 +378,7 @@ static void write_entry_at(uint32_t lba, uint32_t offset, const fat32_dir_entry*
 static bool resolve_parent_dir(const char* path, uint32_t* parent_cluster_out, char last_name_out[11]) {
     char components[MAX_PATH_DEPTH][12];
     int count = split_path(path, components);
-    if (count == 0) {
+    if (count <= 0) {
         return false;
     }
     uint32_t current = g_fat32.root_cluster;
@@ -376,6 +406,9 @@ static bool resolve_parent_dir(const char* path, uint32_t* parent_cluster_out, c
 static bool resolve_dir(const char* path, uint32_t* dir_cluster_out) {
     char components[MAX_PATH_DEPTH][12];
     int count = split_path(path, components);
+    if (count < 0) {
+        return false;
+    }
     uint32_t current = g_fat32.root_cluster;
     int i = 0;
     while (i < count) {
