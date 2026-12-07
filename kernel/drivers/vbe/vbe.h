@@ -32,6 +32,16 @@ bool vbe_init_multiboot2(void);
 // preferred_height) - zero regression to the existing QEMU/VirtualBox
 // Bochs dev loop.
 bool graphics_init(uint32_t preferred_width, uint32_t preferred_height);
+// Switches a DISPI (Bochs/VirtualBox) framebuffer to width x height,
+// 32bpp, at runtime. False (mode unchanged) for a bootloader-set
+// framebuffer, a size outside 640x480..the adapter's max, a width not a
+// multiple of 8, or a mode the video memory can't hold.
+bool vbe_set_mode(uint32_t width, uint32_t height);
+// The adapter's largest mode (DISPI caps); the current mode otherwise.
+void vbe_max_mode(uint32_t* width_out, uint32_t* height_out);
+// The resolution graphics_init() asks for when nothing chose one.
+#define DEFAULT_SCREEN_WIDTH 1024
+#define DEFAULT_SCREEN_HEIGHT 768
 uint16_t vbe_read_reg(uint16_t index);
 uint32_t vbe_lfb_phys(void);
 void fb_put_pixel(uint32_t x, uint32_t y, uint32_t color);

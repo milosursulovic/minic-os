@@ -109,7 +109,9 @@ static bool defilter(uint8_t* raw, uint32_t width, uint32_t height, uint32_t bpp
     return true;
 }
 
-bool png_decode(const uint8_t* data, uint32_t size, image* out) {
+// argb: keep the alpha channel (0xAARRGGBB, an RGB image fully opaque)
+// instead of image.h's binary IMAGE_TRANSPARENT convention.
+static bool decode(const uint8_t* data, uint32_t size, image* out, bool argb) {
     if (size < PNG_SIG_LEN) {
         return false;
     }
@@ -242,7 +244,10 @@ bool png_decode(const uint8_t* data, uint32_t size, image* out) {
             uint8_t g = prow[x * bpp + 1];
             uint8_t bch = prow[x * bpp + 2];
             uint32_t color;
-            if (bpp == 4 && prow[x * bpp + 3] == 0) {
+            uint32_t alpha = bpp == 4 ? prow[x * bpp + 3] : 255;
+            if (argb) {
+                color = (alpha << 24) | ((uint32_t) r << 16) | ((uint32_t) g << 8) | (uint32_t) bch;
+            } else if (alpha == 0) {
                 color = IMAGE_TRANSPARENT;
             } else {
                 color = ((uint32_t) r << 16) | ((uint32_t) g << 8) | (uint32_t) bch;
@@ -256,4 +261,12 @@ bool png_decode(const uint8_t* data, uint32_t size, image* out) {
     out->height = height;
     out->pixels = pixels;
     return true;
+}
+
+bool png_decode(const uint8_t* data, uint32_t size, image* out) {
+    return decode(data, size, out, false);
+}
+
+bool png_decode_argb(const uint8_t* data, uint32_t size, image* out) {
+    return decode(data, size, out, true);
 }

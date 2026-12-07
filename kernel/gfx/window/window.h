@@ -6,9 +6,11 @@
 
 #pragma GCC visibility push(hidden)
 
-#define WINDOW_SLOTS 8
+#define WINDOW_SLOTS 32
 #define WINDOW_TITLE_MAX 48
-#define TITLEBAR_HEIGHT 20
+#define TITLEBAR_HEIGHT 28
+// A window's titlebar icon (window_set_icon), ARGB.
+#define WINDOW_ICON_SIZE 16
 #define WINDOW_BACKGROUND_COLOR 0x00202020u
 
 // A maximized window fills the screen minus this much at the bottom, so
@@ -16,18 +18,8 @@
 // also 20 - coincidence, not shared, since the compositor doesn't
 // otherwise know the taskbar exists as a concept) stays reachable while
 // something is maximized.
-#define MAXIMIZE_TASKBAR_RESERVE 20
+#define MAXIMIZE_TASKBAR_RESERVE 40
 
-// Caps a window's body (not counting the titlebar, unless borderless) -
-// and its content buffer, which is sized for the max rather than tracked
-// per-window. Both are the full screen size so a borderless window can
-// span it (the desktop shell's 800x600 wallpaper) - this check applies
-// unconditionally, even to a flat-body_color window that never draws
-// content, so the wallpaper needs real headroom here, not just enough
-// for the 800x20 taskbar. Real static memory cost (WINDOW_SLOTS * WIDTH *
-// HEIGHT * 4 bytes = 8 * 800 * 600 * 4 ~= 15.4MB), accepted deliberately.
-#define WINDOW_CONTENT_MAX_WIDTH 800
-#define WINDOW_CONTENT_MAX_HEIGHT 600
 
 typedef struct {
     bool used;
@@ -69,6 +61,16 @@ typedef struct {
     int32_t restore_y;
     uint32_t restore_width;
     uint32_t restore_height;
+    // The body's pixels, row stride content_w - physically contiguous
+    // frames (identity-mapped), sized to the biggest body this window has
+    // had: growing reallocates and keeps the old pixels, shrinking keeps
+    // the buffer, so a restore after maximize shows what was there.
+    uint32_t* content;
+    uint32_t content_w;
+    uint32_t content_h;
+    uint32_t content_pages;
+    bool has_icon;
+    uint32_t icon[WINDOW_ICON_SIZE * WINDOW_ICON_SIZE];
 } window;
 
 // Set by syscall (register_terminal_window) the moment
@@ -146,20 +148,17 @@ int window_pop_key(int window_id);
 extern window g_windows[WINDOW_SLOTS];
 extern int g_window_zorder[WINDOW_SLOTS];
 extern int g_window_zorder_count;
-// [id][y * WINDOW_CONTENT_MAX_WIDTH + x], local to the window's body (y=0 is
-// the row right below the titlebar) - only meaningful once has_content.
-extern uint32_t g_window_content[WINDOW_SLOTS][WINDOW_CONTENT_MAX_WIDTH * WINDOW_CONTENT_MAX_HEIGHT];
 
 // Returns the new window's id (its g_windows[] slot), or -1 if out of slots,
-// the body exceeds the content-buffer cap, or the bounds don't fit on
+// out of memory for its content buffer, or the bounds don't fit on
 // screen. New windows land on top.
 int window_create(int32_t x, int32_t y, uint32_t width, uint32_t height, uint32_t body_color, uint32_t title_color);
 // Same slot/z-order logic as window_create(), but no titlebar is drawn or
-// reserved - height only has to fit WINDOW_CONTENT_MAX_HEIGHT, not clear
-// TITLEBAR_HEIGHT first. Returns -1 on the same failure conditions.
+// reserved - height doesn't have to clear TITLEBAR_HEIGHT first. Returns
+// -1 on the same failure conditions.
 int window_create_borderless(int32_t x, int32_t y, uint32_t width, uint32_t height, uint32_t body_color);
 bool window_move(int id, int32_t x, int32_t y);
-// Same bounds checks as window_create (content-buffer cap, fits on
+// Same bounds checks as window_create (content buffer, fits on
 // screen at the window's CURRENT x/y) - refuses if the window is
 // currently maximized (restore it first) or the result would be smaller
 // than a usable minimum. A resized window shows more/less of its
@@ -217,9 +216,21 @@ void window_content_changed(int id);
 // The topmost window covering screen point (x, y), or -1 (desktop).
 int window_at(int32_t x, int32_t y);
 bool window_set_title(int id, const char* title);
+// Alpha-blends a w x h ARGB image (alpha in the top byte, 0 = transparent)
+// into id's content at body-local (x, y), clipped to the body.
+bool window_blit(int id, int32_t x, int32_t y, uint32_t w, uint32_t h, const uint32_t* pixels);
+// WINDOW_ICON_SIZE x WINDOW_ICON_SIZE ARGB, drawn at the titlebar's left.
+bool window_set_icon(int id, const uint32_t* pixels);
+// Taskbar actions: activate = un-minimize, raise and focus; !activate =
+// minimize (and drop focus if it had it).
+bool window_activate(int id, bool activate);
 // begin: start (nest) a batch; !begin: end one - recompositing if anything
 // was drawn during it.
 bool window_batch(int id, bool begin);
+// The screen mode changed (vbe_set_mode): maximized/fullscreen windows
+// take the new size, every other window is pulled back on screen (and
+// shrunk if wider/taller than it), then everything recomposites.
+void window_display_changed(void);
 // Writes one pixel into the compositor's off-screen backbuffer (bounds-
 // checked, out-of-range is a silent no-op) - the one seam gfx/image.c's
 // generic draw_image() needs; the backbuffer array itself and every other

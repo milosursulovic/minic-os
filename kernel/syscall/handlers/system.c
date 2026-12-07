@@ -6,6 +6,8 @@
 #include "../../mm/frames/frames.h"
 #include "../../lib/rand.h"
 #include "../../net/netdev/netdev.h"
+#include "../../drivers/acpi/acpi.h"
+#include "../../sched/task.h"
 #include "../../../proc/process.h"
 
 #pragma GCC visibility push(hidden)
@@ -164,7 +166,7 @@ bool syscall_system(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     }
     if (num == 40) {
         sys_info_args* args = (sys_info_args*) a1;
-        *args->total_frames_out = g_total_frames;
+        *args->total_frames_out = g_ram_frames;
         *args->free_frames_out = g_free_frame_count;
         uint32_t file_count;
         fs_superblock_info(&file_count);
@@ -177,6 +179,21 @@ bool syscall_system(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         // reused), or -1.
         int proc_index = spawn_gui_app_index((int) a1);
         *result = proc_index < 0 ? (uint64_t) -1 : (uint64_t) g_processes[proc_index].pid;
+        return true;
+    }
+    if (num == 156) {
+        // power(action): 0 = shut down (ACPI S5), 1 = reboot. Root only.
+        // Returns -1 if refused or if shutdown isn't possible here.
+        int proc = g_tasks[g_current_task].process_index;
+        if (proc < 0 || g_processes[proc].uid != 0 || a1 > 1) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        if (a1 == 1) {
+            power_reboot();
+        }
+        acpi_power_off();
+        *result = (uint64_t) -1;  // still running: no usable S5
         return true;
     }
     if (num == 148) {

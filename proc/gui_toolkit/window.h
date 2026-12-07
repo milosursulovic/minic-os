@@ -228,3 +228,101 @@ static __attribute__((unused)) bool gt_text_measure(uint32_t pixel_size, const c
 static __attribute__((unused)) bool gt_window_set_title(int id, const char* title) {
     return gt_syscall(144, (uint64_t) id, (uint64_t) title, 0) == 0;
 }
+
+// --- screen mode (syscalls 149/150) ---
+
+static __attribute__((unused)) uint32_t gt_screen_width(void) {
+    return (uint32_t) gt_syscall(149, 0, 0, 0);
+}
+
+static __attribute__((unused)) uint32_t gt_screen_height(void) {
+    return (uint32_t) gt_syscall(149, 1, 0, 0);
+}
+
+// The display adapter's largest mode.
+static __attribute__((unused)) void gt_screen_max(uint32_t* width_out, uint32_t* height_out) {
+    *width_out = (uint32_t) gt_syscall(149, 2, 0, 0);
+    *height_out = (uint32_t) gt_syscall(149, 3, 0, 0);
+}
+
+// Switches the screen to width x height; false if the adapter can't (the
+// mode stays as it was). Every window is pulled back on screen.
+static __attribute__((unused)) bool gt_set_screen_mode(uint32_t width, uint32_t height) {
+    return gt_syscall(150, width, height, 0) == 0;
+}
+
+// --- images, icons, the taskbar's window list (syscalls 151-154) ---
+
+typedef struct __attribute__((packed)) {
+    uint32_t id;
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+    const uint32_t* pixels;
+} gt_window_blit_args;
+
+// Alpha-blends a width x height ARGB image into the caller's own window.
+static __attribute__((unused)) bool gt_window_blit(int id, int32_t x, int32_t y, uint32_t width, uint32_t height,
+                                                   const uint32_t* pixels) {
+    gt_window_blit_args args;
+    args.id = (uint32_t) id;
+    args.x = x;
+    args.y = y;
+    args.width = width;
+    args.height = height;
+    args.pixels = pixels;
+    return gt_syscall(151, (uint64_t) &args, 0, 0) == 0;
+}
+
+#define GT_WINDOW_ICON_SIZE 16
+
+// 16x16 ARGB titlebar icon for the caller's own window.
+static __attribute__((unused)) bool gt_window_set_icon_pixels(int id, const uint32_t* pixels) {
+    return gt_syscall(152, (uint64_t) id, (uint64_t) pixels, 0) == 0;
+}
+
+#define GT_WINDOW_INFO_FOCUSED 0x01
+#define GT_WINDOW_INFO_MINIMIZED 0x02
+#define GT_WINDOW_INFO_HAS_ICON 0x04
+#define GT_WINDOW_INFO_FULLSCREEN 0x08
+#define GT_WINDOW_TITLE_MAX 48
+
+typedef struct __attribute__((packed)) {
+    uint32_t id;
+    uint32_t flags;  // GT_WINDOW_INFO_*
+    int32_t owner_pid;  // -1 = a kernel-owned window
+    char title[GT_WINDOW_TITLE_MAX];
+    uint32_t icon[GT_WINDOW_ICON_SIZE * GT_WINDOW_ICON_SIZE];
+} gt_window_info;
+
+// Window slot `slot`: 1 = a titled window (out filled), 0 = free or
+// borderless, -1 = past the last slot.
+static __attribute__((unused)) int gt_window_list(int slot, gt_window_info* out) {
+    return (int) (int64_t) gt_syscall(153, (uint64_t) slot, (uint64_t) out, 0);
+}
+
+// Moves and resizes the caller's own window in one step.
+static __attribute__((unused)) bool gt_window_set_bounds(int id, int32_t x, int32_t y, uint32_t width,
+                                                         uint32_t height) {
+    uint64_t pos = (uint64_t) (uint32_t) x | ((uint64_t) (uint32_t) y << 32);
+    uint64_t size = (uint64_t) width | ((uint64_t) height << 32);
+    return gt_syscall(157, (uint64_t) id, pos, size) == 0;
+}
+
+// Brings window id to the top of the stack (no focus change).
+static __attribute__((unused)) bool gt_window_raise(int id) {
+    return gt_syscall(28, (uint64_t) id, 0, 0) == 0;
+}
+
+// The window a click at screen (x, y) would land on, or -1.
+static __attribute__((unused)) int gt_window_at(int32_t x, int32_t y) {
+    return (int) (int64_t) gt_syscall(136, (uint64_t) (int64_t) x, (uint64_t) (int64_t) y, 0);
+}
+
+// activate: restore, raise and focus; !activate: minimize.
+static __attribute__((unused)) bool gt_window_activate(int id, bool activate) {
+    return gt_syscall(154, (uint64_t) id, activate ? 1 : 0, 0) == 0;
+}
+
+

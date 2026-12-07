@@ -26,7 +26,7 @@
 #include "../../gui_toolkit.h"
 
 #define WINDOW_W 320
-#define WINDOW_H 442
+#define WINDOW_H 450
 #define DISPLAY_H 90
 #define BUTTON_H 44
 #define BUTTON_FONT 18
@@ -788,6 +788,9 @@ __attribute__((section(".text.start")))
 void _start(void) {
     gt_app_init(&g_app, "calculator");
     gt_app_window* w = gt_app_window_create(&g_app, "Calculator", WINDOW_W, WINDOW_H);
+    if (w != NULL) {
+        gt_app_window_set_icon(w, GT_ICON_CALCULATOR);
+    }
     if (w == NULL) {
         gt_syscall(12, 0, 0, 0);
     }

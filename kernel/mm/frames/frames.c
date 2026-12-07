@@ -26,6 +26,7 @@ extern uint8_t _kernel_end;  // boot/linker.ld - real end of .bss, 4K-aligned
 static uint8_t g_frame_bitmap[32768];
 uint32_t g_total_frames;
 uint32_t g_free_frame_count;
+uint32_t g_ram_frames;
 void* g_last_frame;
 
 // Save/restore IF (not a bare cli/sti pair, so this is correct regardless
@@ -81,6 +82,12 @@ static void frame_clear(uint32_t frame) {
 // tag/entry format differs) - clamps to [kernel_end, 1GB) then clears
 // (marks free) every frame in the real, clamped range.
 static void mark_range_free(uint64_t start, uint64_t end, uint64_t kernel_end) {
+    // Real RAM below the 1GB the allocator covers, kernel image included
+    // - what "total memory" means to a user (sys_info).
+    uint64_t ram_end = end > 1073741824 ? 1073741824 : end;
+    if (ram_end > start) {
+        g_ram_frames = g_ram_frames + (uint32_t) ((ram_end - start) / 4096);
+    }
     if (start < kernel_end) {
         start = kernel_end;
     }
@@ -163,6 +170,46 @@ void* alloc_frame(void) {
     }
     restore_interrupts(saved_flags);
     return NULL;
+}
+
+// `count` physically contiguous frames (so, below 1GB, one contiguous
+// identity-mapped buffer), first fit; NULL if no run that long is free.
+void* alloc_frames_contiguous(uint32_t count) {
+    if (count == 0) {
+        return NULL;
+    }
+    uint64_t saved_flags = disable_interrupts();
+    uint32_t run = 0;
+    uint32_t i = 0;
+    while (i < g_total_frames) {
+        if (frame_test(i)) {
+            run = 0;
+        } else {
+            run = run + 1;
+            if (run == count) {
+                uint32_t first = i + 1 - count;
+                uint32_t f = first;
+                while (f <= i) {
+                    frame_set(f);
+                    f = f + 1;
+                }
+                g_free_frame_count = g_free_frame_count - count;
+                restore_interrupts(saved_flags);
+                return (void*) ((uint64_t) first * 4096);
+            }
+        }
+        i = i + 1;
+    }
+    restore_interrupts(saved_flags);
+    return NULL;
+}
+
+void free_frames_contiguous(void* addr, uint32_t count) {
+    uint32_t i = 0;
+    while (i < count) {
+        free_frame((void*) ((uint64_t) addr + (uint64_t) i * 4096));
+        i = i + 1;
+    }
 }
 
 void free_frame(void* addr) {

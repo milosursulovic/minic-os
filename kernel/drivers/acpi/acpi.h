@@ -94,5 +94,7 @@ void acpi_power_off(void);
 // Writes the FADT reset register if the platform declares one. Returns
 // only if it didn't take effect.
 void acpi_reset(void);
+// acpi_reset(), else the 8042 reset pulse. Never returns.
+void power_reboot(void);
 
 #pragma GCC visibility pop

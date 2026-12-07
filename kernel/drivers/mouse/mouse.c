@@ -8,6 +8,7 @@
 #include "../io/io.h"
 #include "../device_manager/device_manager.h"
 #include "../../sched/task.h"
+#include "../vbe/vbe.h"
 
 static const uint16_t PS2_DATA = 0x60;
 static const uint16_t PS2_STATUS_CMD = 0x64;
@@ -15,6 +16,24 @@ static const uint32_t PS2_WAIT_LIMIT = 100000;  // bounded poll, fail-clean like
 
 volatile int32_t g_mouse_x = 400;  // starts centered in the fb milestone's 800x600 space
 volatile int32_t g_mouse_y = 300;
+
+// Keeps the cursor on the current screen (800x600 before graphics mode).
+void mouse_clamp(void) {
+    int32_t max_x = g_fb_enabled ? (int32_t) g_fb_width - 1 : 799;
+    int32_t max_y = g_fb_enabled ? (int32_t) g_fb_height - 1 : 599;
+    if (g_mouse_x < 0) {
+        g_mouse_x = 0;
+    }
+    if (g_mouse_x > max_x) {
+        g_mouse_x = max_x;
+    }
+    if (g_mouse_y < 0) {
+        g_mouse_y = 0;
+    }
+    if (g_mouse_y > max_y) {
+        g_mouse_y = max_y;
+    }
+}
 volatile uint8_t g_mouse_buttons;
 volatile uint32_t g_mouse_packet_count;
 bool g_mouse_has_wheel;
@@ -168,18 +187,7 @@ void mouse_handle_byte(uint8_t byte) {
 
     g_mouse_x = g_mouse_x + dx;
     g_mouse_y = g_mouse_y - dy;  // PS/2's Y axis is inverted vs. screen coordinates
-    if (g_mouse_x < 0) {
-        g_mouse_x = 0;
-    }
-    if (g_mouse_x > 799) {
-        g_mouse_x = 799;
-    }
-    if (g_mouse_y < 0) {
-        g_mouse_y = 0;
-    }
-    if (g_mouse_y > 599) {
-        g_mouse_y = 599;
-    }
+    mouse_clamp();
 
     g_mouse_buttons = flags & 0x07;
     if (g_mouse_has_wheel) {

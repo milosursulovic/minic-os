@@ -10,6 +10,7 @@
 
 #include "gui_toolkit/core.h"
 #include "gui_toolkit/window.h"
+#include "gui_toolkit/icons.h"
 #include "gui_toolkit/system.h"
 #include "gui_toolkit/file.h"
 #include "gui_toolkit/vfs.h"

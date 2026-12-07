@@ -36,7 +36,7 @@
 #define EDITOR_PAD_X 6
 #define EDITOR_LINE_DRAW_MAX 512
 #define EDITOR_WINDOW_W 640
-#define EDITOR_WINDOW_H 440
+#define EDITOR_WINDOW_H 448
 #define EDITOR_WHEEL_LINES 3
 
 #define COLOR_BG 0xFFFFFF
@@ -796,6 +796,9 @@ void _start(void) {
     gt_app_init(&g_app, "editor");
     gt_app_on_message(&g_app, on_message);
     e->window = gt_app_window_create(&g_app, "Untitled - Editor", EDITOR_WINDOW_W, EDITOR_WINDOW_H);
+    if (e->window != NULL) {
+        gt_app_window_set_icon(e->window, GT_ICON_EDITOR);
+    }
     if (e->window == NULL) {
         gt_syscall(12, 0, 0, 0);
     }

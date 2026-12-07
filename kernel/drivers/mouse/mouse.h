@@ -24,4 +24,6 @@ void mouse_handle_byte(uint8_t byte);
 // (positive = scrolled up) - always 0 if g_mouse_has_wheel is false.
 int32_t mouse_take_wheel_delta(void);
 
+void mouse_clamp(void);
+
 #pragma GCC visibility pop

@@ -5,6 +5,8 @@
 #include "../../gfx/window/window.h"
 #include "../../drivers/mouse/mouse.h"
 #include "../../drivers/vbe/vbe.h"
+#include "../../gfx/icons/icons.h"
+#include "../../../proc/process.h"
 
 typedef struct __attribute__((packed)) {
     int32_t x;
@@ -67,6 +69,28 @@ typedef struct __attribute__((packed)) {
     char title[NOTIFY_TITLE_MAX];
     char body[NOTIFY_BODY_MAX];
 } notification_out;
+
+typedef struct __attribute__((packed)) {
+    uint32_t id;
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+    const uint32_t* pixels;
+} window_blit_args;
+
+// window_list's per-window record (proc/gui_toolkit mirrors it).
+#define WINDOW_INFO_FOCUSED 0x01
+#define WINDOW_INFO_MINIMIZED 0x02
+#define WINDOW_INFO_HAS_ICON 0x04
+#define WINDOW_INFO_FULLSCREEN 0x08
+typedef struct __attribute__((packed)) {
+    uint32_t id;
+    uint32_t flags;
+    int32_t owner_pid;  // -1 = a kernel-owned window
+    char title[WINDOW_TITLE_MAX];
+    uint32_t icon[WINDOW_ICON_SIZE * WINDOW_ICON_SIZE];
+} window_info_out;
 
 static bool caller_owns_window(int id) {
     return id >= 0 && id < WINDOW_SLOTS && g_windows[id].used
@@ -144,7 +168,7 @@ static bool syscall_desktop_ipc(uint64_t num, uint64_t a1, uint64_t a2, uint64_t
 bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     if (num == 26) {
         if (!g_fb_enabled) {
-            graphics_init(800, 600);
+            graphics_init(DEFAULT_SCREEN_WIDTH, DEFAULT_SCREEN_HEIGHT);
         }
         window_create_args* args = (window_create_args*) a1;
         int id = window_create(args->x, args->y, args->width, args->height,
@@ -206,6 +230,128 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             | (((uint64_t) (uint32_t) g_mouse_y & 0xFFFF) << 16)
             | ((uint64_t) g_mouse_buttons << 32);
         *result = packed;
+        return true;
+    }
+    if (num == 151) {
+        // window_blit(args) - ARGB image into the caller's own window.
+        window_blit_args* args = (window_blit_args*) a1;
+        if (args == NULL || !caller_owns_window((int) args->id)
+            || !window_blit((int) args->id, args->x, args->y, args->width, args->height, args->pixels)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        window_content_changed((int) args->id);
+        *result = 0;
+        return true;
+    }
+    if (num == 157) {
+        // window_set_bounds(id, x | y << 32, width | height << 32) - moves
+        // and resizes the caller's own window (the desktop shell keeping
+        // its wallpaper and taskbar matched to the screen mode).
+        int32_t x = (int32_t) (uint32_t) a2;
+        int32_t y = (int32_t) (uint32_t) (a2 >> 32);
+        uint32_t width = (uint32_t) a3;
+        uint32_t height = (uint32_t) (a3 >> 32);
+        if (!caller_owns_window((int) a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        // Move first when shrinking toward the origin is needed, resize
+        // first otherwise - each step alone must still fit the screen.
+        bool ok = window_move((int) a1, x, y) ? window_resize((int) a1, width, height)
+                                               : window_resize((int) a1, width, height) && window_move((int) a1, x, y);
+        compositor_redraw();
+        *result = ok ? 0 : (uint64_t) -1;
+        return true;
+    }
+    if (num == 152) {
+        // window_set_icon(id, pixels) - the caller's own window.
+        if (!caller_owns_window((int) a1) || !window_set_icon((int) a1, (const uint32_t*) a2)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        compositor_redraw();
+        *result = 0;
+        return true;
+    }
+    if (num == 153) {
+        // window_list(slot, out) -> 1 = a titled (bordered) window, out
+        // filled; 0 = free or borderless slot; -1 = past the last slot.
+        // The taskbar's window buttons.
+        int id = (int) a1;
+        if (id < 0 || id >= WINDOW_SLOTS) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        window* w = &g_windows[id];
+        if (!w->used || w->borderless) {
+            *result = 0;
+            return true;
+        }
+        window_info_out* out = (window_info_out*) a2;
+        out->id = (uint32_t) id;
+        out->flags = (id == g_focused_window_id ? WINDOW_INFO_FOCUSED : 0)
+            | (w->minimized ? WINDOW_INFO_MINIMIZED : 0) | (w->has_icon ? WINDOW_INFO_HAS_ICON : 0)
+            | (w->fullscreen ? WINDOW_INFO_FULLSCREEN : 0);
+        out->owner_pid = w->owner_process >= 0 ? (int32_t) g_processes[w->owner_process].pid : -1;
+        for (int i = 0; i < WINDOW_TITLE_MAX; i++) {
+            out->title[i] = w->title[i];
+        }
+        for (int i = 0; i < WINDOW_ICON_SIZE * WINDOW_ICON_SIZE; i++) {
+            out->icon[i] = w->has_icon ? w->icon[i] : 0;
+        }
+        *result = 1;
+        return true;
+    }
+    if (num == 154) {
+        // window_activate(id, activate) - the taskbar: 1 = restore, raise
+        // and focus, 0 = minimize.
+        *result = window_activate((int) a1, a2 != 0) ? 0 : (uint64_t) -1;
+        if (*result == 0) {
+            compositor_redraw();
+        }
+        return true;
+    }
+    if (num == 155) {
+        // icon_get(id, size, out) - size x size ARGB pixels of system icon
+        // `id` (kernel/gfx/icons/icons.h) into the caller's buffer.
+        *result = icon_get((int) a1, (uint32_t) a2, (uint32_t*) a3) ? 0 : (uint64_t) -1;
+        return true;
+    }
+    if (num == 149) {
+        // display_info(field): 0 = width, 1 = height, 2/3 = the adapter's
+        // largest mode's width/height. Starts graphics mode if it isn't on
+        // yet, so the answer is the screen apps will actually get.
+        if (!g_fb_enabled) {
+            graphics_init(DEFAULT_SCREEN_WIDTH, DEFAULT_SCREEN_HEIGHT);
+        }
+        uint32_t max_w;
+        uint32_t max_h;
+        vbe_max_mode(&max_w, &max_h);
+        if (a1 == 0) {
+            *result = g_fb_width;
+        } else if (a1 == 1) {
+            *result = g_fb_height;
+        } else if (a1 == 2) {
+            *result = max_w;
+        } else if (a1 == 3) {
+            *result = max_h;
+        } else {
+            *result = (uint64_t) -1;
+        }
+        return true;
+    }
+    if (num == 150) {
+        // display_set_mode(width, height) -> 0, or -1 (mode unchanged).
+        if (!g_fb_enabled) {
+            graphics_init(DEFAULT_SCREEN_WIDTH, DEFAULT_SCREEN_HEIGHT);
+        }
+        if (!vbe_set_mode((uint32_t) a1, (uint32_t) a2)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        window_display_changed();
+        *result = 0;
         return true;
     }
     if (num == 144) {
@@ -286,7 +432,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     }
     if (num == 34) {
         if (!g_fb_enabled) {
-            graphics_init(800, 600);
+            graphics_init(DEFAULT_SCREEN_WIDTH, DEFAULT_SCREEN_HEIGHT);
         }
         window_create_borderless_args* args = (window_create_borderless_args*) a1;
         int id = window_create_borderless(args->x, args->y, args->width, args->height,

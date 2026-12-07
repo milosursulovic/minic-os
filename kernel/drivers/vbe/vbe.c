@@ -21,9 +21,15 @@ static const uint16_t VBE_DISPI_INDEX_XRES = 1;
 static const uint16_t VBE_DISPI_INDEX_YRES = 2;
 static const uint16_t VBE_DISPI_INDEX_BPP = 3;
 static const uint16_t VBE_DISPI_INDEX_ENABLE = 4;
+static const uint16_t VBE_DISPI_INDEX_VIRT_WIDTH = 6;
+static const uint16_t VBE_DISPI_INDEX_X_OFFSET = 8;
+static const uint16_t VBE_DISPI_INDEX_Y_OFFSET = 9;
 
 static const uint16_t VBE_DISPI_DISABLED = 0x00;
 static const uint16_t VBE_DISPI_ENABLED = 0x01;
+// With this set in ENABLE, XRES/YRES/BPP read back the adapter's maximums
+// instead of the current mode.
+static const uint16_t VBE_DISPI_GETCAPS = 0x02;
 static const uint16_t VBE_DISPI_LFB_ENABLED = 0x40;
 
 // Below this, port 0x1CE/0x1CF isn't a real DISPI interface. NOT
@@ -59,6 +65,12 @@ uint32_t g_fb_pitch;
 bool g_fb_enabled;
 
 static uint32_t g_fb_lfb_phys;
+// Pages of the LFB mapped at FB_VADDR so far - a mode switch to a bigger
+// mode maps only the pages past this. The LFB base never moves.
+static uint32_t g_fb_mapped_pages;
+// The mode came from vbe_init() (DISPI), so vbe_set_mode() can change it;
+// a bootloader-negotiated framebuffer stays at whatever it was given.
+static bool g_fb_dispi;
 
 static void vbe_write_reg(uint16_t index, uint16_t value) {
     outw(VBE_DISPI_IOPORT_INDEX, index);
@@ -95,7 +107,7 @@ static bool find_vga_device(uint8_t* bus_out, uint8_t* device_out, uint8_t* func
 // worth of pages starting at physical `phys` to FB_VADDR, writable/non-exec.
 static bool map_framebuffer_pages(uint64_t phys, uint32_t total_bytes) {
     uint32_t pages = (total_bytes + 4095) / 4096;
-    uint32_t page = 0;
+    uint32_t page = g_fb_mapped_pages;
     while (page < pages) {
         uint64_t vaddr = FB_VADDR + ((uint64_t) page * 4096);
         uint64_t paddr = phys + ((uint64_t) page * 4096);
@@ -103,7 +115,58 @@ static bool map_framebuffer_pages(uint64_t phys, uint32_t total_bytes) {
             return false;
         }
         page = page + 1;
+        g_fb_mapped_pages = page;
     }
+    return true;
+}
+
+static void dispi_program(uint32_t width, uint32_t height) {
+    vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_DISABLED);
+    vbe_write_reg(VBE_DISPI_INDEX_XRES, (uint16_t) width);
+    vbe_write_reg(VBE_DISPI_INDEX_YRES, (uint16_t) height);
+    vbe_write_reg(VBE_DISPI_INDEX_BPP, 32);
+    vbe_write_reg(VBE_DISPI_INDEX_VIRT_WIDTH, (uint16_t) width);
+    vbe_write_reg(VBE_DISPI_INDEX_X_OFFSET, 0);
+    vbe_write_reg(VBE_DISPI_INDEX_Y_OFFSET, 0);
+    vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED);
+}
+
+void vbe_max_mode(uint32_t* width_out, uint32_t* height_out) {
+    if (!g_fb_dispi) {
+        *width_out = g_fb_width;
+        *height_out = g_fb_height;
+        return;
+    }
+    vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED | VBE_DISPI_GETCAPS);
+    *width_out = vbe_read_reg(VBE_DISPI_INDEX_XRES);
+    *height_out = vbe_read_reg(VBE_DISPI_INDEX_YRES);
+    vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED);
+}
+
+bool vbe_set_mode(uint32_t width, uint32_t height) {
+    if (!g_fb_enabled || !g_fb_dispi) {
+        return false;
+    }
+    if (width == g_fb_width && height == g_fb_height) {
+        return true;
+    }
+    uint32_t max_w;
+    uint32_t max_h;
+    vbe_max_mode(&max_w, &max_h);
+    if (width < 640 || height < 480 || width > max_w || height > max_h || width % 8 != 0) {
+        return false;
+    }
+    dispi_program(width, height);
+    // The adapter shrinks a mode its video memory can't hold instead of
+    // refusing it - read back what it actually took.
+    bool took = vbe_read_reg(VBE_DISPI_INDEX_XRES) == width && vbe_read_reg(VBE_DISPI_INDEX_YRES) == height;
+    if (!took || !map_framebuffer_pages((uint64_t) g_fb_lfb_phys, width * 4 * height)) {
+        dispi_program(g_fb_width, g_fb_height);
+        return false;
+    }
+    g_fb_width = width;
+    g_fb_height = height;
+    g_fb_pitch = width * 4;
     return true;
 }
 
@@ -121,11 +184,7 @@ bool vbe_init(uint32_t width, uint32_t height) {
         return false;
     }
 
-    vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_DISABLED);
-    vbe_write_reg(VBE_DISPI_INDEX_XRES, (uint16_t) width);
-    vbe_write_reg(VBE_DISPI_INDEX_YRES, (uint16_t) height);
-    vbe_write_reg(VBE_DISPI_INDEX_BPP, 32);
-    vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED);
+    dispi_program(width, height);
 
     uint32_t pitch = width * 4;
     uint32_t total_bytes = pitch * height;
@@ -139,6 +198,7 @@ bool vbe_init(uint32_t width, uint32_t height) {
     g_fb_height = height;
     g_fb_pitch = pitch;
     g_fb_enabled = true;
+    g_fb_dispi = true;
     device_manager_bind(pci_node_of(bus, device, function), "Bochs VBE framebuffer");
     return true;
 }

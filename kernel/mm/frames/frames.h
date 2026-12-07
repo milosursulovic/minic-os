@@ -128,10 +128,15 @@ static inline multiboot2_tag* multiboot2_next_tag(multiboot2_tag* tag) {
 
 extern uint32_t g_total_frames;
 extern uint32_t g_free_frame_count;
+// Frames of real RAM (the memory map's usable ranges below 1GB, the
+// kernel image included). g_total_frames is the bitmap's fixed 1GB span.
+extern uint32_t g_ram_frames;
 extern void* g_last_frame;
 
 void frames_init(void);
 void* alloc_frame(void);
 void free_frame(void* addr);
+void* alloc_frames_contiguous(uint32_t count);
+void free_frames_contiguous(void* addr, uint32_t count);
 
 #pragma GCC visibility pop

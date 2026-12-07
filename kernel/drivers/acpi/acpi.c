@@ -376,3 +376,22 @@ void acpi_reset(void) {
         spins = spins + 1;
     }
 }
+
+// Platform reset: the FADT reset register first, then the 8042 keyboard
+// controller's CPU-reset pulse (drain its output buffer and wait for the
+// input buffer to empty first - a command written mid-transaction is
+// unreliable). Never returns.
+void power_reboot(void) {
+    acpi_reset();
+    uint8_t status;
+    do {
+        status = inb(0x64);
+        if (status & 1) {
+            inb(0x60);
+        }
+    } while (status & 2);
+    outb(0x64, 0xFE);
+    for (;;) {
+        __asm__ volatile("cli; hlt");
+    }
+}

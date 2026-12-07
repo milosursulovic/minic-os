@@ -24,5 +24,8 @@
 // transparency only, matching this codebase's existing all-or-nothing
 // compositing (no partial alpha blending exists anywhere else either).
 bool png_decode(const uint8_t* data, uint32_t size, image* out);
+// Same, but pixels are 0xAARRGGBB with the PNG's real alpha (255 for an
+// RGB image) - for anti-aliased assets like the icons.
+bool png_decode_argb(const uint8_t* data, uint32_t size, image* out);
 
 #pragma GCC visibility pop

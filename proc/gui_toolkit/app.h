@@ -310,6 +310,12 @@ static __attribute__((unused)) void gt_app_window_set_title(gt_app_window* w, co
     gt_window_set_title(w->id, title);
 }
 
+// One of gui_toolkit/icons.h's GT_ICON_* as the window's titlebar (and
+// taskbar) icon.
+static __attribute__((unused)) void gt_app_window_set_icon(gt_app_window* w, int icon) {
+    gt_window_set_icon(w->id, icon);
+}
+
 // Takes the leftover space along its container's axis.
 static __attribute__((unused)) void gt_widget_stretch(gt_widget* g) {
     g->stretch = true;

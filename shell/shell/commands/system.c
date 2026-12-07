@@ -73,18 +73,7 @@ void cmd_shutdown(void) {
 void cmd_reboot(void) {
     vga_print("rebooting...");
     serial_print("rebooting...");
-    acpi_reset();
-    uint8_t status;
-    do {
-        status = inb(0x64);
-        if (status & 1) {
-            inb(0x60);  // drain the output buffer
-        }
-    } while (status & 2);  // wait until the input buffer is empty
-    outb(0x64, 0xFE);      // pulse the CPU reset line
-    for (;;) {
-        __asm__ volatile("hlt");  // fallback if the pulse is ignored
-    }
+    power_reboot();
 }
 
 // Reads the real hardware cursor position straight back off the CRTC

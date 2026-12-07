@@ -47,6 +47,9 @@ int sandbox_policy_create(uint64_t denied_low, uint64_t denied_high) {
         // process_kill: never for a program loaded from disk without a
         // manifest granting the services permission.
         g_sandbox_policies[slot].denied[147 / 64] |= (uint64_t) 1 << (147 % 64);
+        // display_set_mode: a system setting, same trust.
+        g_sandbox_policies[slot].denied[150 / 64] |= (uint64_t) 1 << (150 % 64);
+        g_sandbox_policies[slot].denied[156 / 64] |= (uint64_t) 1 << (156 % 64);  // power
     }
     return slot;
 }
@@ -96,6 +99,8 @@ int sandbox_policy_from_manifest(const app_manifest* manifest) {
     if ((manifest->permissions & MANIFEST_PERM_SERVICES) == 0) {
         deny_range(p, 65, 68);  // service manager
         deny(p, 147);           // process_kill: same trust as controlling services
+        deny(p, 150);           // display_set_mode: a system setting
+        deny(p, 156);           // power off / reboot
     }
     if ((manifest->permissions & MANIFEST_PERM_CLIPBOARD) == 0) {
         deny_range(p, 137, 139);  // clipboard: what other apps copied is private to the user

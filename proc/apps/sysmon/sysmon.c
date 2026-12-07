@@ -19,7 +19,7 @@
 #include "../../gui_toolkit.h"
 
 #define WINDOW_W 640
-#define WINDOW_H 400
+#define WINDOW_H 408
 #define REFRESH_TICKS 100
 #define TICKS_PER_SECOND 100  // CPU 0's PIT rate
 #define HISTORY 60
@@ -404,6 +404,9 @@ __attribute__((section(".text.start")))
 void _start(void) {
     gt_app_init(&g_app, "sysmon");
     gt_app_window* w = gt_app_window_create(&g_app, "System Monitor", WINDOW_W, WINDOW_H);
+    if (w != NULL) {
+        gt_app_window_set_icon(w, GT_ICON_SYSMON);
+    }
     if (w == NULL) {
         gt_syscall(12, 0, 0, 0);
     }

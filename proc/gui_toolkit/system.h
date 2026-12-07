@@ -66,3 +66,12 @@ static __attribute__((unused)) uint32_t gt_term_read(uint64_t since_pos, char* o
 static __attribute__((unused)) uint64_t gt_net_stat(int field) {
     return gt_syscall(148, (uint64_t) field, 0, 0);
 }
+
+// Shuts the machine down (ACPI S5) or reboots it - root only. Returns
+// only if refused, or if shutdown isn't possible on this machine.
+#define GT_POWER_OFF 0
+#define GT_POWER_REBOOT 1
+
+static __attribute__((unused)) bool gt_power(int action) {
+    return gt_syscall(156, (uint64_t) action, 0, 0) == 0;
+}

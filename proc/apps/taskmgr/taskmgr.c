@@ -24,7 +24,7 @@
 #include "../../gui_toolkit.h"
 
 #define WINDOW_W 620
-#define WINDOW_H 440
+#define WINDOW_H 448
 #define REFRESH_TICKS 100
 #define MAX_ROWS 17  // MAX_PROCESSES + the kernel row
 #define COLUMNS 7
@@ -450,6 +450,9 @@ __attribute__((section(".text.start")))
 void _start(void) {
     gt_app_init(&g_app, "taskmgr");
     gt_app_window* w = gt_app_window_create(&g_app, "Task Manager", WINDOW_W, WINDOW_H);
+    if (w != NULL) {
+        gt_app_window_set_icon(w, GT_ICON_TASKMGR);
+    }
     if (w == NULL) {
         gt_syscall(12, 0, 0, 0);
     }
