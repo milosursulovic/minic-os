@@ -26,6 +26,9 @@ typedef struct {
     char text[TEXT_BOX_MAX_LEN];
     int length;
     uint32_t bg_color, fg_color, border_color;
+    // A password field: shown as '*', never copied to the clipboard.
+    // Set it after init; text_box_init() leaves it as it is.
+    bool masked;
 } text_box;
 
 static __attribute__((unused)) void text_box_draw(text_box* self) {
@@ -54,7 +57,18 @@ static __attribute__((unused)) void text_box_draw(text_box* self) {
     text_args.y = self->y + inset + 1;
     text_args.fg_color = self->fg_color;
     text_args.bg_color = self->bg_color;
-    text_args.text = self->text;
+    char stars[TEXT_BOX_MAX_LEN];
+    if (self->masked) {
+        int i = 0;
+        while (i < self->length) {
+            stars[i] = '*';
+            i = i + 1;
+        }
+        stars[i] = '\0';
+        text_args.text = stars;
+    } else {
+        text_args.text = self->text;
+    }
     gt_syscall(32, (uint64_t) &text_args, 0, 0);
 
     // A thin cursor bar right after the last character - no font glyph
@@ -100,6 +114,9 @@ static __attribute__((unused)) bool text_box_on_event(text_box* self, const gt_i
     char key = evt->ascii;
     if ((evt->modifiers & GT_INPUT_MODIFIER_CTRL) != 0) {
         if (key == 'c' || key == 'C' || key == 'x' || key == 'X') {
+            if (self->masked) {
+                return false;
+            }
             gt_clipboard_set_text(self->text);
             if (key == 'x' || key == 'X') {
                 self->length = 0;

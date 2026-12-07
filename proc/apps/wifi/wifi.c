@@ -1,17 +1,12 @@
-// WiFi network connect GUI (Faza II point 5's GUI leg - the real-
-// hardware driver arc item 5/5, Phase 8). A network list (real scan
-// results, kernel/net/rtw89/dot11.c's dot11_scan via syscalls 101/102)
-// + inline password field + Connect button - the Plasma/KDE-style
-// shape the user asked for (list + password + connect, not a wizard).
+// Wi-Fi (Faza II point 5's GUI leg, rebuilt on the application framework
+// for Faza II point 30): a table of real scan results (kernel/net/rtw89/
+// dot11.c's dot11_scan via syscalls 101/102), a password field and
+// Connect - list + password + connect, not a wizard.
 //
-// Real, honest limitation: no signal-strength bars (kernel/net/rtw89/
-// dot11.h's own wifi_network has no RSSI field - this session's RX-
-// descriptor research confirmed no such field exists in the real
-// confirmed dwords, an honest omission rather than a fabricated
-// number - see the plan file). Password entry echoes '*' rather than
-// the real character (a local wrapper over text_box, which has no
-// masking of its own) - real input/backspace logic is still
-// text_box's, only the on-screen glyph is overridden.
+// Real, honest limitation: no signal-strength column (kernel/net/rtw89/
+// dot11.h's own wifi_network has no RSSI field - no such field exists in
+// the RX descriptor dwords confirmed so far, an honest omission rather
+// than a fabricated number).
 //
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
@@ -21,175 +16,222 @@
 #include <stdint.h>
 #include "../../gui_toolkit.h"
 
-#define WINDOW_X 300
-#define WINDOW_Y 60
-#define WINDOW_WIDTH 260
-#define WINDOW_HEIGHT 300
+#define WINDOW_W 480
+#define WINDOW_H 420
+#define STATUS_TICKS 100
+#define CELL_MAX 8
 
-#define BODY_COLOR 0x00000000u
-#define TITLE_COLOR 0x00303030u
-#define TEXT_COLOR 0x00FFFFFFu
-#define HINT_COLOR 0x00888888u
-#define ROW_COLOR 0x00202020u
-#define ROW_SELECTED_COLOR 0x00405070u
-#define ROW_LABEL_COLOR 0x00FFFFFFu
+static gt_app g_app;
+static gt_widget* g_canvas;
+static gt_widget* g_connection;
+static gt_widget* g_password;
+static gt_widget* g_status;
+static gt_table g_table;
+static bool g_table_ready;
 
-static button g_scan_button;
-static button g_connect_button;
-static list_view g_network_list;
-static text_box g_password_box;
+static wifi_network_info g_networks[WIFI_SCAN_MAX_NETWORKS];
+static int g_count;
+static char g_ssids[WIFI_SCAN_MAX_NETWORKS][34];
+static char g_channels[WIFI_SCAN_MAX_NETWORKS][CELL_MAX];
 
-static wifi_network_info g_scan_results[WIFI_SCAN_MAX_NETWORKS];
-static int g_scan_count;
-static char g_row_label_buf[WIFI_SCAN_MAX_NETWORKS][40];
-static char* g_row_label_ptrs[WIFI_SCAN_MAX_NETWORKS];
-
-static void draw_static_label(int window_id, uint32_t x, uint32_t y, const char* text) {
-    gt_window_draw_text_args args;
-    args.id = window_id;
-    args.x = x;
-    args.y = y;
-    args.fg_color = TEXT_COLOR;
-    args.bg_color = BODY_COLOR;
-    args.text = (char*) text;
-    gt_syscall(32, (uint64_t) &args, 0, 0);
+static void append_text(char* out, uint32_t* len, uint32_t max, const char* text) {
+    while (*text != '\0' && *len + 1 < max) {
+        out[(*len)++] = *text++;
+    }
+    out[*len] = '\0';
 }
 
-#define STATUS_Y 264
-static void draw_status(int window_id, const char* text) {
-    gt_window_fill_rect_args bg;
-    bg.id = window_id;
-    bg.x = 0;
-    bg.y = STATUS_Y;
-    bg.width = WINDOW_WIDTH;
-    bg.height = 16;
-    bg.color = BODY_COLOR;
-    gt_syscall(30, (uint64_t) &bg, 0, 0);
-    draw_static_label(window_id, 0, STATUS_Y, text);
+static void append_uint(char* out, uint32_t* len, uint32_t max, uint32_t value) {
+    char digits[12];
+    int n = 0;
+    do {
+        digits[n++] = (char) ('0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+    while (n > 0 && *len + 1 < max) {
+        out[(*len)++] = digits[--n];
+    }
+    out[*len] = '\0';
 }
 
-static void run_scan(int window_id) {
-    draw_status(window_id, "SCANNING...");
+static const char* cell_text(void* ctx, int r, int column) {
+    (void) ctx;
+    if (r < 0 || r >= g_count) {
+        return NULL;
+    }
+    if (column == 0) {
+        return g_ssids[r][0] != '\0' ? g_ssids[r] : "(hidden network)";
+    }
+    if (column == 1) {
+        return g_networks[r].has_rsn ? "WPA2" : "Open";
+    }
+    return g_channels[r];
+}
+
+static void canvas_draw(gt_widget* w, void* ctx) {
+    (void) ctx;
+    gt_rect r = w->r;
+    if (!g_table_ready || g_table.r.x != r.x || g_table.r.y != r.y || g_table.r.width != r.width
+        || g_table.r.height != r.height) {
+        gt_table_init(&g_table, w->window->id, r, cell_text, NULL);
+        uint32_t security_w = 100;
+        uint32_t channel_w = 90;
+        uint32_t ssid_w = r.width > security_w + channel_w + 12 ? r.width - security_w - channel_w - 12 : 120;
+        gt_table_add_column(&g_table, "Network", ssid_w);
+        gt_table_add_column(&g_table, "Security", security_w);
+        gt_table_add_column(&g_table, "Channel", channel_w);
+        g_table_ready = true;
+    }
+    gt_table_set_rows(&g_table, g_count);
+}
+
+// "Connected to X" / "Not connected", from the driver's own state.
+static void show_connection(void) {
+    char ssid[34];
+    int state = gt_wifi_status(ssid, sizeof(ssid));
+    char s[64];
+    uint32_t len = 0;
+    s[0] = '\0';
+    if (state == WIFI_STATE_CONNECTED) {
+        append_text(s, &len, sizeof(s), "Connected to ");
+        append_text(s, &len, sizeof(s), ssid);
+    } else if (state == WIFI_STATE_CONNECTING) {
+        append_text(s, &len, sizeof(s), "Connecting...");
+    } else {
+        append_text(s, &len, sizeof(s), "Not connected");
+    }
+    gt_widget_set_text(g_connection, s);
+}
+
+static void scan(void) {
+    gt_widget_set_text(g_status, "Scanning...");
     int handle = gt_wifi_scan_start();
     if (handle < 0) {
-        draw_status(window_id, "NO WIFI CHIP");
+        gt_widget_set_text(g_status, "No Wi-Fi adapter found.");
         return;
     }
-    g_scan_count = gt_wifi_scan_wait(handle, g_scan_results, WIFI_SCAN_MAX_NETWORKS);
-
-    int i = 0;
-    while (i < g_scan_count) {
-        int p = 0;
-        int j = 0;
-        while (j < g_scan_results[i].ssid_len && p < 24) {
-            g_row_label_buf[i][p] = g_scan_results[i].ssid[j];
-            p = p + 1;
-            j = j + 1;
+    int n = gt_wifi_scan_wait(handle, g_networks, WIFI_SCAN_MAX_NETWORKS);
+    g_count = n < 0 ? 0 : n;
+    for (int i = 0; i < g_count; i++) {
+        int len = g_networks[i].ssid_len < 33 ? g_networks[i].ssid_len : 32;
+        for (int j = 0; j < len; j++) {
+            g_ssids[i][j] = g_networks[i].ssid[j];
         }
-        g_row_label_buf[i][p] = ' ';
-        p = p + 1;
-        if (g_scan_results[i].has_rsn) {
-            g_row_label_buf[i][p] = '['; p = p + 1;
-            g_row_label_buf[i][p] = 'W'; p = p + 1;
-            g_row_label_buf[i][p] = 'P'; p = p + 1;
-            g_row_label_buf[i][p] = 'A'; p = p + 1;
-            g_row_label_buf[i][p] = '2'; p = p + 1;
-            g_row_label_buf[i][p] = ']'; p = p + 1;
-        } else {
-            g_row_label_buf[i][p] = '['; p = p + 1;
-            g_row_label_buf[i][p] = 'O'; p = p + 1;
-            g_row_label_buf[i][p] = 'P'; p = p + 1;
-            g_row_label_buf[i][p] = 'E'; p = p + 1;
-            g_row_label_buf[i][p] = 'N'; p = p + 1;
-            g_row_label_buf[i][p] = ']'; p = p + 1;
-        }
-        g_row_label_buf[i][p] = 0;
-        g_row_label_ptrs[i] = &g_row_label_buf[i][0];
-        i = i + 1;
+        g_ssids[i][len] = '\0';
+        uint32_t clen = 0;
+        g_channels[i][0] = '\0';
+        append_uint(g_channels[i], &clen, CELL_MAX, g_networks[i].channel);
     }
-    list_view_set_rows(&g_network_list, g_row_label_ptrs, g_scan_count);
-    draw_status(window_id, g_scan_count > 0 ? "" : "NO NETWORKS FOUND");
-}
-
-// Redraws the password field's visible glyphs as '*' - real input/
-// backspace/cursor logic all stays text_box's own, this only overrides
-// what gets drawn afterward (text_box has no masking of its own).
-static void mask_password_field(text_box* pw) {
-    char masked[TEXT_BOX_MAX_LEN];
-    int i = 0;
-    while (i < pw->length) {
-        masked[i] = '*';
-        i = i + 1;
+    if (g_table_ready) {
+        g_table.sv.selected = -1;
+        gt_table_set_rows(&g_table, g_count);
     }
-    masked[i] = 0;
-    gt_window_draw_text_args args;
-    args.id = pw->window_id;
-    args.x = pw->x + 4;
-    args.y = pw->y + 3;
-    args.fg_color = pw->fg_color;
-    args.bg_color = pw->bg_color;
-    args.text = masked;
-    gt_syscall(32, (uint64_t) &args, 0, 0);
-}
-
-static void run_connect(int window_id) {
-    int idx = g_network_list.selected_index;
-    if (idx < 0 || idx >= g_scan_count) {
-        draw_status(window_id, "SELECT A NETWORK");
-        return;
-    }
-    draw_status(window_id, "CONNECTING...");
-    int handle = gt_wifi_connect_start(g_scan_results[idx].ssid, g_password_box.text,
-                                        (uint32_t) g_password_box.length);
-    if (handle < 0) {
-        draw_status(window_id, "CONNECT FAILED");
-        return;
-    }
-    int state = gt_wifi_connect_wait(handle);
-    if (state == WIFI_STATE_CONNECTED) {
-        draw_status(window_id, "CONNECTED");
-    } else if (state == WIFI_STATE_FAILED_WRONG_PASSWORD) {
-        draw_status(window_id, "WRONG PASSWORD");
-    } else if (state == WIFI_STATE_FAILED_AUTH) {
-        draw_status(window_id, "AUTH FAILED");
-    } else if (state == WIFI_STATE_FAILED_ASSOC) {
-        draw_status(window_id, "ASSOC FAILED");
+    char s[48];
+    uint32_t len = 0;
+    s[0] = '\0';
+    if (g_count == 0) {
+        append_text(s, &len, sizeof(s), "No networks found.");
     } else {
-        draw_status(window_id, "CONNECT FAILED");
+        append_uint(s, &len, sizeof(s), (uint32_t) g_count);
+        append_text(s, &len, sizeof(s), g_count == 1 ? " network found." : " networks found.");
+    }
+    gt_widget_set_text(g_status, s);
+}
+
+static void connect(void) {
+    int sel = g_table_ready ? g_table.sv.selected : -1;
+    if (sel < 0 || sel >= g_count) {
+        gt_widget_set_text(g_status, "Select a network first.");
+        return;
+    }
+    const char* password = gt_widget_text(g_password);
+    uint32_t password_len = 0;
+    while (password[password_len] != '\0') {
+        password_len++;
+    }
+    if (g_networks[sel].has_rsn && password_len < 8) {
+        gt_widget_set_text(g_status, "A WPA2 password has at least 8 characters.");
+        return;
+    }
+    gt_widget_set_text(g_status, "Connecting...");
+    int handle = gt_wifi_connect_start(g_networks[sel].ssid, password, password_len);
+    int state = handle < 0 ? -1 : gt_wifi_connect_wait(handle);
+    if (state == WIFI_STATE_CONNECTED) {
+        gt_widget_set_text(g_status, "Connected.");
+    } else if (state == WIFI_STATE_FAILED_WRONG_PASSWORD) {
+        gt_widget_set_text(g_status, "Wrong password.");
+    } else if (state == WIFI_STATE_FAILED_AUTH) {
+        gt_widget_set_text(g_status, "Authentication failed.");
+    } else if (state == WIFI_STATE_FAILED_ASSOC) {
+        gt_widget_set_text(g_status, "The access point refused the connection.");
+    } else if (state == WIFI_STATE_FAILED_TIMEOUT) {
+        gt_widget_set_text(g_status, "The connection timed out.");
+    } else {
+        gt_widget_set_text(g_status, "Connection failed.");
+    }
+    show_connection();
+}
+
+static void on_scan(gt_widget* w, void* ctx) {
+    (void) w;
+    (void) ctx;
+    scan();
+}
+
+static void on_connect(gt_widget* w, void* ctx) {
+    (void) w;
+    (void) ctx;
+    connect();
+}
+
+static void poll_table(gt_app* app, void* ctx) {
+    (void) app;
+    (void) ctx;
+    if (g_table_ready) {
+        gt_table_poll(&g_table);
+    }
+}
+
+static void on_status_timer(gt_app* app, void* ctx) {
+    (void) app;
+    (void) ctx;
+    show_connection();
+}
+
+static void canvas_event(gt_widget* w, const gt_input_event_t* evt, void* ctx) {
+    (void) w;
+    (void) ctx;
+    if (evt->type == GT_INPUT_EVENT_MOUSE_WHEEL) {
+        gt_scroll_view_on_event(&g_table.sv, evt);
     }
 }
 
 __attribute__((section(".text.start")))
 void _start(void) {
-    int window_id = gt_window_create(WINDOW_X, WINDOW_Y, WINDOW_WIDTH, WINDOW_HEIGHT,
-                                      BODY_COLOR, TITLE_COLOR);
-
-    draw_static_label(window_id, 0, 0, "WIFI NETWORKS");
-    button_init(&g_scan_button, window_id, 180, 0, 70, 16, "SCAN",
-                0x00305030u, 0x00406040u, TEXT_COLOR);
-
-    list_view_init(&g_network_list, window_id, 0, 20, WINDOW_WIDTH, 20,
-                    ROW_COLOR, ROW_SELECTED_COLOR, ROW_LABEL_COLOR, BODY_COLOR);
-
-    draw_static_label(window_id, 0, 224, "PASSWORD:");
-    text_box_init(&g_password_box, window_id, 0, 238, 180, 20,
-                  0x00101010u, TEXT_COLOR, 0x00505050u, "");
-    button_init(&g_connect_button, window_id, 184, 238, 76, 20, "CONNECT",
-                0x00305030u, 0x00406040u, TEXT_COLOR);
-
-    draw_status(window_id, "CLICK SCAN");
-
+    gt_app_init(&g_app, "wifi");
+    gt_app_window* w = gt_app_window_create(&g_app, "Wi-Fi", WINDOW_W, WINDOW_H);
+    if (w == NULL) {
+        gt_syscall(12, 0, 0, 0);
+    }
+    gt_app_window_set_icon(w, GT_ICON_WIFI);
+    gt_widget* root = gt_app_window_root(w);
+    gt_widget* top = gt_row(root);
+    g_connection = gt_label(top, "");
+    gt_widget_stretch(g_connection);
+    gt_button(top, "Scan", on_scan, NULL);
+    g_canvas = gt_canvas(root, canvas_draw, canvas_event, NULL, NULL, NULL);
+    gt_widget* pass_row = gt_row(root);
+    gt_label(pass_row, "Password");
+    g_password = gt_textbox(pass_row, "");
+    gt_textbox_set_password(g_password);
+    gt_button(pass_row, "Connect", on_connect, NULL);
+    g_status = gt_label(root, "Click Scan to look for networks.");
+    show_connection();
+    gt_app_window_show(w);
+    gt_app_add_timer(&g_app, 1, poll_table, NULL);
+    gt_app_add_timer(&g_app, STATUS_TICKS, on_status_timer, NULL);
+    gt_app_run(&g_app);
+    gt_syscall(12, 0, 0, 0);  // process_exit - never returns
     for (;;) {
-        gt_exit_if_window_closed(window_id);
-        if (button_poll(&g_scan_button)) {
-            run_scan(window_id);
-        }
-        list_view_poll(&g_network_list);
-        if (text_box_poll(&g_password_box)) {
-            mask_password_field(&g_password_box);
-        }
-        if (button_poll(&g_connect_button)) {
-            run_connect(window_id);
-        }
     }
 }

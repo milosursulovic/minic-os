@@ -1,29 +1,11 @@
-// Service Manager GUI app - a real, live viewer+controller over
-// kernel/services/service_manager.c's registry and crash-restart
-// supervisor (Faza I point 11), reached through the new syscalls 65-68
-// (gt_service_list/start/stop/restart). Before this, the only way to
-// reach it was the console shell's `service <start|stop|restart|status>
-// <name>` command (shell/shell/shell.c) - this is the first ring3/GUI
-// exposure of it, the real UI the roadmap's own "service start network /
-// stop / restart / status" text asks for.
+// Service Manager (Faza II point 30): the kernel's supervised services
+// (kernel/services/service_manager.h, syscalls 65-68) in a live table,
+// with Start / Stop / Restart for the selected one. Built on the
+// application framework (gui_toolkit/app.h).
 //
-// Row/select/act pattern mirrors proc/apps/file_manager/file_manager.c's
-// own row-button list + toolbar (g_row_btns[]/g_selected_*/ROW_SELECTED_
-// COLOR) - one real difference: File Manager only redraws after its OWN
-// write (it's the sole GUI-side writer of the tree it shows), but
-// running/restart_count here change continuously in the BACKGROUND (the
-// Milestone 7 supervisor worker task respawning services on its own
-// schedule), independent of anything this app does - so the list also
-// redraws on a tick-interval throttle, same as proc/apps/settings/
-// settings.c's redraw_stats(). Selection is tracked by NAME, not row
-// index, since that's the real lookup key service_start/stop/restart
-// take (syscalls 66-68) - matches this app's own real interaction model
-// rather than a row position that could shift as the list refreshes.
-//
-// service_manager.h is included only for its SERVICE_SLOTS constant -
-// same "include a kernel header just for its constants" precedent
-// file_manager.c already sets with minifs.h. This app never touches
-// g_services directly - only gt_service_list/start/stop/restart.
+// "Stop" means "don't respawn it after its next exit", not a forced kill
+// (see service_manager.h on why) - the status column shows what the
+// supervisor reports.
 //
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
@@ -34,196 +16,248 @@
 #include "../../gui_toolkit.h"
 #include "../../../kernel/services/service_manager.h"
 
-#define WINDOW_X 200
-#define WINDOW_Y 130
-#define WINDOW_WIDTH 300
-#define WINDOW_HEIGHT 200
-#define BODY_WIDTH WINDOW_WIDTH
+#define WINDOW_W 520
+#define WINDOW_H 380
+#define REFRESH_TICKS 50
+#define NAME_MAX 32
+#define CELL_MAX 16
 
-#define TOOLBAR_HEIGHT 18
-#define ROWS_TOP TOOLBAR_HEIGHT
-#define ROW_HEIGHT 14
+#define FLAG_RUNNING 0x2
+#define FLAG_AUTO_RESTART 0x4
 
-#define BODY_COLOR 0x00000000u
-#define TITLE_COLOR 0x00303030u
-#define TEXT_COLOR 0x00FFFFFFu
-#define ROW_COLOR 0x00101010u
-#define ROW_SELECTED_COLOR 0x00405070u
-#define TOOLBAR_BTN_COLOR 0x00303030u
-#define TOOLBAR_BTN_PRESSED_COLOR 0x00505050u
+typedef struct {
+    char name[NAME_MAX];
+    uint32_t flags;
+    char restarts[CELL_MAX];
+} row;
 
-// Same "gate on a real tick delta" reasoning as settings.c's
-// STATS_REDRAW_TICK_INTERVAL - restart_count/running change on their own
-// in the background, need periodic redraw independent of user action.
-#define LIST_REDRAW_TICK_INTERVAL 50
+static gt_app g_app;
+static gt_widget* g_canvas;
+static gt_widget* g_summary;
+static gt_widget* g_status;
+static gt_table g_table;
+static bool g_table_ready;
 
-static char g_selected_name[32];  // "" = no selection - the real source of
-                                    // truth; list_view's own selected_index
-                                    // gets reset to -1 on every
-                                    // list_view_set_rows() call (including
-                                    // the periodic background-refresh one
-                                    // below), so it can't be the source of
-                                    // truth here the way file_manager.c's
-                                    // retrofit could use it directly.
-static list_view g_lst;
-static char g_row_labels[SERVICE_SLOTS][48];
-static char* g_row_label_ptrs[SERVICE_SLOTS];
-static char g_row_names[SERVICE_SLOTS][32];  // real (non-uppercased) names for selection/actions
+static row g_rows[SERVICE_SLOTS];
 static int g_row_count;
+static uint64_t g_shown_hash;
+static char g_selected[NAME_MAX];  // by name: rows can come and go
 
-static button g_start_btn, g_stop_btn, g_restart_btn;
-
-static void uppercase_copy(char* dst, const char* src, int max_len) {
-    int i = 0;
-    while (src[i] != '\0' && i < max_len - 1) {
-        char c = src[i];
-        if (c >= 'a' && c <= 'z') {
-            c = (char) (c - 'a' + 'A');
-        }
-        dst[i] = c;
-        i = i + 1;
+static void copy_text(char* out, const char* in, uint32_t max) {
+    uint32_t i = 0;
+    while (i + 1 < max && in[i] != '\0') {
+        out[i] = in[i];
+        i++;
     }
-    dst[i] = '\0';
+    out[i] = '\0';
 }
 
-static bool streq_local(const char* a, const char* b) {
-    int i = 0;
-    while (a[i] != '\0' && b[i] != '\0') {
-        if (a[i] != b[i]) {
-            return false;
-        }
-        i = i + 1;
+static bool same_text(const char* a, const char* b) {
+    uint32_t i = 0;
+    while (a[i] != '\0' && a[i] == b[i]) {
+        i++;
     }
     return a[i] == b[i];
 }
 
-static void copy_str(char* dst, const char* src, int max_len) {
-    int i = 0;
-    while (src[i] != '\0' && i < max_len - 1) {
-        dst[i] = src[i];
-        i = i + 1;
+static void append_text(char* out, uint32_t* len, uint32_t max, const char* text) {
+    while (*text != '\0' && *len + 1 < max) {
+        out[(*len)++] = *text++;
     }
-    dst[i] = '\0';
+    out[*len] = '\0';
 }
 
-static int append_str(char* dst, int i, const char* s) {
-    int j = 0;
-    while (s[j] != '\0') {
-        dst[i] = s[j];
-        i = i + 1;
-        j = j + 1;
+static void append_uint(char* out, uint32_t* len, uint32_t max, uint32_t value) {
+    char digits[12];
+    int n = 0;
+    do {
+        digits[n++] = (char) ('0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+    while (n > 0 && *len + 1 < max) {
+        out[(*len)++] = digits[--n];
     }
-    return i;
+    out[*len] = '\0';
 }
 
-// Redraws every row via list_view (proc/gui_toolkit.h) - real slots
-// first, unused visible rows cleared by list_view_set_rows() itself.
-// Real extraction: this used to hand-roll button_draw() per row (the
-// exact pattern file_manager.c independently duplicated - list_view was
-// built to consolidate both). Preserves the current selection highlight
-// by NAME across refreshes (a service's own registry slot never gets
-// reused/removed - only the processes it spawns do - so comparing by
-// name is both correct and stable here) - real, necessary extra step
-// this retrofit needs that file_manager.c's own didn't: list_view_
-// set_rows() unconditionally resets selected_index to -1 on every call,
-// which would otherwise silently clear the user's selection on every
-// periodic background refresh below, not just after a real click.
-static void redraw_rows(int window_id) {
+static const char* cell_text(void* ctx, int r, int column) {
+    (void) ctx;
+    if (r < 0 || r >= g_row_count) {
+        return NULL;
+    }
+    if (column == 0) {
+        return g_rows[r].name;
+    }
+    if (column == 1) {
+        return (g_rows[r].flags & FLAG_RUNNING) ? "Running" : "Stopped";
+    }
+    if (column == 2) {
+        return (g_rows[r].flags & FLAG_AUTO_RESTART) ? "Yes" : "No";
+    }
+    return g_rows[r].restarts;
+}
+
+// Re-reads the registry; true if the rows changed.
+static bool refresh(void) {
     g_row_count = 0;
-    int index = 0;
-    while (index < SERVICE_SLOTS) {
-        char raw_name[32];
+    uint64_t hash = 1469598103934665603ull;
+    int running = 0;
+    for (int index = 0; index < SERVICE_SLOTS; index++) {
+        char name[NAME_MAX];
         uint32_t flags;
-        uint32_t restart_count;
-        if (gt_service_list(index, raw_name, &flags, &restart_count)) {
-            copy_str(g_row_names[g_row_count], raw_name, 32);
-
-            char* row_label = &g_row_labels[g_row_count][0];
-            int i = 0;
-            char upper_name[32];
-            uppercase_copy(upper_name, raw_name, 32);
-            i = append_str(row_label, i, upper_name);
-            i = append_str(row_label, i, " RUN=0X");
-            row_label[i] = (char) ('0' + ((flags & 2) ? 1 : 0));
-            i = i + 1;
-            i = append_str(row_label, i, " RST=0X");
-            i += gt_format_hex(restart_count, &row_label[i]);
-            row_label[i] = '\0';
-            g_row_label_ptrs[g_row_count] = row_label;
-
-            g_row_count = g_row_count + 1;
+        uint32_t restarts;
+        if (!gt_service_list(index, name, &flags, &restarts)) {
+            continue;
         }
-        index = index + 1;
+        row* r = &g_rows[g_row_count++];
+        copy_text(r->name, name, NAME_MAX);
+        r->flags = flags;
+        uint32_t len = 0;
+        r->restarts[0] = '\0';
+        append_uint(r->restarts, &len, CELL_MAX, restarts);
+        if (flags & FLAG_RUNNING) {
+            running++;
+        }
+        hash = (hash ^ flags ^ ((uint64_t) restarts << 8)) * 1099511628211ull;
+        for (int i = 0; name[i] != '\0'; i++) {
+            hash = (hash ^ (uint8_t) name[i]) * 1099511628211ull;
+        }
     }
-    (void) window_id;  // list_view already knows its own window_id
-    list_view_set_rows(&g_lst, g_row_label_ptrs, g_row_count);
+    char s[48];
+    uint32_t len = 0;
+    s[0] = '\0';
+    append_uint(s, &len, sizeof(s), (uint32_t) g_row_count);
+    append_text(s, &len, sizeof(s), " services, ");
+    append_uint(s, &len, sizeof(s), (uint32_t) running);
+    append_text(s, &len, sizeof(s), " running");
+    gt_widget_set_text(g_summary, s);
+    bool changed = hash != g_shown_hash;
+    g_shown_hash = hash;
+    return changed;
+}
 
-    // Restore the real selection (by name) that list_view_set_rows()
-    // just unconditionally cleared.
-    int i = 0;
-    while (i < g_row_count) {
-        if (streq_local(g_row_names[i], g_selected_name)) {
-            g_lst.selected_index = i;
-            list_view_draw_row(&g_lst, i);
-            break;
+static void show_rows(void) {
+    if (!g_table_ready) {
+        return;
+    }
+    g_table.sv.selected = -1;
+    for (int i = 0; i < g_row_count; i++) {
+        if (g_selected[0] != '\0' && same_text(g_rows[i].name, g_selected)) {
+            g_table.sv.selected = i;
         }
-        i = i + 1;
+    }
+    gt_table_set_rows(&g_table, g_row_count);
+}
+
+static void canvas_draw(gt_widget* w, void* ctx) {
+    (void) ctx;
+    gt_rect r = w->r;
+    if (!g_table_ready || g_table.r.x != r.x || g_table.r.y != r.y || g_table.r.width != r.width
+        || g_table.r.height != r.height) {
+        gt_table_init(&g_table, w->window->id, r, cell_text, NULL);
+        uint32_t name_w = 180;
+        uint32_t status_w = 100;
+        uint32_t auto_w = 110;
+        uint32_t rest_w = r.width > name_w + status_w + auto_w + 12 ? r.width - name_w - status_w - auto_w - 12 : 60;
+        gt_table_add_column(&g_table, "Name", name_w);
+        gt_table_add_column(&g_table, "Status", status_w);
+        gt_table_add_column(&g_table, "Auto-restart", auto_w);
+        gt_table_add_column(&g_table, "Restarts", rest_w);
+        g_table_ready = true;
+    }
+    show_rows();
+}
+
+// One of Start / Stop / Restart on the selected service.
+static void act(int action) {
+    if (g_selected[0] == '\0') {
+        gt_widget_set_text(g_status, "Select a service first.");
+        return;
+    }
+    bool ok = action == 0 ? gt_service_start(g_selected)
+                          : (action == 1 ? gt_service_stop(g_selected) : gt_service_restart(g_selected));
+    char s[64];
+    uint32_t len = 0;
+    s[0] = '\0';
+    append_text(s, &len, sizeof(s), action == 0 ? "Start " : (action == 1 ? "Stop " : "Restart "));
+    append_text(s, &len, sizeof(s), g_selected);
+    append_text(s, &len, sizeof(s), ok ? ": done." : ": failed.");
+    gt_widget_set_text(g_status, s);
+    refresh();
+    show_rows();
+}
+
+static void on_start(gt_widget* w, void* ctx) {
+    (void) w;
+    (void) ctx;
+    act(0);
+}
+
+static void on_stop(gt_widget* w, void* ctx) {
+    (void) w;
+    (void) ctx;
+    act(1);
+}
+
+static void on_restart(gt_widget* w, void* ctx) {
+    (void) w;
+    (void) ctx;
+    act(2);
+}
+
+static void on_refresh_timer(gt_app* app, void* ctx) {
+    (void) app;
+    (void) ctx;
+    if (refresh()) {
+        show_rows();
+    }
+}
+
+static void poll_table(gt_app* app, void* ctx) {
+    (void) app;
+    (void) ctx;
+    if (!g_table_ready) {
+        return;
+    }
+    if (gt_table_poll(&g_table) == GT_TABLE_ROW_SELECTED) {
+        int sel = g_table.sv.selected;
+        if (sel >= 0 && sel < g_row_count) {
+            copy_text(g_selected, g_rows[sel].name, NAME_MAX);
+        }
+    }
+}
+
+static void canvas_event(gt_widget* w, const gt_input_event_t* evt, void* ctx) {
+    (void) w;
+    (void) ctx;
+    if (evt->type == GT_INPUT_EVENT_MOUSE_WHEEL) {
+        gt_scroll_view_on_event(&g_table.sv, evt);
     }
 }
 
 __attribute__((section(".text.start")))
 void _start(void) {
-    int window_id = gt_window_create(WINDOW_X, WINDOW_Y, WINDOW_WIDTH, WINDOW_HEIGHT,
-                                      BODY_COLOR, TITLE_COLOR);
-
-    g_selected_name[0] = '\0';
-
-    button_init(&g_start_btn, window_id, 0, 0, 96, 16, "START",
-                TOOLBAR_BTN_COLOR, TOOLBAR_BTN_PRESSED_COLOR, TEXT_COLOR);
-    button_init(&g_stop_btn, window_id, 100, 0, 96, 16, "STOP",
-                TOOLBAR_BTN_COLOR, TOOLBAR_BTN_PRESSED_COLOR, TEXT_COLOR);
-    button_init(&g_restart_btn, window_id, 200, 0, 96, 16, "RESTART",
-                TOOLBAR_BTN_COLOR, TOOLBAR_BTN_PRESSED_COLOR, TEXT_COLOR);
-
-    list_view_init(&g_lst, window_id, 0, ROWS_TOP, BODY_WIDTH, ROW_HEIGHT,
-                   ROW_COLOR, ROW_SELECTED_COLOR, TEXT_COLOR, BODY_COLOR);
-    redraw_rows(window_id);
-
-    uint64_t last_rendered_ticks = gt_get_ticks();
-
+    gt_app_init(&g_app, "services");
+    gt_app_window* w = gt_app_window_create(&g_app, "Service Manager", WINDOW_W, WINDOW_H);
+    if (w == NULL) {
+        gt_syscall(12, 0, 0, 0);
+    }
+    gt_app_window_set_icon(w, GT_ICON_SERVICES);
+    gt_widget* root = gt_app_window_root(w);
+    g_summary = gt_label(root, "");
+    g_canvas = gt_canvas(root, canvas_draw, canvas_event, NULL, NULL, NULL);
+    gt_widget* bottom = gt_row(root);
+    g_status = gt_label(bottom, "");
+    gt_widget_stretch(g_status);
+    gt_button(bottom, "Start", on_start, NULL);
+    gt_button(bottom, "Stop", on_stop, NULL);
+    gt_button(bottom, "Restart", on_restart, NULL);
+    refresh();
+    gt_app_window_show(w);
+    gt_app_add_timer(&g_app, REFRESH_TICKS, on_refresh_timer, NULL);
+    gt_app_add_timer(&g_app, 1, poll_table, NULL);
+    gt_app_run(&g_app);
+    gt_syscall(12, 0, 0, 0);  // process_exit - never returns
     for (;;) {
-        gt_exit_if_window_closed(window_id);
-        if (button_poll(&g_start_btn)) {
-            if (g_selected_name[0] != '\0') {
-                gt_service_start(g_selected_name);
-                redraw_rows(window_id);
-            }
-        }
-        if (button_poll(&g_stop_btn)) {
-            if (g_selected_name[0] != '\0') {
-                gt_service_stop(g_selected_name);
-                redraw_rows(window_id);
-            }
-        }
-        if (button_poll(&g_restart_btn)) {
-            if (g_selected_name[0] != '\0') {
-                gt_service_restart(g_selected_name);
-                redraw_rows(window_id);
-            }
-        }
-
-        int clicked_row = list_view_poll(&g_lst);
-        if (clicked_row >= 0) {
-            // list_view_poll() already updated g_lst.selected_index and
-            // redrew the old/new row highlights itself - only the real
-            // name (this app's own source of truth) needs updating here.
-            copy_str(g_selected_name, g_row_names[clicked_row], 32);
-        }
-
-        uint64_t current_ticks = gt_get_ticks();
-        if (current_ticks - last_rendered_ticks >= LIST_REDRAW_TICK_INTERVAL) {
-            redraw_rows(window_id);
-            last_rendered_ticks = current_ticks;
-        }
     }
 }
