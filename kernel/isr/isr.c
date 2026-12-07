@@ -290,11 +290,12 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
                     evt.ascii = (char) 0x08;
                     window_push_event(evt);
                 } else {
-                    char c = g_shift_down ? g_scancode_table_shifted[scancode] : g_scancode_table[scancode];
-                    if (c != '\0') {
-                        evt.ascii = c;
-                        window_push_event(evt);
-                    }
+                    // Keys with no character (Esc, F1-F10, Caps Lock...)
+                    // still go through, as ascii 0 plus their scancode -
+                    // apps bind them (F2 = rename in Files). Shift/Ctrl/
+                    // Alt never get here: they returned above.
+                    evt.ascii = g_shift_down ? g_scancode_table_shifted[scancode] : g_scancode_table[scancode];
+                    window_push_event(evt);
                 }
             }
             outb(0x20, 0x20);

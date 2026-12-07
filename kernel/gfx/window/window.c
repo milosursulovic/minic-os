@@ -63,7 +63,9 @@ bool window_pop_event(int window_id, input_event_t* out) {
 int window_pop_key(int window_id) {
     input_event_t evt;
     while (window_pop_event(window_id, &evt)) {
-        if (evt.type == INPUT_EVENT_KEY_DOWN) {
+        // Character keys only: F-keys, Esc, arrows... (ascii 0) are for
+        // the richer event readers (syscall 100).
+        if (evt.type == INPUT_EVENT_KEY_DOWN && evt.ascii != 0) {
             return (int) evt.ascii;
         }
     }
