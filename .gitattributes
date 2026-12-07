@@ -5,3 +5,6 @@
 # the cloning machine's line-ending settings, since the whole toolchain
 # (as, ld, bash) here is Linux-only anyway.
 * text=auto eol=lf
+
+# Windows batch files need CRLF.
+*.cmd text eol=crlf
