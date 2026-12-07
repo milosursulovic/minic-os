@@ -8,6 +8,7 @@
 #include "../../net/netdev/netdev.h"
 #include "../../drivers/acpi/acpi.h"
 #include "../../sched/task.h"
+#include "../../fs/blockdev/blockdev.h"
 #include "../../../proc/process.h"
 
 // Main-thread stack of every compiled-in GUI app (see spawn_gui_app_index).
@@ -201,6 +202,7 @@ bool syscall_system(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = (uint64_t) -1;
             return true;
         }
+        blockdev_flush_dirty();  // nothing left in a disk's write cache
         if (a1 == 1) {
             power_reboot();
         }

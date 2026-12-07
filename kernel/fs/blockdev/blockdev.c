@@ -31,6 +31,8 @@
 
 static uint8_t g_backend[BLOCKDEV_COUNT];
 static uint8_t g_usb_index[BLOCKDEV_COUNT];
+// An ATA drive written to since its last cache flush.
+static bool g_ata_dirty[BLOCKDEV_COUNT];
 
 // Legacy ATA PIO drives the PCI IDE controller (class 01:01) through its
 // compatibility-mode ports - claim that node. Returns it (-1 if none).
@@ -122,5 +124,15 @@ bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
     if (g_backend[dev] == BACKEND_USB) {
         return usb_storage_write_sector(g_usb_index[dev], lba, buffer);
     }
+    g_ata_dirty[dev] = true;
     return ata_write_sector_drive(dev, lba, buffer);
+}
+
+void blockdev_flush_dirty(void) {
+    for (uint8_t dev = 0; dev < BLOCKDEV_COUNT; dev++) {
+        if (g_ata_dirty[dev]) {
+            g_ata_dirty[dev] = false;
+            ata_flush_drive(dev);
+        }
+    }
 }

@@ -92,16 +92,13 @@ bool ata_read_sector_drive(uint8_t drive, uint32_t lba, uint8_t* buffer) {
     if (!wait_drq_on(base)) {
         return false;
     }
-    uint16_t* words = (uint16_t*) buffer;
-    int i = 0;
-    while (i < 256) {
-        words[i] = inw((uint16_t) (base + ATA_REG_DATA));
-        i = i + 1;
-    }
+    insw((uint16_t) (base + ATA_REG_DATA), (uint16_t*) buffer, 256);
     return true;
 }
 
-// Flushes the write cache after writing so an immediate re-read sees fresh data.
+// Leaves the sector in the drive's write cache (reads see it anyway):
+// flushing after every sector cost a host fsync each under QEMU, ~6ms a
+// sector. blockdev_flush_dirty() flushes once a whole operation is done.
 bool ata_write_sector_drive(uint8_t drive, uint32_t lba, uint8_t* buffer) {
     if (!ata_setup(drive, lba, 1)) {
         return false;
@@ -111,12 +108,15 @@ bool ata_write_sector_drive(uint8_t drive, uint32_t lba, uint8_t* buffer) {
     if (!wait_drq_on(base)) {
         return false;
     }
-    uint16_t* words = (uint16_t*) buffer;
-    int i = 0;
-    while (i < 256) {
-        outw((uint16_t) (base + ATA_REG_DATA), words[i]);
-        i = i + 1;
+    outsw((uint16_t) (base + ATA_REG_DATA), (const uint16_t*) buffer, 256);
+    return wait_ready_on(base);
+}
+
+bool ata_flush_drive(uint8_t drive) {
+    if (!ata_setup(drive, 0, 0)) {
+        return false;
     }
+    uint16_t base = channel_base(drive);
     outb((uint16_t) (base + ATA_REG_COMMAND), ATA_CMD_FLUSH);
     return wait_ready_on(base);
 }

@@ -1,6 +1,7 @@
 #include "system.h"
 #include "../../../kernel/drivers/io/io.h"
 #include "../../../kernel/drivers/acpi/acpi.h"
+#include "../../../kernel/fs/blockdev/blockdev.h"
 #include "../../../kernel/drivers/keyboard/keyboard.h"
 #include "../../../kernel/lib/strings.h"
 #include "../../../kernel/isr/isr.h"
@@ -49,6 +50,7 @@ void cmd_reset(void) {
 void cmd_shutdown(void) {
     vga_print("shutting down (ACPI S5)");
     serial_print("shutting down (ACPI S5)\n");
+    blockdev_flush_dirty();
     acpi_power_off();
     vga_print(" - failed: no usable ACPI S5 description");
     serial_print("shutdown failed: no usable ACPI S5 description\n");
@@ -73,6 +75,7 @@ void cmd_shutdown(void) {
 void cmd_reboot(void) {
     vga_print("rebooting...");
     serial_print("rebooting...");
+    blockdev_flush_dirty();
     power_reboot();
 }
 

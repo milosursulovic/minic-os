@@ -2,6 +2,7 @@
 // (`/system` -> MiniFS, `/devices` -> devfs), tag + if/else dispatch.
 
 #include "vfs.h"
+#include "../blockdev/blockdev.h"
 #include "../minifs/minifs.h"
 #include "../devfs/devfs.h"
 #include "../procfs/procfs.h"
@@ -145,7 +146,7 @@ int vfs_read(const char* path, uint8_t* buf, uint32_t max_len, uint8_t caller_ui
 
 // Device/process/mount-listing pseudo-files are read-only; MiniFS- and
 // tmpfs-backed mounts accept writes.
-bool vfs_write(const char* path, uint8_t* data, uint32_t len, uint8_t caller_uid) {
+static bool vfs_write_backend(const char* path, uint8_t* data, uint32_t len, uint8_t caller_uid) {
     int m = vfs_find_mount(path);
     if (m < 0) {
         return false;
@@ -269,7 +270,7 @@ bool vfs_stat(const char* path, uint32_t* size_out, bool* is_dir_out, uint8_t* o
     return false;
 }
 
-bool vfs_delete(const char* path, uint8_t caller_uid) {
+static bool vfs_delete_backend(const char* path, uint8_t caller_uid) {
     int m = vfs_find_mount(path);
     if (m < 0) {
         return false;
@@ -299,7 +300,7 @@ bool vfs_delete(const char* path, uint8_t caller_uid) {
     return false;
 }
 
-bool vfs_mkdir(const char* path) {
+static bool vfs_mkdir_backend(const char* path) {
     int m = vfs_find_mount(path);
     if (m < 0) {
         return false;
@@ -337,4 +338,22 @@ bool vfs_resolve_minifs_path(const char* path, char* out) {
     const char* rest = vfs_strip_prefix(path, m);
     combine_backend_path(out, g_mounts[m].backend_root, rest);
     return true;
+}
+
+bool vfs_write(const char* path, uint8_t* data, uint32_t len, uint8_t caller_uid) {
+    bool ok = vfs_write_backend(path, data, len, caller_uid);
+    blockdev_flush_dirty();  // the whole change on the medium, flushed once
+    return ok;
+}
+
+bool vfs_delete(const char* path, uint8_t caller_uid) {
+    bool ok = vfs_delete_backend(path, caller_uid);
+    blockdev_flush_dirty();  // the whole change on the medium, flushed once
+    return ok;
+}
+
+bool vfs_mkdir(const char* path) {
+    bool ok = vfs_mkdir_backend(path);
+    blockdev_flush_dirty();  // the whole change on the medium, flushed once
+    return ok;
 }

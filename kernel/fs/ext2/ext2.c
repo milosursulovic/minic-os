@@ -126,6 +126,16 @@ static uint8_t g_data_buf[EXT2_MAX_BLOCK_SIZE];
 static uint8_t g_inode_buf[EXT2_MAX_BLOCK_SIZE];
 static uint8_t g_bitmap_buf[EXT2_MAX_BLOCK_SIZE];
 static uint8_t g_ind_buf[3][EXT2_MAX_BLOCK_SIZE];
+// Block caches - without them a 300KB file took one bitmap read+write
+// per allocated block and re-read every indirect block for every data
+// block (5+ disk round trips per 1KB). Block numbers, 0 = nothing cached.
+// Changes to both are written back when the cache slot moves to another
+// block, else once by flush_metadata() at the end of every change - all
+// of which already run with interrupts off, start to end.
+static uint32_t g_ind_block[3];
+static bool g_ind_dirty[3];
+static uint32_t g_bitmap_block;
+static bool g_bitmap_dirty;
 static uint8_t g_zero_block[EXT2_MAX_BLOCK_SIZE];
 
 // Every public call runs with interrupts off: the volume's metadata is
@@ -210,6 +220,13 @@ static bool read_block(uint32_t block, uint8_t* buf) {
 }
 
 static bool write_block(uint32_t block, const uint8_t* buf) {
+    // Anything else written over a cached indirect block makes the copy stale.
+    for (uint32_t l = 0; l < 3; l++) {
+        if (g_ind_block[l] == block && buf != g_ind_buf[l]) {
+            g_ind_block[l] = 0;
+            g_ind_dirty[l] = false;  // superseded by this write
+        }
+    }
     uint32_t s = 0;
     while (s < g_ext2.sectors_per_block) {
         if (!blockdev_write_sector(BLOCKDEV_EXT2, block * g_ext2.sectors_per_block + s, (uint8_t*) &buf[s * 512])) {
@@ -224,9 +241,51 @@ static uint8_t* group_desc(uint32_t group) {
     return &g_gdt[group * EXT2_GROUP_DESC_SIZE];
 }
 
+// --- the cached bitmap block (block or inode bitmap, one at a time) ---
+
+static bool bitmap_flush(void) {
+    if (g_bitmap_dirty) {
+        if (!write_block(g_bitmap_block, g_bitmap_buf)) {
+            return false;
+        }
+        g_bitmap_dirty = false;
+    }
+    return true;
+}
+
+// Makes g_bitmap_buf hold `block`, writing back the one it replaces.
+static bool bitmap_load(uint32_t block) {
+    if (block == g_bitmap_block) {
+        return true;
+    }
+    if (!bitmap_flush()) {
+        return false;
+    }
+    if (!read_block(block, g_bitmap_buf)) {
+        g_bitmap_block = 0;
+        return false;
+    }
+    g_bitmap_block = block;
+    return true;
+}
+
+static bool ind_flush(uint32_t level) {
+    if (g_ind_dirty[level]) {
+        if (!write_block(g_ind_block[level], g_ind_buf[level])) {
+            return false;
+        }
+        g_ind_dirty[level] = false;
+    }
+    return true;
+}
+
 // Superblock (sectors 2-3, whatever the block size) + the whole group
-// descriptor table - written after every metadata change.
+// descriptor table (+ the cached bitmap and indirect blocks) - written
+// after every metadata change.
 static bool flush_metadata(void) {
+    if (!ind_flush(0) || !ind_flush(1) || !ind_flush(2) || !bitmap_flush()) {
+        return false;
+    }
     wr32(&g_super[SB_WTIME], unix_now());
     if (!blockdev_write_sector(BLOCKDEV_EXT2, 2, &g_super[0])
         || !blockdev_write_sector(BLOCKDEV_EXT2, 3, &g_super[512])) {
@@ -298,7 +357,7 @@ static uint32_t alloc_block(void) {
         uint8_t* gd = group_desc(group);
         if (rd16(&gd[GD_FREE_BLOCKS]) != 0) {
             uint32_t bitmap = rd32(&gd[GD_BLOCK_BITMAP]);
-            if (!read_block(bitmap, g_bitmap_buf)) {
+            if (!bitmap_load(bitmap)) {
                 return 0;
             }
             uint32_t count = group_block_count(group);
@@ -306,9 +365,7 @@ static uint32_t alloc_block(void) {
             while (bit < count) {
                 if ((g_bitmap_buf[bit / 8] & (1 << (bit % 8))) == 0) {
                     g_bitmap_buf[bit / 8] = (uint8_t) (g_bitmap_buf[bit / 8] | (1 << (bit % 8)));
-                    if (!write_block(bitmap, g_bitmap_buf)) {
-                        return 0;
-                    }
+                    g_bitmap_dirty = true;
                     wr16(&gd[GD_FREE_BLOCKS], (uint16_t) (rd16(&gd[GD_FREE_BLOCKS]) - 1));
                     wr32(&g_super[SB_FREE_BLOCKS], rd32(&g_super[SB_FREE_BLOCKS]) - 1);
                     return g_ext2.first_data_block + group * g_ext2.blocks_per_group + bit;
@@ -325,18 +382,22 @@ static void free_block(uint32_t block) {
     if (block < g_ext2.first_data_block || block >= g_ext2.blocks_count) {
         return;  // corrupt pointer - never clear a bit outside the volume
     }
+    for (uint32_t l = 0; l < 3; l++) {
+        if (g_ind_block[l] == block) {
+            g_ind_block[l] = 0;  // may come back as anything else
+            g_ind_dirty[l] = false;
+        }
+    }
     uint32_t rel = block - g_ext2.first_data_block;
     uint32_t group = rel / g_ext2.blocks_per_group;
     uint32_t bit = rel % g_ext2.blocks_per_group;
     uint8_t* gd = group_desc(group);
     uint32_t bitmap = rd32(&gd[GD_BLOCK_BITMAP]);
-    if (!read_block(bitmap, g_bitmap_buf) || (g_bitmap_buf[bit / 8] & (1 << (bit % 8))) == 0) {
+    if (!bitmap_load(bitmap) || (g_bitmap_buf[bit / 8] & (1 << (bit % 8))) == 0) {
         return;  // already free - don't double-count
     }
     g_bitmap_buf[bit / 8] = (uint8_t) (g_bitmap_buf[bit / 8] & ~(1 << (bit % 8)));
-    if (!write_block(bitmap, g_bitmap_buf)) {
-        return;
-    }
+    g_bitmap_dirty = true;
     wr16(&gd[GD_FREE_BLOCKS], (uint16_t) (rd16(&gd[GD_FREE_BLOCKS]) + 1));
     wr32(&g_super[SB_FREE_BLOCKS], rd32(&g_super[SB_FREE_BLOCKS]) + 1);
 }
@@ -347,7 +408,7 @@ static uint32_t alloc_inode(bool directory) {
         uint8_t* gd = group_desc(group);
         if (rd16(&gd[GD_FREE_INODES]) != 0) {
             uint32_t bitmap = rd32(&gd[GD_INODE_BITMAP]);
-            if (!read_block(bitmap, g_bitmap_buf)) {
+            if (!bitmap_load(bitmap)) {
                 return 0;
             }
             uint32_t bit = 0;
@@ -355,9 +416,7 @@ static uint32_t alloc_inode(bool directory) {
                 uint32_t ino = group * g_ext2.inodes_per_group + bit + 1;
                 if (ino >= g_ext2.first_ino && (g_bitmap_buf[bit / 8] & (1 << (bit % 8))) == 0) {
                     g_bitmap_buf[bit / 8] = (uint8_t) (g_bitmap_buf[bit / 8] | (1 << (bit % 8)));
-                    if (!write_block(bitmap, g_bitmap_buf)) {
-                        return 0;
-                    }
+                    g_bitmap_dirty = true;
                     wr16(&gd[GD_FREE_INODES], (uint16_t) (rd16(&gd[GD_FREE_INODES]) - 1));
                     if (directory) {
                         wr16(&gd[GD_USED_DIRS], (uint16_t) (rd16(&gd[GD_USED_DIRS]) + 1));
@@ -378,13 +437,11 @@ static void free_inode(uint32_t ino, bool directory) {
     uint32_t bit = (ino - 1) % g_ext2.inodes_per_group;
     uint8_t* gd = group_desc(group);
     uint32_t bitmap = rd32(&gd[GD_INODE_BITMAP]);
-    if (!read_block(bitmap, g_bitmap_buf) || (g_bitmap_buf[bit / 8] & (1 << (bit % 8))) == 0) {
+    if (!bitmap_load(bitmap) || (g_bitmap_buf[bit / 8] & (1 << (bit % 8))) == 0) {
         return;
     }
     g_bitmap_buf[bit / 8] = (uint8_t) (g_bitmap_buf[bit / 8] & ~(1 << (bit % 8)));
-    if (!write_block(bitmap, g_bitmap_buf)) {
-        return;
-    }
+    g_bitmap_dirty = true;
     wr16(&gd[GD_FREE_INODES], (uint16_t) (rd16(&gd[GD_FREE_INODES]) + 1));
     if (directory) {
         wr16(&gd[GD_USED_DIRS], (uint16_t) (rd16(&gd[GD_USED_DIRS]) - 1));
@@ -453,8 +510,12 @@ static uint32_t bmap(ext2_inode* in, uint32_t fblock, bool allocate) {
     uint32_t level = 0;
     while (level < levels) {
         uint8_t* buf = g_ind_buf[level];
-        if (!read_block(current, buf)) {
-            return 0;
+        if (g_ind_block[level] != current) {
+            if (!ind_flush(level) || !read_block(current, buf)) {
+                g_ind_block[level] = 0;
+                return 0;
+            }
+            g_ind_block[level] = current;
         }
         uint32_t next = rd32(&buf[indices[level] * 4]);
         if (next == 0) {
@@ -470,9 +531,7 @@ static uint32_t bmap(ext2_inode* in, uint32_t fblock, bool allocate) {
                 return 0;
             }
             wr32(&buf[indices[level] * 4], next);
-            if (!write_block(current, buf)) {
-                return 0;
-            }
+            g_ind_dirty[level] = true;
             in->blocks = in->blocks + g_ext2.sectors_per_block;
         }
         current = next;
@@ -510,6 +569,8 @@ static void free_tree(uint32_t block, uint32_t level) {
     }
     if (level > 0) {
         uint8_t* buf = g_ind_buf[level - 1];
+        ind_flush(level - 1);  // reused here (recursion overwrites it)
+        g_ind_block[level - 1] = 0;
         if (read_block(block, buf)) {
             uint32_t i = 0;
             while (i < g_ext2.ptrs_per_block) {
@@ -787,6 +848,14 @@ static bool dir_is_empty(ext2_inode* dir) {
 bool ext2_init(void) {
     g_ext2.mounted = false;
     g_ext2.writable = false;
+    g_ind_block[0] = 0;
+    g_ind_block[1] = 0;
+    g_ind_block[2] = 0;
+    g_ind_dirty[0] = false;
+    g_ind_dirty[1] = false;
+    g_ind_dirty[2] = false;
+    g_bitmap_block = 0;
+    g_bitmap_dirty = false;
     if (!blockdev_read_sector(BLOCKDEV_EXT2, 2, &g_super[0])
         || !blockdev_read_sector(BLOCKDEV_EXT2, 3, &g_super[512])) {
         return false;  // no third disk attached

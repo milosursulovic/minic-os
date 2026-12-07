@@ -43,6 +43,16 @@ void outw(uint16_t port, uint16_t value) {
     __asm__ volatile("outw %0, %1" : : "a"(value), "Nd"(port));
 }
 
+void insw(uint16_t port, uint16_t* buffer, uint32_t count) {
+    uint64_t n = count;
+    __asm__ volatile("rep insw" : "+D"(buffer), "+c"(n) : "d"(port) : "memory");
+}
+
+void outsw(uint16_t port, const uint16_t* buffer, uint32_t count) {
+    uint64_t n = count;
+    __asm__ volatile("rep outsw" : "+S"(buffer), "+c"(n) : "d"(port) : "memory");
+}
+
 uint16_t inw(uint16_t port) {
     uint16_t value;
     __asm__ volatile("inw %1, %0" : "=a"(value) : "Nd"(port));

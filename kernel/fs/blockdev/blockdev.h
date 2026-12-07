@@ -22,5 +22,9 @@
 void blockdev_init(void);
 bool blockdev_read_sector(uint8_t dev, uint32_t lba, uint8_t* buffer);
 bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer);
+// Flushes the write cache of every ATA drive written since its last flush
+// (writes stay cached per sector) - after each VFS change and before
+// power off/reboot.
+void blockdev_flush_dirty(void);
 
 #pragma GCC visibility pop
