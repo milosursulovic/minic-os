@@ -53,6 +53,9 @@ int sandbox_policy_create(uint64_t denied_low, uint64_t denied_high) {
         g_sandbox_policies[slot].denied[163 / 64] |= (uint64_t) 1 << (163 % 64);  // DHCP renew: same
         g_sandbox_policies[slot].denied[168 / 64] |= (uint64_t) 1 << (168 % 64);  // master volume: same
         g_sandbox_policies[slot].denied[169 / 64] |= (uint64_t) 1 << (169 % 64);  // microphone: private
+        for (uint64_t n = 171; n <= 174; n++) {  // package refresh/install/remove/launch
+            g_sandbox_policies[slot].denied[n / 64] |= (uint64_t) 1 << (n % 64);
+        }
         g_sandbox_policies[slot].denied[156 / 64] |= (uint64_t) 1 << (156 % 64);  // power
         // register_terminal_window: its keystrokes would reach the console shell.
         g_sandbox_policies[slot].denied[58 / 64] |= (uint64_t) 1 << (58 % 64);
@@ -111,6 +114,7 @@ int sandbox_policy_from_manifest(const app_manifest* manifest) {
         deny(p, 163);           // DHCP renew: reconfigures the network for everyone
         deny(p, 168);           // master volume: a system setting
         deny(p, 169);           // microphone: private to the user
+        deny_range(p, 171, 174);  // packages: refresh, install, remove, launch
         deny(p, 156);           // power off / reboot
         deny(p, 58);            // register_terminal_window: keys reach the console shell
         deny(p, 160);           // term_input: types into the console shell

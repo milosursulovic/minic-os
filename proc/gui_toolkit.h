@@ -34,6 +34,7 @@
 #include "gui_toolkit/clock.h"
 #include "gui_toolkit/input.h"
 #include "gui_toolkit/audio.h"
+#include "gui_toolkit/pkg.h"
 
 #include "gui_toolkit/desktop.h"
 #include "gui_toolkit/widgets/button.h"

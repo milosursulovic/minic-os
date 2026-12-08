@@ -97,7 +97,8 @@ void process_release_handles(int process_index);
 // released. If the caller is one of its threads it must yield() right
 // after and never return to ring3.
 void process_terminate(int process_index);
-int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stack_vaddr);
+// stack_pages: as spawn_process_with_stack() (1 = the classic single page).
+int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stack_vaddr, uint32_t stack_pages);
 
 // Replaces child's whole environment with a copy of parent's (parent < 0
 // = no parent process, e.g. spawned by the kernel itself: empty env).

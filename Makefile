@@ -63,10 +63,10 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './.claude/*' -not -path './tools/*'))
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 
-.PHONY: all run iso disk clean sign_exec
+.PHONY: all run iso disk clean sign_exec packages
 
 all: kernel.elf
 
@@ -162,7 +162,7 @@ $(BUILD_DIR)/proc/demo/hello_service/hello_service.bin: proc/demo/hello_service/
 # desktop_shell is auto-spawned by kmain.c; every other one is launched
 # on demand via syscall 41 (kernel/syscall/handlers/system.c's
 # gui_app_bounds(), desktop_shell.c's MENU dropdown).
-APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive
+APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software
 
 define APP_RULES
 $(BUILD_DIR)/proc/apps/$(1)/$(1).bin: proc/apps/$(1)/$(1).c proc/ring3.ld
@@ -305,7 +305,7 @@ fat32.img:
 #   pictures/ holds the repo's own PNG assets for the Image Viewer.
 EXT2_SEED_DIR := $(BUILD_DIR)/ext2_seed
 
-ext2.img: $(wildcard assets/*.png)
+ext2.img: $(wildcard assets/*.png) $(BUILD_DIR)/repo/index.txt
 	rm -rf $(EXT2_SEED_DIR)
 	@mkdir -p $(EXT2_SEED_DIR)/docs
 	printf 'hello from a real ext2 volume, created by mke2fs' > $(EXT2_SEED_DIR)/hello.txt
@@ -314,6 +314,8 @@ ext2.img: $(wildcard assets/*.png)
 	printf 'long name' > $(EXT2_SEED_DIR)/a-rather-long-file-name.txt
 	@mkdir -p $(EXT2_SEED_DIR)/pictures
 	cp assets/wallpaper.png assets/icon.png assets/cursor.png assets/linkedin_banner.png assets/facebook_banner.png $(EXT2_SEED_DIR)/pictures/
+	@mkdir -p $(EXT2_SEED_DIR)/repo
+	cp $(BUILD_DIR)/repo/* $(EXT2_SEED_DIR)/repo/
 	rm -f ext2.img
 	mke2fs -q -t ext2 -b 1024 -L MINICEXT2 -E root_owner=0:0 -d $(EXT2_SEED_DIR) ext2.img 16M
 
@@ -363,6 +365,49 @@ build/tools/sign_exec: tools/sign_exec.c \
 		kernel/security/hash/sha256.c kernel/security/hash/hmac_sha256.c \
 		kernel/security/manifest/manifest.c
 	@echo "built build/tools/sign_exec"
+
+# Faza II point 29: the .mapp packer (kernel/pkg/mapp.h) - host-side like
+# sign_exec, and reading the signed manifest with the kernel's own code.
+build/tools/mkmapp: tools/mkmapp.c kernel/pkg/mapp.h \
+                    kernel/security/exec_sign/exec_sign.c kernel/security/exec_sign/exec_sign.h \
+                    kernel/security/exec_sign/signing_key.h \
+                    kernel/security/hash/sha256.c kernel/security/hash/hmac_sha256.c \
+                    kernel/security/manifest/manifest.c kernel/security/manifest/manifest.h
+	@mkdir -p build/tools
+	gcc -O2 -Wall -Wextra -I. -o build/tools/mkmapp \
+		tools/mkmapp.c kernel/security/exec_sign/exec_sign.c \
+		kernel/security/hash/sha256.c kernel/security/hash/hmac_sha256.c \
+		kernel/security/manifest/manifest.c
+
+# Packages (proc/packages/<name>/): apps that are NOT compiled into the
+# kernel - built like the GUI apps above, signed with their manifest.txt
+# (SGN2), packed with their icon.png into build/repo/<name>.mapp. The
+# repository's index.txt collects mkmapp's line for each; `make packages`
+# builds the lot, and ext2.img carries it as /ext2/repo.
+PKG_NAMES := piano clock
+
+define PKG_RULES
+$(BUILD_DIR)/packages/$(1)/$(1).bin: proc/packages/$(1)/$(1).c proc/ring3.ld
+	@mkdir -p $(BUILD_DIR)/packages/$(1)
+	$(CC) $(CFLAGS) -MMD -MP -MT $$@ -MF $(BUILD_DIR)/packages/$(1)/$(1).d -S -o $(BUILD_DIR)/packages/$(1)/$(1).gen.s $$<
+	{ echo ".code64"; cat $(BUILD_DIR)/packages/$(1)/$(1).gen.s; } | $(AS) --32 -o $(BUILD_DIR)/packages/$(1)/$(1)_raw.o
+	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/packages/$(1)/$(1)_linked.elf $(BUILD_DIR)/packages/$(1)/$(1)_raw.o
+	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents $(BUILD_DIR)/packages/$(1)/$(1)_linked.elf $$@
+
+$(BUILD_DIR)/repo/$(1).mapp: $(BUILD_DIR)/packages/$(1)/$(1).bin proc/packages/$(1)/manifest.txt proc/packages/$(1)/icon.png build/tools/sign_exec build/tools/mkmapp
+	@mkdir -p $(BUILD_DIR)/repo
+	build/tools/sign_exec $(BUILD_DIR)/packages/$(1)/$(1).bin $(BUILD_DIR)/packages/$(1)/$(1).signed proc/packages/$(1)/manifest.txt
+	build/tools/mkmapp $$@ $(BUILD_DIR)/packages/$(1)/$(1).signed proc/packages/$(1)/icon.png > $(BUILD_DIR)/packages/$(1)/index.line
+
+-include $(BUILD_DIR)/packages/$(1)/$(1).d
+endef
+
+$(foreach p,$(PKG_NAMES),$(eval $(call PKG_RULES,$(p))))
+
+$(BUILD_DIR)/repo/index.txt: $(foreach p,$(PKG_NAMES),$(BUILD_DIR)/repo/$(p).mapp)
+	cat $(foreach p,$(PKG_NAMES),$(BUILD_DIR)/packages/$(p)/index.line) > $@
+
+packages: $(BUILD_DIR)/repo/index.txt
 
 clean:
 	rm -rf $(BUILD_DIR)

@@ -112,6 +112,35 @@ static __attribute__((unused)) void gt_audio_apply_saved_master(void) {
     }
 }
 
+// cos(2*pi*freq/rate) in Q14, from its Taylor series - integer only (apps
+// build with -mgeneral-regs-only: no floating point). Accurate while the
+// step stays under ~0.6 rad (freq below ~rate/10).
+static __attribute__((unused)) int32_t gt_audio_cos_q14(uint32_t freq, uint32_t rate) {
+    int64_t x = (int64_t) freq * 2 * 51472 / rate;  // pi ~ 51472/16384
+    int64_t x2 = x * x >> 14;
+    int64_t x4 = x2 * x2 >> 14;
+    int64_t x6 = x4 * x2 >> 14;
+    return (int32_t) (16384 - x2 / 2 + x4 / 24 - x6 / 720);
+}
+
+// `count` mono 16-bit samples of a sine at `freq` Hz, peak `amplitude`,
+// with a short fade-in and a decay to silence (a plucked note, no clicks).
+// The oscillator y[n] = 2cos(w)*y[n-1] - y[n-2]: no sin() needed.
+static __attribute__((unused)) void gt_audio_tone(int16_t* out, uint32_t count, uint32_t rate, uint32_t freq,
+                                                  int32_t amplitude) {
+    int64_t c = 2 * gt_audio_cos_q14(freq, rate);
+    int64_t w = (int64_t) freq * 2 * 51472 / rate;
+    int64_t prev = 0;
+    int64_t cur = (int64_t) amplitude * (w - (w * w >> 14) * w / 6 / 16384) >> 14;  // A*sin(w)
+    for (uint32_t i = 0; i < count; i++) {
+        int64_t next = (c * cur >> 14) - prev;
+        prev = cur;
+        cur = next;
+        int64_t env = i < 200 ? (int64_t) i * 256 / 200 : (int64_t) (count - i) * 256 / count;
+        out[i] = (int16_t) (prev * env / 256);
+    }
+}
+
 // A recording handle (48 kHz 16-bit stereo), or -1.
 static __attribute__((unused)) int gt_audio_record_open(void) {
     uint64_t r = gt_syscall(169, 0, 0, 0);

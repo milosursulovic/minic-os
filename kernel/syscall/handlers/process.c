@@ -205,7 +205,7 @@ bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
     }
     if (num == 6) {
         char* path = (char*) a1;
-        int proc_index = spawn_process_from_path(path, a2, a3);
+        int proc_index = spawn_process_from_path(path, a2, a3, 1);
         if (proc_index < 0) {
             *result = (uint64_t) -1;
             return true;

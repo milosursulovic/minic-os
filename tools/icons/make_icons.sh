@@ -37,6 +37,7 @@ power:apps/system-shutdown
 user:apps/system-users
 network:apps/preferences-system-network
 archive:apps/ark
+software:apps/system-software-install
 "
 
 for entry in $ICONS; do

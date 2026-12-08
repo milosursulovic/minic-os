@@ -9,6 +9,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "../image/image.h"
+
 #pragma GCC visibility push(hidden)
 
 #define ICON_TERMINAL 0
@@ -30,12 +32,16 @@
 #define ICON_USER 16
 #define ICON_NETWORK 17
 #define ICON_ARCHIVE 18
-#define ICON_COUNT 19
+#define ICON_SOFTWARE 19
+#define ICON_COUNT 20
 #define ICON_SOURCE_SIZE 48
 
 // Writes icon `id` scaled to size x size (1..ICON_SOURCE_SIZE) into out
 // as 0xAARRGGBB. False for an unknown id, a bad size, or an asset that
 // fails to decode.
 bool icon_get(int id, uint32_t size, uint32_t* out);
+// The same area-average resampling for any square ARGB image (package
+// icons, kernel/pkg/pkg.c).
+bool icon_scale(const image* img, uint32_t size, uint32_t* out);
 
 #pragma GCC visibility pop

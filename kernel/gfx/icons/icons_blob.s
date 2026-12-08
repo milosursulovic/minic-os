@@ -117,3 +117,9 @@ g_icon_network_end:
 g_icon_archive_start:
 .incbin "../../../assets/icons/archive.png"
 g_icon_archive_end:
+
+.global g_icon_software_start
+.global g_icon_software_end
+g_icon_software_start:
+.incbin "../../../assets/icons/software.png"
+g_icon_software_end:

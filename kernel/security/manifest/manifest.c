@@ -102,8 +102,45 @@ static bool parse_permission(span value, app_manifest* out) {
     return true;
 }
 
+static void span_copy_text(char* out, const char* in, uint32_t max) {
+    uint32_t i = 0;
+    while (i + 1 < max && in[i] != '\0') {
+        out[i] = in[i];
+        i++;
+    }
+    out[i] = '\0';
+}
+
+// a-z 0-9 - _ only: the name becomes a folder under /apps.
+static bool valid_name(const char* name) {
+    if (name[0] == '\0') {
+        return false;
+    }
+    for (int i = 0; name[i] != '\0'; i++) {
+        char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool valid_version(const char* v) {
+    if (v[0] < '0' || v[0] > '9') {
+        return false;
+    }
+    for (int i = 0; v[i] != '\0'; i++) {
+        if (!((v[i] >= '0' && v[i] <= '9') || v[i] == '.')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool manifest_parse(const uint8_t* text, uint32_t len, app_manifest* out) {
     out->name[0] = '\0';
+    out->title[0] = 0;
+    out->version[0] = 0;
     out->permissions = 0;
     out->prefix_count = 0;
     bool have_name = false;
@@ -133,6 +170,15 @@ bool manifest_parse(const uint8_t* text, uint32_t len, app_manifest* out) {
                 return false;
             }
             have_name = true;
+        } else if (span_is(key, "title")) {
+            if (out->title[0] != 0 || !span_copy(value, out->title, MANIFEST_TITLE_MAX)) {
+                return false;
+            }
+        } else if (span_is(key, "version")) {
+            if (out->version[0] != 0 || !span_copy(value, out->version, MANIFEST_VERSION_MAX)
+                || !valid_version(out->version)) {
+                return false;
+            }
         } else if (span_is(key, "permission")) {
             if (!parse_permission(value, out)) {
                 return false;
@@ -141,5 +187,14 @@ bool manifest_parse(const uint8_t* text, uint32_t len, app_manifest* out) {
             return false;
         }
     }
-    return have_name;
+    if (!have_name || !valid_name(out->name)) {
+        return false;
+    }
+    if (out->title[0] == 0) {
+        span_copy_text(out->title, out->name, MANIFEST_TITLE_MAX);
+    }
+    if (out->version[0] == 0) {
+        span_copy_text(out->version, "1.0", MANIFEST_VERSION_MAX);
+    }
+    return true;
 }

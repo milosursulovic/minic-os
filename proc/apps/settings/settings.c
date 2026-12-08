@@ -753,41 +753,10 @@ static void set_volume_at(gt_rect area, int32_t x) {
     gt_audio_set_master(g_audio.master_volume, g_audio.muted != 0);
 }
 
-// sin/cos-free tones: the oscillator y[n] = c*y[n-1] - y[n-2] with
-// c = 2*cos(2*pi*f/rate) (Q14), cos from its Taylor series - integer only
-// (apps build with -mgeneral-regs-only: no floating point).
-static int32_t cos_q14(uint32_t freq, uint32_t rate) {
-    // x = 2*pi*f/rate in Q14 (pi ~ 51472/16384).
-    int64_t x = (int64_t) freq * 2 * 51472 / rate;
-    int64_t x2 = x * x >> 14;
-    int64_t x4 = x2 * x2 >> 14;
-    int64_t x6 = x4 * x2 >> 14;
-    return (int32_t) (16384 - x2 / 2 + x4 / 24 - x6 / 720);
-}
-
-static void tone(int16_t* out, uint32_t count, uint32_t freq) {
-    int32_t c = 2 * cos_q14(freq, CHIME_RATE);
-    // y[-1] = 0, y[0] = A*sin(w) ~ start of a sine of amplitude A.
-    int64_t prev = 0;
-    int64_t cur = 0;
-    int64_t amplitude = 12000;
-    // sin(w) from cos(w): sqrt-free for small w, sin ~ w - w^3/6.
-    int64_t w = (int64_t) freq * 2 * 51472 / CHIME_RATE;
-    cur = amplitude * (w - (w * w >> 14) * w / 6 / 16384) >> 14;
-    for (uint32_t i = 0; i < count; i++) {
-        int64_t next = (c * cur >> 14) - prev;
-        prev = cur;
-        cur = next;
-        // A short fade in and a linear fade out: no clicks.
-        int64_t env = i < 200 ? (int64_t) i * 256 / 200 : (int64_t) (count - i) * 256 / count;
-        out[i] = (int16_t) (prev * env / 256);
-    }
-}
-
 static void play_test_sound(void) {
     static int16_t chime[2 * CHIME_NOTE_SAMPLES];
-    tone(chime, CHIME_NOTE_SAMPLES, 660);
-    tone(&chime[CHIME_NOTE_SAMPLES], CHIME_NOTE_SAMPLES, 880);
+    gt_audio_tone(chime, CHIME_NOTE_SAMPLES, CHIME_RATE, 660, 12000);
+    gt_audio_tone(&chime[CHIME_NOTE_SAMPLES], CHIME_NOTE_SAMPLES, CHIME_RATE, 880, 12000);
     if (g_chime_stream < 0) {
         g_chime_stream = gt_audio_open(CHIME_RATE, 1, 16);
     }

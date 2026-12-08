@@ -42,6 +42,8 @@ extern uint8_t g_icon_network_start;
 extern uint8_t g_icon_network_end;
 extern uint8_t g_icon_archive_start;
 extern uint8_t g_icon_archive_end;
+extern uint8_t g_icon_software_start;
+extern uint8_t g_icon_software_end;
 #pragma GCC visibility pop
 
 static image g_icons[ICON_COUNT];
@@ -128,6 +130,10 @@ static bool icon_blob(int id, const uint8_t** start, const uint8_t** end) {
             *start = &g_icon_archive_start;
             *end = &g_icon_archive_end;
             return true;
+        case 19:
+            *start = &g_icon_software_start;
+            *end = &g_icon_software_end;
+            return true;
         default:
             return false;
     }
@@ -154,7 +160,11 @@ static const image* icon_image(int id) {
 // the edges.
 bool icon_get(int id, uint32_t size, uint32_t* out) {
     const image* img = icon_image(id);
-    if (img == 0 || size == 0 || size > ICON_SOURCE_SIZE) {
+    return img != 0 && size <= ICON_SOURCE_SIZE && icon_scale(img, size, out);
+}
+
+bool icon_scale(const image* img, uint32_t size, uint32_t* out) {
+    if (size == 0 || img->width == 0 || img->width != img->height) {
         return false;
     }
     uint32_t src = img->width;

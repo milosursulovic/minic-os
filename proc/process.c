@@ -266,7 +266,7 @@ static uint8_t g_loaded_image_buf[LOADED_IMAGE_BUF_SIZE];
 // kernel/security/exec_sign/ signature before a single byte of it runs.
 // A verified spawn is also automatically sandboxed (sandboxed=true) -
 // least-privilege by default for anything loaded from disk, no opt-out.
-int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stack_vaddr) {
+int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stack_vaddr, uint32_t stack_pages) {
     int n = vfs_read(path, &g_loaded_image_buf[0], LOADED_IMAGE_BUF_SIZE, 0);  // out of item 7's scope - unchanged, fully-permissive spawn read
     if (n < 0) {
         return -1;
@@ -292,12 +292,13 @@ int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stac
         if (!manifest_parse(manifest_text, manifest_len, &manifest)) {
             return -1;
         }
-        int index = spawn_process((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr, stack_vaddr, true,
-                                  &manifest);
+        int index = spawn_process_with_stack((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr,
+                                             stack_vaddr, stack_pages, true, &manifest);
         process_set_name(index, base);
         return index;
     }
-    int index = spawn_process((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr, stack_vaddr, true, NULL);
+    int index = spawn_process_with_stack((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr, stack_vaddr,
+                                         stack_pages, true, NULL);
     process_set_name(index, base);
     return index;
 }

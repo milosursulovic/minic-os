@@ -37,7 +37,7 @@
 
 // Start menu: a header with the user, a 4-column grid of the apps
 // (syscall 41's ids, in order), and a footer with the power buttons.
-#define APP_COUNT 13
+#define APP_COUNT 14
 #define APP_SETTINGS 2
 #define MENU_COLUMNS 4
 #define MENU_PAD 16
@@ -46,10 +46,10 @@
 #define MENU_WIDTH (MENU_PAD * 2 + MENU_COLUMNS * CELL_WIDTH)
 #define MENU_HEADER 64
 #define MENU_GRID_Y 100
-#define MENU_ROWS ((APP_COUNT + MENU_COLUMNS - 1) / MENU_COLUMNS)
-#define MENU_FOOTER_Y (MENU_GRID_Y + MENU_ROWS * CELL_HEIGHT + 8)
+// Installed packages (Faza II point 29) follow the built-in apps.
+#define MAX_PKGS 16
+#define MENU_ICON 40
 #define MENU_FOOTER 52
-#define MENU_HEIGHT (MENU_FOOTER_Y + MENU_FOOTER)
 #define MENU_BG 0x222936u
 #define MENU_FOOTER_BG 0x1A1F29u
 #define MENU_BORDER 0x3A4558u
@@ -95,6 +95,11 @@ static int32_t g_clock_x;
 static int g_bar_hot = HOT_NONE;
 static int g_menu_hot = ITEM_NONE;
 static int g_app_pid[APP_COUNT];
+static gt_pkg_info g_pkgs[MAX_PKGS];
+static int g_pkg_count;
+static int g_pkg_pid[MAX_PKGS];
+static uint32_t g_pkg_icons[MAX_PKGS][MENU_ICON * MENU_ICON];
+static bool g_pkg_has_icon[MAX_PKGS];
 
 static char g_time_text[12];
 static char g_date_text[12];
@@ -181,7 +186,8 @@ static const char* app_name(int app) {
     case 9: return "System Monitor";
     case 10: return "Image Viewer";
     case 11: return "Network";
-    default: return "Archives";
+    case 12: return "Archives";
+    default: return "Software";
     }
 }
 
@@ -332,8 +338,35 @@ static int32_t menu_x(void) {
     return 8;
 }
 
+static int menu_items(void) {
+    return APP_COUNT + g_pkg_count;
+}
+
+static int32_t menu_footer_y(void) {
+    int rows = (menu_items() + MENU_COLUMNS - 1) / MENU_COLUMNS;
+    return MENU_GRID_Y + rows * CELL_HEIGHT + 8;
+}
+
+static int32_t menu_height(void) {
+    return menu_footer_y() + MENU_FOOTER;
+}
+
 static int32_t menu_y(void) {
-    return (int32_t) g_sh - TASKBAR_HEIGHT - MENU_HEIGHT - 6;
+    return (int32_t) g_sh - TASKBAR_HEIGHT - menu_height() - 6;
+}
+
+// The installed packages and their icons, re-read whenever the menu opens
+// (one may have been installed or removed since).
+static void load_packages(void) {
+    int n = 0;
+    while (n < MAX_PKGS && gt_pkg_list(GT_PKG_INSTALLED, n, &g_pkgs[n])) {
+        g_pkg_has_icon[n] = gt_pkg_icon(g_pkgs[n].name, MENU_ICON, g_pkg_icons[n]);
+        n++;
+    }
+    for (int i = n; i < MAX_PKGS; i++) {
+        g_pkg_pid[i] = -1;
+    }
+    g_pkg_count = n;
 }
 
 static gt_rect cell_rect(int app) {
@@ -342,17 +375,17 @@ static gt_rect cell_rect(int app) {
 }
 
 static gt_rect shutdown_rect(void) {
-    return gt_make_rect(MENU_WIDTH - MENU_PAD - SHUTDOWN_WIDTH, MENU_FOOTER_Y + (MENU_FOOTER - POWER_BUTTON_HEIGHT) / 2,
+    return gt_make_rect(MENU_WIDTH - MENU_PAD - SHUTDOWN_WIDTH, menu_footer_y() + (MENU_FOOTER - POWER_BUTTON_HEIGHT) / 2,
                         SHUTDOWN_WIDTH, POWER_BUTTON_HEIGHT);
 }
 
 static gt_rect restart_rect(void) {
     return gt_make_rect(MENU_WIDTH - MENU_PAD - SHUTDOWN_WIDTH - 8 - RESTART_WIDTH,
-                        MENU_FOOTER_Y + (MENU_FOOTER - POWER_BUTTON_HEIGHT) / 2, RESTART_WIDTH, POWER_BUTTON_HEIGHT);
+                        menu_footer_y() + (MENU_FOOTER - POWER_BUTTON_HEIGHT) / 2, RESTART_WIDTH, POWER_BUTTON_HEIGHT);
 }
 
 static int menu_hit(int32_t x, int32_t y) {
-    for (int app = 0; app < APP_COUNT; app++) {
+    for (int app = 0; app < menu_items(); app++) {
         if (gt_rect_contains(cell_rect(app), x, y)) {
             return app;
         }
@@ -375,7 +408,9 @@ static void draw_power_button(int id, gt_rect r, bool hot, const char* label) {
 static void draw_menu(void) {
     int id = g_menu;
     gt_batch_begin(id);
-    gt_fill(id, gt_make_rect(0, 0, MENU_WIDTH, MENU_HEIGHT), MENU_BG);
+    int32_t height = menu_height();
+    int32_t footer = menu_footer_y();
+    gt_fill(id, gt_make_rect(0, 0, MENU_WIDTH, height), MENU_BG);
 
     gt_icon_draw(id, MENU_PAD, 14, GT_ICON_USER, 36);
     gt_window_draw_text_ttf(id, MENU_PAD + 48, 15, 15, TEXT_COLOR, "root");
@@ -383,31 +418,43 @@ static void draw_menu(void) {
     gt_fill(id, gt_make_rect(0, MENU_HEADER, MENU_WIDTH, 1), MENU_BORDER);
     gt_window_draw_text_ttf(id, MENU_PAD + 4, MENU_HEADER + 12, 12, DIM_TEXT_COLOR, "All apps");
 
-    for (int app = 0; app < APP_COUNT; app++) {
+    for (int app = 0; app < menu_items(); app++) {
         gt_rect r = cell_rect(app);
         if (g_menu_hot == app) {
             gt_fill(id, gt_make_rect(r.x + 2, r.y + 2, r.width - 4, r.height - 4), HOVER_COLOR);
         }
-        gt_icon_draw(id, r.x + (CELL_WIDTH - 40) / 2, r.y + 10, gt_app_icon(app), 40);
-        text_centered(id, r.x + 2, r.y + 58, CELL_WIDTH - 4, 12, TEXT_COLOR, app_name(app));
+        int32_t icon_x = r.x + (CELL_WIDTH - MENU_ICON) / 2;
+        if (app < APP_COUNT) {
+            gt_icon_draw(id, icon_x, r.y + 10, gt_app_icon(app), MENU_ICON);
+            text_centered(id, r.x + 2, r.y + 58, CELL_WIDTH - 4, 12, TEXT_COLOR, app_name(app));
+        } else {
+            int p = app - APP_COUNT;
+            if (g_pkg_has_icon[p]) {
+                gt_window_blit(id, icon_x, r.y + 10, MENU_ICON, MENU_ICON, g_pkg_icons[p]);
+            } else {
+                gt_icon_draw(id, icon_x, r.y + 10, GT_ICON_APP, MENU_ICON);
+            }
+            text_centered(id, r.x + 2, r.y + 58, CELL_WIDTH - 4, 12, TEXT_COLOR, g_pkgs[p].title);
+        }
     }
 
-    gt_fill(id, gt_make_rect(0, MENU_FOOTER_Y, MENU_WIDTH, MENU_FOOTER), MENU_FOOTER_BG);
-    gt_fill(id, gt_make_rect(0, MENU_FOOTER_Y, MENU_WIDTH, 1), MENU_BORDER);
-    gt_window_draw_text_ttf(id, MENU_PAD + 4, MENU_FOOTER_Y + 18, 13, DIM_TEXT_COLOR, "MiniC-OS");
+    gt_fill(id, gt_make_rect(0, footer, MENU_WIDTH, MENU_FOOTER), MENU_FOOTER_BG);
+    gt_fill(id, gt_make_rect(0, footer, MENU_WIDTH, 1), MENU_BORDER);
+    gt_window_draw_text_ttf(id, MENU_PAD + 4, footer + 18, 13, DIM_TEXT_COLOR, "MiniC-OS");
     draw_power_button(id, restart_rect(), g_menu_hot == ITEM_RESTART, "Restart");
     draw_power_button(id, shutdown_rect(), g_menu_hot == ITEM_SHUTDOWN, "Shut down");
 
     // 1-pixel frame.
     gt_fill(id, gt_make_rect(0, 0, MENU_WIDTH, 1), MENU_BORDER);
-    gt_fill(id, gt_make_rect(0, MENU_HEIGHT - 1, MENU_WIDTH, 1), MENU_BORDER);
-    gt_fill(id, gt_make_rect(0, 0, 1, MENU_HEIGHT), MENU_BORDER);
-    gt_fill(id, gt_make_rect(MENU_WIDTH - 1, 0, 1, MENU_HEIGHT), MENU_BORDER);
+    gt_fill(id, gt_make_rect(0, height - 1, MENU_WIDTH, 1), MENU_BORDER);
+    gt_fill(id, gt_make_rect(0, 0, 1, (uint32_t) height), MENU_BORDER);
+    gt_fill(id, gt_make_rect(MENU_WIDTH - 1, 0, 1, (uint32_t) height), MENU_BORDER);
     gt_batch_end(id);
 }
 
 static void open_menu(void) {
-    g_menu = gt_window_create_borderless(menu_x(), menu_y(), MENU_WIDTH, MENU_HEIGHT, MENU_BG);
+    load_packages();
+    g_menu = gt_window_create_borderless(menu_x(), menu_y(), MENU_WIDTH, (uint32_t) menu_height(), MENU_BG);
     if (g_menu >= 0) {
         g_menu_hot = ITEM_NONE;
         draw_menu();
@@ -423,15 +470,32 @@ static void close_menu(void) {
 
 // ---- actions ----
 
-static void launch(int app) {
-    if (!app_multi_instance(app) && g_app_pid[app] >= 0 && gt_process_alive(g_app_pid[app])) {
-        refresh_list();
-        for (int i = 0; i < g_list_count; i++) {
-            if (g_list[i].owner_pid == g_app_pid[app]) {
-                gt_window_activate((int) g_list[i].id, true);
-                return;
-            }
+// Brings pid's window forward if it's still running; false if it isn't.
+static bool activate_running(int pid) {
+    if (pid < 0 || !gt_process_alive(pid)) {
+        return false;
+    }
+    refresh_list();
+    for (int i = 0; i < g_list_count; i++) {
+        if (g_list[i].owner_pid == pid) {
+            gt_window_activate((int) g_list[i].id, true);
+            return true;
         }
+    }
+    return true;
+}
+
+// Menu item `app`: a built-in app (syscall 41's id) or, past those, an
+// installed package. One window each, except the multi-instance apps.
+static void launch(int app) {
+    if (app >= APP_COUNT) {
+        int p = app - APP_COUNT;
+        if (!activate_running(g_pkg_pid[p])) {
+            g_pkg_pid[p] = gt_pkg_launch(g_pkgs[p].name);
+        }
+        return;
+    }
+    if (!app_multi_instance(app) && activate_running(g_app_pid[app])) {
         return;
     }
     g_app_pid[app] = gt_spawn_app(app);
@@ -542,6 +606,9 @@ void _start(void) {
     for (int i = 0; i < APP_COUNT; i++) {
         g_app_pid[i] = -1;
     }
+    for (int i = 0; i < MAX_PKGS; i++) {
+        g_pkg_pid[i] = -1;
+    }
     apply_saved_mode();
     g_sw = gt_screen_width();
     g_sh = gt_screen_height();
@@ -604,7 +671,7 @@ void _start(void) {
                 bar_dirty = true;
             } else if (g_menu >= 0 && top == g_menu) {
                 int item = g_menu_hot;
-                if (item >= 0 && item < APP_COUNT) {
+                if (item >= 0 && item < menu_items()) {
                     close_menu();
                     launch(item);
                     if (item == APP_SETTINGS) {

@@ -154,7 +154,7 @@ void cmd_install(void) {
 }
 
 void cmd_spawn(void) {
-    int idx = spawn_process_from_path("/system/testprog.bin", RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
+    int idx = spawn_process_from_path("/system/testprog.bin", RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR, 1);
     if (idx < 0) {
         vga_print("spawn failed");
         serial_print("spawn failed");
@@ -237,7 +237,7 @@ void cmd_installm(void) {
 }
 
 void cmd_spawnm(void) {
-    int idx = spawn_process_from_path("/system/testprogm.bin", RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR);
+    int idx = spawn_process_from_path("/system/testprogm.bin", RING3PROG_LOAD_VADDR, RING3PROG_STACK_VADDR, 1);
     vga_print("spawnm result=0x");
     serial_print("spawnm result=0x");
     print_hex((uint64_t) (int64_t) idx);
