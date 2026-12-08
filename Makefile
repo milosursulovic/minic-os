@@ -162,7 +162,7 @@ $(BUILD_DIR)/proc/demo/hello_service/hello_service.bin: proc/demo/hello_service/
 # desktop_shell is auto-spawned by kmain.c; every other one is launched
 # on demand via syscall 41 (kernel/syscall/handlers/system.c's
 # gui_app_bounds(), desktop_shell.c's MENU dropdown).
-APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network
+APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive
 
 define APP_RULES
 $(BUILD_DIR)/proc/apps/$(1)/$(1).bin: proc/apps/$(1)/$(1).c proc/ring3.ld

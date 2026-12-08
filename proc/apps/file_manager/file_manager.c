@@ -61,6 +61,7 @@
 // Apps a file is handed to (syscall 41 ids, "app.<port>" names).
 #define EDITOR_APP_ID 6
 #define VIEWER_APP_ID 10
+#define ARCHIVE_APP_ID 12
 #define APP_START_TICKS 300
 
 // Menu bar.
@@ -82,6 +83,8 @@
 #define ACT_FORWARD 10
 #define ACT_UP 11
 #define ACT_REFRESH 12
+#define ACT_EXTRACT 13
+#define ACT_COMPRESS 14
 
 typedef struct {
     char name[NAME_MAX];
@@ -275,6 +278,11 @@ static bool is_text_name(const char* name) {
         || has_extension(name, "js") || has_extension(name, "py");
 }
 
+static bool is_archive_name(const char* name) {
+    return has_extension(name, "zip") || has_extension(name, "tar") || has_extension(name, "gz")
+        || has_extension(name, "tgz");
+}
+
 static int entry_icon(const entry* e) {
     if (e->is_dir) {
         return GT_ICON_FOLDER;
@@ -300,6 +308,15 @@ static const char* entry_type(const entry* e) {
     }
     if (has_extension(e->name, "cfg")) {
         return "Settings file";
+    }
+    if (has_extension(e->name, "zip")) {
+        return "ZIP archive";
+    }
+    if (has_extension(e->name, "tar")) {
+        return "TAR archive";
+    }
+    if (has_extension(e->name, "gz") || has_extension(e->name, "tgz")) {
+        return "GZIP archive";
     }
     if (has_extension(e->name, "elf") || has_extension(e->name, "app")) {
         return "Program";
@@ -513,9 +530,12 @@ static void load_places(void) {
 // Hands path to the app on port `port` (syscall-41 id app_id), starting
 // it first if it isn't running - its port appears once its _start has
 // run gt_app_init, so retry for a moment.
-static void open_with(int app_id, const char* port, const char* app_label, const char* path) {
-    char msg[8 + MAX_PATH_LEN];
-    copy_text(msg, "open ", sizeof(msg));
+// verb: "open" (the app shows path), or one it defines ("extract",
+// "compress" for the Archive Manager). True if it answered "ok".
+static bool send_to_app(int app_id, const char* port, const char* app_label, const char* verb, const char* path) {
+    char msg[16 + MAX_PATH_LEN];
+    copy_text(msg, verb, sizeof(msg));
+    append_text(msg, sizeof(msg), " ");
     append_text(msg, sizeof(msg), path);
     char reply[8];
     int n = gt_app_send(port, msg, length_of(msg), reply, sizeof(reply));
@@ -523,7 +543,7 @@ static void open_with(int app_id, const char* port, const char* app_label, const
         set_status("Starting ", app_label);
         if (gt_spawn_app(app_id) < 0) {
             set_status(app_label, " couldn't start.");
-            return;
+            return false;
         }
         uint64_t until = gt_get_ticks() + APP_START_TICKS;
         while (n < 0 && gt_get_ticks() < until) {
@@ -531,13 +551,35 @@ static void open_with(int app_id, const char* port, const char* app_label, const
             n = gt_app_send(port, msg, length_of(msg), reply, sizeof(reply));
         }
     }
-    bool ok = n == 2 && reply[0] == 'o' && reply[1] == 'k';
+    return n == 2 && reply[0] == 'o' && reply[1] == 'k';
+}
+
+static void open_with(int app_id, const char* port, const char* app_label, const char* path) {
+    bool ok = send_to_app(app_id, port, app_label, "open", path);
     char s[96];
     copy_text(s, name_of(path), sizeof(s));
     append_text(s, sizeof(s), ok ? " opened in " : " couldn't be opened in ");
     append_text(s, sizeof(s), app_label);
     append_text(s, sizeof(s), ".");
     gt_widget_set_text(g_status, s);
+}
+
+// "Extract here" / "Compress to ZIP": the Archive Manager does the work
+// (and shows the result); the new folder or .zip appears here after.
+static bool check_writable(void);
+
+static void archive_action(bool compress) {
+    if (!check_writable() || g_selected < 0 || g_selected >= g_count) {
+        return;
+    }
+    char name[NAME_MAX];
+    copy_text(name, g_entries[g_selected].name, NAME_MAX);
+    char path[MAX_PATH_LEN];
+    join_path(path, g_path, name);
+    gt_widget_set_text(g_status, compress ? "Compressing..." : "Extracting...");
+    bool ok = send_to_app(ARCHIVE_APP_ID, "archive", "Archive Manager", compress ? "compress" : "extract", path);
+    reload_select(name);
+    set_status(name, ok ? (compress ? ": compressed." : ": extracted.") : ": failed - see Archive Manager.");
 }
 
 static void open_entry(int i, bool force_editor) {
@@ -555,6 +597,8 @@ static void open_entry(int i, bool force_editor) {
     }
     if (!force_editor && is_image_name(e->name)) {
         open_with(VIEWER_APP_ID, "viewer", "Image Viewer", path);
+    } else if (!force_editor && is_archive_name(e->name)) {
+        open_with(ARCHIVE_APP_ID, "archive", "Archive Manager", path);
     } else if (force_editor || is_text_name(e->name)) {
         open_with(EDITOR_APP_ID, "editor", "Editor", path);
     } else {
@@ -970,6 +1014,8 @@ static void run_action(int action) {
     case ACT_FORWARD: go_forward(); break;
     case ACT_UP: go_up(); break;
     case ACT_REFRESH: reload_select(g_selected >= 0 ? g_entries[g_selected].name : NULL); break;
+    case ACT_EXTRACT: archive_action(false); break;
+    case ACT_COMPRESS: archive_action(true); break;
     default: break;
     }
 }
@@ -1080,6 +1126,12 @@ static void open_context_menu(bool on_item) {
             g_context_actions[n++] = ACT_RENAME;
             items[n] = "Delete";
             g_context_actions[n++] = ACT_DELETE;
+            if (!g_entries[g_selected].is_dir && is_archive_name(g_entries[g_selected].name)) {
+                items[n] = "Extract here";
+                g_context_actions[n++] = ACT_EXTRACT;
+            }
+            items[n] = "Compress to ZIP";
+            g_context_actions[n++] = ACT_COMPRESS;
         }
     } else {
         if (g_writable) {

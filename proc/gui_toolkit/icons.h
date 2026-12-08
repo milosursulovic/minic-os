@@ -42,6 +42,9 @@ static __attribute__((unused)) int gt_app_icon(int app_id) {
     if (app_id == 11) {
         return GT_ICON_WIFI;  // Network
     }
+    if (app_id == 12) {
+        return GT_ICON_FILE;  // Archive Manager
+    }
     return app_id >= 0 && app_id <= 9 ? app_id : GT_ICON_APP;
 }
 
