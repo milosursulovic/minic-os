@@ -17,6 +17,9 @@ extern bool g_alt_down;
 
 // saved_rip is the interrupted context's RIP, for GPF/page fault diagnostics.
 void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs);
+// One character into the console shell's input line, as if typed (Enter
+// submits it) - the keyboard ISR's own path, also syscall 160's.
+void console_type_char(char c);
 
 uint64_t read_cr2(void);
 

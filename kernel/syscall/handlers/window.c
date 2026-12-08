@@ -7,6 +7,8 @@
 #include "../../drivers/vbe/vbe.h"
 #include "../../gfx/icons/icons.h"
 #include "../../../proc/process.h"
+#include "../../isr/isr.h"
+#include "../../../shell/editor/editor.h"
 
 typedef struct __attribute__((packed)) {
     int32_t x;
@@ -459,6 +461,36 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             return true;
         }
         g_terminal_window_id = (int) a1;
+        *result = 0;
+        return true;
+    }
+    if (num == 160) {
+        // term_input(text, len) - types text into the console shell's
+        // input line (the Terminal's paste). The shell runs as root, so
+        // only the registered terminal window's own owner may type into
+        // it (sandboxed programs can't at all). Printable characters
+        // only: a line break becomes a space, so a paste never submits a
+        // command by itself.
+        if (g_terminal_window_id < 0 || !caller_owns_window(g_terminal_window_id) || g_editor_active
+            || a1 == 0 || a2 > 4096) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        const char* text = (const char*) a1;
+        uint64_t saved_flags;
+        __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
+        for (uint64_t i = 0; i < a2; i++) {
+            char c = text[i];
+            if (c == '\n' || c == '\r' || c == '\t') {
+                c = ' ';
+            }
+            if ((uint8_t) c >= 32 && (uint8_t) c < 127) {
+                console_type_char(c);
+            }
+        }
+        if ((saved_flags & 0x200) != 0) {
+            __asm__ volatile("sti" : : : "memory");
+        }
         *result = 0;
         return true;
     }

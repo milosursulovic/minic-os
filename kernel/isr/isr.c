@@ -131,7 +131,9 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
                     evt.type = INPUT_EVENT_MOUSE_WHEEL;
                     evt.ascii = 0;
                     evt.scancode = 0;
-                    evt.modifiers = 0;
+                    // Held keys too: Ctrl+wheel zooms (the Terminal).
+                    evt.modifiers = (uint8_t) ((g_shift_down ? INPUT_MODIFIER_SHIFT : 0)
+                        | (g_ctrl_down ? INPUT_MODIFIER_CTRL : 0) | (g_alt_down ? INPUT_MODIFIER_ALT : 0));
                     evt.button = 0;
                     evt.pressed = false;
                     evt.wheel_delta = wheel;
@@ -261,8 +263,11 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
         // dedicated branch below, so a focused window needs the same
         // explicit case).
         // The Terminal window is the console shell's own GUI: its keys
-        // fall through to the console below like with nothing focused.
-        if (g_focused_window_id >= 0 && g_focused_window_id != g_terminal_window_id) {
+        // fall through to the console below like with nothing focused -
+        // except Ctrl+Shift combinations, the Terminal app's own
+        // shortcuts (copy, paste, zoom), which no shell key uses.
+        bool terminal_shortcut = g_focused_window_id == g_terminal_window_id && g_ctrl_down && g_shift_down;
+        if (g_focused_window_id >= 0 && (g_focused_window_id != g_terminal_window_id || terminal_shortcut)) {
             if (extended && scancode < 0x80) {
                 input_event_t evt;
                 evt.type = INPUT_EVENT_KEY_DOWN;
@@ -411,54 +416,7 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
             } else if (scancode == 0x0F) {  // Tab - shell/shell.c owns command/argument completion
                 shell_tab_complete();
             } else {
-                char c = g_shift_down ? g_scancode_table_shifted[scancode] : g_scancode_table[scancode];
-                if (c == '\n') {
-                    // A trailing space (e.g. Tab-completing a no-argument
-                    // command, which appends one ready for a next argument
-                    // that never comes) would otherwise break every
-                    // exact-match dispatch check in shell.c (streq(...,
-                    // "help") doesn't match "help ") - trim it here, same
-                    // as any real shell silently ignoring trailing
-                    // whitespace on a submitted line.
-                    while (g_line_len > 0 && g_line_buffer[g_line_len - 1] == ' ') {
-                        g_line_len = g_line_len - 1;
-                    }
-                    g_line_buffer[g_line_len] = '\0';
-                    new_line();
-                    shell_history_add(g_line_buffer);
-                    g_line_ready = true;
-                } else if (c != '\0' && g_line_len < 127) {
-                    // Inserts AT the cursor (shifts the tail right first) -
-                    // this is a strict superset of plain append: when the
-                    // cursor is already at the end (the common case),
-                    // tail_len below is 0 and the "move cursor back" loop
-                    // never runs, so this behaves exactly like the old
-                    // append-only code.
-                    int i = g_line_len;
-                    while (i > g_line_cursor) {
-                        g_line_buffer[i] = g_line_buffer[i - 1];
-                        i = i - 1;
-                    }
-                    g_line_buffer[g_line_cursor] = c;
-                    g_line_len = g_line_len + 1;
-
-                    int j = g_line_cursor;
-                    while (j < g_line_len) {
-                        vga_putc(g_line_buffer[j]);
-                        serial_putc((uint8_t) g_line_buffer[j]);
-                        j = j + 1;
-                    }
-                    g_line_cursor = g_line_cursor + 1;
-
-                    int tail_len = g_line_len - g_line_cursor;
-                    int k = 0;
-                    while (k < tail_len) {
-                        g_vga_cursor = g_vga_cursor - 1;
-                        term_scrollback_cursor_left();
-                        k = k + 1;
-                    }
-                    vga_update_cursor(g_vga_cursor);
-                }
+                console_type_char(g_shift_down ? g_scancode_table_shifted[scancode] : g_scancode_table[scancode]);
             }
         }
         outb(0x20, 0x20);
@@ -570,6 +528,60 @@ static bool kill_faulting_process(uint64_t saved_cs) {
 // lock, since the CPU that sent it holds the lock while it waits.
 // Everything else runs under the lock (kernel/smp/smp.h), taken here
 // only if the interrupted context didn't already hold it.
+// One typed character into the console shell's input line, as if it came
+// from the keyboard: Enter submits the line, anything printable is
+// inserted at the cursor (the keyboard ISR below, and syscall 160 -
+// the Terminal window's paste).
+void console_type_char(char c) {
+    if (c == '\n') {
+        // A trailing space (e.g. Tab-completing a no-argument
+        // command, which appends one ready for a next argument
+        // that never comes) would otherwise break every
+        // exact-match dispatch check in shell.c (streq(...,
+        // "help") doesn't match "help ") - trim it here, same
+        // as any real shell silently ignoring trailing
+        // whitespace on a submitted line.
+        while (g_line_len > 0 && g_line_buffer[g_line_len - 1] == ' ') {
+            g_line_len = g_line_len - 1;
+        }
+        g_line_buffer[g_line_len] = '\0';
+        new_line();
+        shell_history_add(g_line_buffer);
+        g_line_ready = true;
+    } else if (c != '\0' && g_line_len < 127) {
+        // Inserts AT the cursor (shifts the tail right first) -
+        // this is a strict superset of plain append: when the
+        // cursor is already at the end (the common case),
+        // tail_len below is 0 and the "move cursor back" loop
+        // never runs, so this behaves exactly like the old
+        // append-only code.
+        int i = g_line_len;
+        while (i > g_line_cursor) {
+            g_line_buffer[i] = g_line_buffer[i - 1];
+            i = i - 1;
+        }
+        g_line_buffer[g_line_cursor] = c;
+        g_line_len = g_line_len + 1;
+
+        int j = g_line_cursor;
+        while (j < g_line_len) {
+            vga_putc(g_line_buffer[j]);
+            serial_putc((uint8_t) g_line_buffer[j]);
+            j = j + 1;
+        }
+        g_line_cursor = g_line_cursor + 1;
+
+        int tail_len = g_line_len - g_line_cursor;
+        int k = 0;
+        while (k < tail_len) {
+            g_vga_cursor = g_vga_cursor - 1;
+            term_scrollback_cursor_left();
+            k = k + 1;
+        }
+        vga_update_cursor(g_vga_cursor);
+    }
+}
+
 void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
     cpu_state* c = &g_cpus[cpu_index()];
     if (c->halted) {

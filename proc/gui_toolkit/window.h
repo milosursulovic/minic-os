@@ -119,6 +119,12 @@ static __attribute__((unused)) void gt_register_terminal_window(int window_id) {
     gt_syscall(58, (uint64_t) window_id, 0, 0);
 }
 
+// Types text into the console shell's input line (syscall 160) - only for
+// the owner of the registered terminal window. Line breaks become spaces.
+static __attribute__((unused)) bool gt_term_input(const char* text, uint32_t len) {
+    return gt_syscall(160, (uint64_t) text, len, 0) == 0;
+}
+
 // Real window focus (Faza II point 18) - wraps syscall 69. A window can
 // request its own focus directly (a real "grab focus on open" pattern),
 // not just receive it via a real mouse click.
