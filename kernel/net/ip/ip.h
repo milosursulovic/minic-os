@@ -25,6 +25,12 @@ extern uint8_t g_subnet_mask[4];
 // behavior (nothing does anymore - every real call site below now goes
 // through ensure_ip_configured() instead).
 void ip_init(void);
+// True while the addresses in use came from a DHCP lease (not ip_init()'s
+// static fallback).
+extern bool g_ip_from_dhcp;
+// Runs a fresh DHCP exchange (Network Manager's Renew); false = no lease,
+// and the addresses in use stay as they were.
+bool ip_renew(void);
 // Faza I point 10, networking-completion arc item 2: runs a real DHCP
 // DISCOVER/OFFER/REQUEST/ACK exchange (kernel/net/dhcp/dhcp.h) exactly
 // once (a done-latch, same shape as kernel/net/arp/arp.c's own

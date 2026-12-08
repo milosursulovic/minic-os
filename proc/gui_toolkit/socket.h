@@ -109,5 +109,38 @@ static __attribute__((unused)) bool gt_get_net_config(gt_net_config* out) {
     return gt_syscall(130, (uint64_t) out, 0, 0) == 0;
 }
 
+// The interface traffic goes through (syscall 162).
+#define GT_NET_LINK_NONE 0
+#define GT_NET_LINK_ETHERNET 1
+#define GT_NET_LINK_WIFI 2
+
+typedef struct __attribute__((packed)) {
+    uint8_t mac[6];
+    uint8_t link;       // GT_NET_LINK_*
+    uint8_t link_up;    // cable plugged in / Wi-Fi associated
+    uint8_t from_dhcp;  // addresses from a DHCP lease, not the static fallback
+} gt_net_info;
+
+static __attribute__((unused)) bool gt_get_net_info(gt_net_info* out) {
+    return gt_syscall(162, (uint64_t) out, 0, 0) == 0;
+}
+
+// A fresh DHCP lease (syscall 163, root only). Blocks for the exchange;
+// false = no lease, the old addresses stay.
+static __attribute__((unused)) bool gt_net_renew(void) {
+    return gt_syscall(163, 0, 0, 0) == 0;
+}
+
+// ICMP echo (syscalls 20/21): start returns a handle (-1 on failure),
+// wait blocks until the reply or the kernel's timeout - true = reply.
+static __attribute__((unused)) int gt_ping_start(uint32_t ip) {
+    uint64_t r = gt_syscall(20, ip, 0, 0);
+    return r == (uint64_t) -1 ? -1 : (int) r;
+}
+
+static __attribute__((unused)) bool gt_ping_wait(int handle) {
+    return gt_syscall(21, (uint64_t) handle, 0, 0) == 1;
+}
+
 // Hostname resolution and connect-by-name live in services.h - they go
 // through the userspace "net" service.

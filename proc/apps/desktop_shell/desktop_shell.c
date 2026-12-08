@@ -37,7 +37,7 @@
 
 // Start menu: a header with the user, a 4-column grid of the apps
 // (syscall 41's ids, in order), and a footer with the power buttons.
-#define APP_COUNT 11
+#define APP_COUNT 12
 #define APP_SETTINGS 2
 #define MENU_COLUMNS 4
 #define MENU_PAD 16
@@ -179,7 +179,8 @@ static const char* app_name(int app) {
     case 7: return "Calculator";
     case 8: return "Task Manager";
     case 9: return "System Monitor";
-    default: return "Image Viewer";
+    case 10: return "Image Viewer";
+    default: return "Network";
     }
 }
 

@@ -13,6 +13,7 @@ uint8_t g_dns_server_ip[4];
 uint8_t g_subnet_mask[4];
 
 static bool g_ip_configured;
+bool g_ip_from_dhcp;
 
 void ip_init(void) {
     g_my_ip[0] = 10;
@@ -41,9 +42,19 @@ void ensure_ip_configured(void) {
         return;
     }
     g_ip_configured = true;
-    if (!dhcp_client()) {
+    g_ip_from_dhcp = dhcp_client();
+    if (!g_ip_from_dhcp) {
         ip_init();  // DHCP genuinely failed (no NIC/no server/timeout) - static fallback
     }
+}
+
+bool ip_renew(void) {
+    g_ip_configured = true;
+    if (!dhcp_client()) {
+        return false;  // the addresses in use stay as they were
+    }
+    g_ip_from_dhcp = true;
+    return true;
 }
 
 // Sum 16-bit words (odd trailing byte zero-padded), fold carry, one's complement.

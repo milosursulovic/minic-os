@@ -3,6 +3,10 @@
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/socket/socket.h"
 #include "../../net/ip/ip.h"
+#include "../../net/netdev/netdev.h"
+#include "../../net/e1000/e1000.h"
+#include "../../net/rtw89/wifi_manager.h"
+#include "../../../proc/process.h"
 
 // Fixed blocking bounds (3 syscall args leave no room for a timeout) -
 // the same 3000 ticks accept/receive have always used.
@@ -54,6 +58,17 @@ typedef struct __attribute__((packed)) {
     uint32_t dns;
 } net_config_out;
 
+#define NET_LINK_NONE 0
+#define NET_LINK_ETHERNET 1
+#define NET_LINK_WIFI 2
+
+typedef struct __attribute__((packed)) {
+    uint8_t mac[6];
+    uint8_t link;       // NET_LINK_*: the interface traffic goes through
+    uint8_t link_up;    // cable plugged in / Wi-Fi associated
+    uint8_t from_dhcp;  // addresses from a DHCP lease, not the static fallback
+} net_info_out;
+
 bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     if (num == 130) {  // net_config(out): the stack's live addressing (DHCP or fallback)
         net_config_out* out = (net_config_out*) a1;
@@ -67,6 +82,35 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         out->gateway = pack_ip(&g_gateway_ip[0]);
         out->dns = pack_ip(&g_dns_server_ip[0]);
         *result = 0;
+        return true;
+    }
+    if (num == 162) {  // net_info(out): the active interface, its MAC and link state
+        net_info_out* out = (net_info_out*) a1;
+        if (out == NULL) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        bool wifi = g_wifi_state == WIFI_STATE_CONNECTED;
+        out->link = wifi ? NET_LINK_WIFI : (e1000_present() ? NET_LINK_ETHERNET : NET_LINK_NONE);
+        out->link_up = wifi || e1000_link_up();
+        for (int i = 0; i < 6; i++) {
+            out->mac[i] = 0;
+        }
+        if (out->link != NET_LINK_NONE) {
+            netdev_get_mac(out->mac);
+        }
+        ensure_ip_configured();
+        out->from_dhcp = g_ip_from_dhcp;
+        *result = 0;
+        return true;
+    }
+    if (num == 163) {  // net_renew(): a fresh DHCP lease. Root only; the sandbox denies it too.
+        int proc = g_tasks[g_current_task].process_index;
+        if (proc < 0 || g_processes[proc].uid != 0) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        *result = ip_renew() ? 0 : (uint64_t) -1;
         return true;
     }
     bool ours = (num >= 59 && num <= 63) || (num >= 119 && num <= 124);

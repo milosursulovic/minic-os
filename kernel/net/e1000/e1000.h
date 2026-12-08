@@ -11,6 +11,8 @@
 
 bool e1000_init(void);
 void e1000_get_mac(uint8_t* mac_out);
+// True once e1000_init() found and mapped the card.
+bool e1000_present(void);
 bool e1000_link_up(void);
 uint32_t e1000_read_reg(uint32_t offset);
 void e1000_write_reg(uint32_t offset, uint32_t value);

@@ -83,7 +83,14 @@ void e1000_get_mac(uint8_t* mac_out) {
     mac_out[5] = (uint8_t) ((high >> 8) & 0xFF);
 }
 
+bool e1000_present(void) {
+    return g_e1000_mmio_base != 0;
+}
+
 bool e1000_link_up(void) {
+    if (!e1000_present()) {
+        return false;  // no registers mapped to ask
+    }
     uint32_t status = e1000_read_reg(E1000_REG_STATUS);
     return (status & E1000_STATUS_LU) != 0;
 }
