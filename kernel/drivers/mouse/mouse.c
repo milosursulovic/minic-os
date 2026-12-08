@@ -18,6 +18,55 @@ volatile int32_t g_mouse_x = 400;  // starts centered in the fb milestone's 800x
 volatile int32_t g_mouse_y = 300;
 
 // Keeps the cursor on the current screen (800x600 before graphics mode).
+// Pointer speed (Settings > Mouse): movement is scaled by
+// SPEED_NUM/SPEED_DEN of the level, keeping each axis's remainder so slow
+// speeds don't lose small movements.
+static uint32_t g_mouse_speed = MOUSE_SPEED_DEFAULT;
+static int32_t g_mouse_rem_x;
+static int32_t g_mouse_rem_y;
+
+static int32_t speed_num(void) {
+    switch (g_mouse_speed) {
+    case 1: return 1;   // x0.5
+    case 2: return 3;   // x0.75
+    case 4: return 3;   // x1.5
+    case 5: return 2;   // x2
+    default: return 1;  // x1
+    }
+}
+
+static int32_t speed_den(void) {
+    switch (g_mouse_speed) {
+    case 1: return 2;
+    case 2: return 4;
+    case 4: return 2;
+    default: return 1;
+    }
+}
+
+// The scaled movement for raw delta d; *rem carries what's left over.
+static int32_t scale_delta(int32_t d, int32_t* rem) {
+    int32_t total = d * speed_num() + *rem;
+    int32_t den = speed_den();
+    int32_t out = total / den;  // truncates toward zero; the rest stays in *rem
+    *rem = total - out * den;
+    return out;
+}
+
+bool mouse_set_speed(uint32_t level) {
+    if (level < MOUSE_SPEED_MIN || level > MOUSE_SPEED_MAX) {
+        return false;
+    }
+    g_mouse_speed = level;
+    g_mouse_rem_x = 0;
+    g_mouse_rem_y = 0;
+    return true;
+}
+
+uint32_t mouse_speed(void) {
+    return g_mouse_speed;
+}
+
 void mouse_clamp(void) {
     int32_t max_x = g_fb_enabled ? (int32_t) g_fb_width - 1 : 799;
     int32_t max_y = g_fb_enabled ? (int32_t) g_fb_height - 1 : 599;
@@ -185,8 +234,8 @@ void mouse_handle_byte(uint8_t byte) {
         dy = dy - 256;
     }
 
-    g_mouse_x = g_mouse_x + dx;
-    g_mouse_y = g_mouse_y - dy;  // PS/2's Y axis is inverted vs. screen coordinates
+    g_mouse_x = g_mouse_x + scale_delta(dx, &g_mouse_rem_x);
+    g_mouse_y = g_mouse_y - scale_delta(dy, &g_mouse_rem_y);  // PS/2's Y axis is inverted vs. screen coordinates
     mouse_clamp();
 
     g_mouse_buttons = flags & 0x07;

@@ -5,7 +5,9 @@
 //
 // Follows the screen mode: /system/display.cfg (written by Settings) is
 // applied once at boot, and whenever the mode changes later the wallpaper
-// and taskbar are re-fitted to the new size.
+// and taskbar are re-fitted to the new size. The clock shows the local
+// time /system/clock.cfg describes; /system/mouse.cfg's pointer speed is
+// applied at boot.
 //
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
@@ -94,7 +96,7 @@ static int g_bar_hot = HOT_NONE;
 static int g_menu_hot = ITEM_NONE;
 static int g_app_pid[APP_COUNT];
 
-static char g_time_text[8];
+static char g_time_text[12];
 static char g_date_text[12];
 
 // ---- small helpers ----
@@ -187,99 +189,21 @@ static bool app_multi_instance(int app) {
     return app == 6 || app == 7;
 }
 
-// ---- clock (Europe/Belgrade: CET, CEST from the last Sunday of March to
-// the last Sunday of October, both switches at 01:00 UTC; the RTC runs on
-// UTC) ----
+// ---- clock (the RTC runs on UTC; gui_toolkit/clock.h turns it into
+// the local time /system/clock.cfg describes - Settings > Date & Time) ----
 
-static uint32_t days_in_month(uint32_t month, uint32_t year) {
-    switch (month) {
-    case 2: return (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ? 29 : 28;
-    case 4: case 6: case 9: case 11: return 30;
-    default: return 31;
-    }
-}
-
-// 0 = Sunday (Sakamoto's method).
-static uint32_t weekday(uint32_t year, uint32_t month, uint32_t day) {
-    uint32_t t;
-    switch (month) {
-    case 1: t = 0; break;
-    case 2: t = 3; break;
-    case 3: t = 2; break;
-    case 4: t = 5; break;
-    case 5: t = 0; break;
-    case 6: t = 3; break;
-    case 7: t = 5; break;
-    case 8: t = 1; break;
-    case 9: t = 4; break;
-    case 10: t = 6; break;
-    case 11: t = 2; break;
-    default: t = 4; break;
-    }
-    if (month < 3) {
-        year--;
-    }
-    return (year + year / 4 - year / 100 + year / 400 + t + day) % 7;
-}
-
-static uint32_t last_sunday(uint32_t year, uint32_t month) {
-    uint32_t last = days_in_month(month, year);
-    return last - weekday(year, month, last);
-}
-
-static bool summer_time(uint32_t year, uint32_t month, uint32_t day, uint32_t hour) {
-    // (month, day, hour) as one comparable number.
-    uint32_t now = month * 10000 + day * 100 + hour;
-    uint32_t start = 3 * 10000 + last_sunday(year, 3) * 100 + 1;
-    uint32_t end = 10 * 10000 + last_sunday(year, 10) * 100 + 1;
-    return now >= start && now < end;
-}
-
-static void put2(char* out, uint32_t value) {
-    out[0] = (char) ('0' + (value / 10) % 10);
-    out[1] = (char) ('0' + value % 10);
-}
+static gt_clock_cfg g_clock;
 
 // Re-reads the time service; true if the shown text changed.
 static bool update_clock(void) {
-    uint8_t hour;
-    uint8_t minute;
-    uint8_t second;
-    uint8_t day8;
-    uint8_t month8;
-    uint16_t year16;
-    if (!gt_get_time(&hour, &minute, &second) || !gt_get_date(&day8, &month8, &year16)) {
+    gt_datetime now;
+    if (!gt_clock_now(&g_clock, &now)) {
         return false;
     }
-    uint32_t day = day8;
-    uint32_t month = month8;
-    uint32_t year = year16;
-    uint32_t h = hour + (summer_time(year, month, day, hour) ? 2 : 1);
-    if (h >= 24) {
-        h -= 24;
-        day++;
-        if (day > days_in_month(month, year)) {
-            day = 1;
-            month++;
-            if (month > 12) {
-                month = 1;
-                year++;
-            }
-        }
-    }
-    char time_text[8];
-    put2(&time_text[0], h);
-    time_text[2] = ':';
-    put2(&time_text[3], minute);
-    time_text[5] = '\0';
+    char time_text[12];
     char date_text[12];
-    put2(&date_text[0], day);
-    date_text[2] = '.';
-    put2(&date_text[3], month);
-    date_text[5] = '.';
-    put2(&date_text[6], year / 100);
-    put2(&date_text[8], year % 100);
-    date_text[10] = '\0';
+    gt_clock_format_time(&g_clock, &now, time_text);
+    gt_clock_format_date(&now, date_text);
     bool changed = !same_text(time_text, g_time_text) || !same_text(date_text, g_date_text);
     copy_text(g_time_text, time_text, sizeof(g_time_text));
     copy_text(g_date_text, date_text, sizeof(g_date_text));
@@ -620,6 +544,8 @@ void _start(void) {
     g_sw = gt_screen_width();
     g_sh = gt_screen_height();
     read_wallpaper_setting();
+    gt_clock_load(&g_clock);
+    gt_mouse_apply_saved_speed();
 
     g_wallpaper = gt_window_create_borderless(0, 0, g_sw, g_sh, g_wallpaper_color);
     draw_wallpaper();
@@ -713,19 +639,20 @@ void _start(void) {
 
         if (now >= next_clock) {
             next_clock = now + CLOCK_INTERVAL;
-            if (update_clock()) {
-                bar_dirty = true;
-            }
-            // Settings may change the wallpaper color while it runs:
-            // follow it, then once more after it exits.
+            // Settings may change the wallpaper color and the clock while
+            // it runs: follow them, then once more after it exits.
             if (settings_running) {
                 settings_running = g_app_pid[APP_SETTINGS] >= 0 && gt_process_alive(g_app_pid[APP_SETTINGS]);
+                gt_clock_load(&g_clock);
                 uint32_t old_color = g_wallpaper_color;
                 bool old_saved = g_has_saved_color;
                 read_wallpaper_setting();
                 if (old_color != g_wallpaper_color || old_saved != g_has_saved_color) {
                     draw_wallpaper();
                 }
+            }
+            if (update_clock()) {
+                bar_dirty = true;
             }
         }
 

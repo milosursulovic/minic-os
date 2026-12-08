@@ -49,6 +49,7 @@ int sandbox_policy_create(uint64_t denied_low, uint64_t denied_high) {
         g_sandbox_policies[slot].denied[147 / 64] |= (uint64_t) 1 << (147 % 64);
         // display_set_mode: a system setting, same trust.
         g_sandbox_policies[slot].denied[150 / 64] |= (uint64_t) 1 << (150 % 64);
+        g_sandbox_policies[slot].denied[161 / 64] |= (uint64_t) 1 << (161 % 64);  // mouse speed: same
         g_sandbox_policies[slot].denied[156 / 64] |= (uint64_t) 1 << (156 % 64);  // power
         // register_terminal_window: its keystrokes would reach the console shell.
         g_sandbox_policies[slot].denied[58 / 64] |= (uint64_t) 1 << (58 % 64);
@@ -103,6 +104,7 @@ int sandbox_policy_from_manifest(const app_manifest* manifest) {
         deny_range(p, 65, 68);  // service manager
         deny(p, 147);           // process_kill: same trust as controlling services
         deny(p, 150);           // display_set_mode: a system setting
+        deny(p, 161);           // mouse speed: a system setting
         deny(p, 156);           // power off / reboot
         deny(p, 58);            // register_terminal_window: keys reach the console shell
         deny(p, 160);           // term_input: types into the console shell

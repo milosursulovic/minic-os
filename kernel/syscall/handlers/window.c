@@ -464,6 +464,17 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         *result = 0;
         return true;
     }
+    if (num == 161) {
+        // mouse_speed(level): 1..5 sets it (0 = just read); returns the
+        // current level, or -1 for a bad level. A system setting: the
+        // sandbox denies it, like display_set_mode.
+        if (a1 != 0 && !mouse_set_speed((uint32_t) a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        *result = mouse_speed();
+        return true;
+    }
     if (num == 160) {
         // term_input(text, len) - types text into the console shell's
         // input line (the Terminal's paste). The shell runs as root, so

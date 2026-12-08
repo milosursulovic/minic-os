@@ -25,5 +25,12 @@ void mouse_handle_byte(uint8_t byte);
 int32_t mouse_take_wheel_delta(void);
 
 void mouse_clamp(void);
+// Pointer speed level MOUSE_SPEED_MIN..MAX (1 = x0.5, 2 = x0.75, 3 = x1,
+// 4 = x1.5, 5 = x2). False (unchanged) for anything else.
+#define MOUSE_SPEED_MIN 1
+#define MOUSE_SPEED_MAX 5
+#define MOUSE_SPEED_DEFAULT 3
+bool mouse_set_speed(uint32_t level);
+uint32_t mouse_speed(void);
 
 #pragma GCC visibility pop

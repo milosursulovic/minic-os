@@ -1,6 +1,6 @@
-// Settings (Faza II point 30): screen resolution, wallpaper, and a page
-// about the system. Built on the application framework (gui_toolkit/
-// app.h) - one canvas with a sidebar of pages.
+// Settings (Faza II point 30): screen resolution, wallpaper, date and
+// time, mouse, and a page about the system. Built on the application
+// framework (gui_toolkit/app.h) - one canvas with a sidebar of pages.
 //
 // Saved state:
 //   /system/display.cfg  - two uint32 (width, height); the desktop shell
@@ -8,6 +8,10 @@
 //   /system/settings.cfg - one uint32 wallpaper color; absent = the
 //                          default wallpaper image. The desktop shell
 //                          follows it while Settings runs.
+//   /system/clock.cfg    - time zone and clock format (gui_toolkit/
+//                          clock.h); the taskbar clock follows it too.
+//   /system/mouse.cfg    - pointer speed level (gui_toolkit/input.h),
+//                          applied right away and by the desktop at boot.
 //
 // _start must be at offset 0 - see ring3prog.c's own comment on this;
 // same __attribute__((section(".text.start"))) + ring3.ld requirement.
@@ -17,7 +21,7 @@
 #include <stdint.h>
 #include "../../gui_toolkit.h"
 
-#define WINDOW_W 640
+#define WINDOW_W 700
 #define WINDOW_H 460
 
 #define DISPLAY_PATH "/system/display.cfg"
@@ -42,8 +46,24 @@
 
 #define PAGE_DISPLAY 0
 #define PAGE_WALLPAPER 1
-#define PAGE_ABOUT 2
-#define PAGE_COUNT 3
+#define PAGE_DATETIME 2
+#define PAGE_MOUSE 3
+#define PAGE_ABOUT 4
+#define PAGE_COUNT 5
+
+// Date & Time page: the zone list (two columns) and the clock format.
+#define ZONE_COUNT 15
+#define ZONE_ROWS 8
+#define ZONE_COL_W 236
+#define ZONE_ROW_H 26
+#define ZONE_Y 112
+#define FORMAT_Y (ZONE_Y + ZONE_ROWS * ZONE_ROW_H + 40)
+#define FORMAT_W 200
+
+// Mouse page: one segment per speed level.
+#define SPEED_Y 104
+#define SPEED_W 88
+#define SPEED_H 34
 
 // Display page: the mode list (two columns) and the Apply button.
 #define MODE_COUNT 11
@@ -79,6 +99,9 @@ static bool g_status_error;
 
 static bool g_wallpaper_custom;
 static uint32_t g_wallpaper_color;
+
+static gt_clock_cfg g_clock;
+static uint32_t g_speed = GT_MOUSE_SPEED_DEFAULT;
 
 // ---- small helpers ----
 
@@ -218,10 +241,80 @@ static const char* tile_name(int tile) {
     }
 }
 
+// Time zones: standard offset from UTC in minutes, and the summer-time rule.
+static int32_t zone_offset(int zone) {
+    switch (zone) {
+    case 0: return 0;
+    case 1: return 0;
+    case 2: return 60;
+    case 3: return 120;
+    case 4: return 180;
+    case 5: return 240;
+    case 6: return 330;
+    case 7: return 480;
+    case 8: return 540;
+    case 9: return 600;
+    case 10: return -180;
+    case 11: return -300;
+    case 12: return -360;
+    case 13: return -420;
+    default: return -480;
+    }
+}
+
+static uint32_t zone_dst(int zone) {
+    switch (zone) {
+    case 1: case 2: case 3: return GT_DST_EU;
+    case 11: case 12: case 13: case 14: return GT_DST_US;
+    default: return GT_DST_NONE;
+    }
+}
+
+static const char* zone_name(int zone) {
+    switch (zone) {
+    case 0: return "UTC";
+    case 1: return "London, Lisbon";
+    case 2: return "Belgrade, Berlin, Paris";
+    case 3: return "Athens, Helsinki, Kyiv";
+    case 4: return "Istanbul, Moscow";
+    case 5: return "Dubai";
+    case 6: return "New Delhi";
+    case 7: return "Beijing, Singapore";
+    case 8: return "Tokyo, Seoul";
+    case 9: return "Brisbane";
+    case 10: return "Sao Paulo";
+    case 11: return "New York";
+    case 12: return "Chicago";
+    case 13: return "Denver";
+    default: return "Los Angeles";
+    }
+}
+
+static int current_zone(void) {
+    for (int zone = 0; zone < ZONE_COUNT; zone++) {
+        if (zone_offset(zone) == g_clock.offset_minutes && zone_dst(zone) == g_clock.dst) {
+            return zone;
+        }
+    }
+    return -1;
+}
+
+static const char* speed_name(uint32_t level) {
+    switch (level) {
+    case 1: return "Slowest";
+    case 2: return "Slow";
+    case 3: return "Normal";
+    case 4: return "Fast";
+    default: return "Fastest";
+    }
+}
+
 static const char* page_name(int page) {
     switch (page) {
     case PAGE_DISPLAY: return "Display";
     case PAGE_WALLPAPER: return "Wallpaper";
+    case PAGE_DATETIME: return "Date & Time";
+    case PAGE_MOUSE: return "Mouse";
     default: return "About";
     }
 }
@@ -230,6 +323,8 @@ static int page_icon(int page) {
     switch (page) {
     case PAGE_DISPLAY: return GT_ICON_SYSMON;
     case PAGE_WALLPAPER: return GT_ICON_IMAGE;
+    case PAGE_DATETIME: return GT_ICON_TASKMGR;
+    case PAGE_MOUSE: return GT_ICON_DEVICES;
     default: return GT_ICON_LOGO;
     }
 }
@@ -265,6 +360,19 @@ static gt_rect mode_rect(gt_rect area, int mode) {
 
 static gt_rect apply_rect(gt_rect area) {
     return gt_make_rect(area.x + CONTENT_X, area.y + APPLY_Y, APPLY_W, APPLY_H);
+}
+
+static gt_rect zone_rect(gt_rect area, int zone) {
+    return gt_make_rect(area.x + CONTENT_X + (zone / ZONE_ROWS) * ZONE_COL_W, area.y + ZONE_Y + (zone % ZONE_ROWS) * ZONE_ROW_H,
+                        ZONE_COL_W - 8, ZONE_ROW_H);
+}
+
+static gt_rect format_rect(gt_rect area, int hour12) {
+    return gt_make_rect(area.x + CONTENT_X + hour12 * FORMAT_W, area.y + FORMAT_Y, FORMAT_W - 8, ZONE_ROW_H);
+}
+
+static gt_rect speed_rect(gt_rect area, uint32_t level) {
+    return gt_make_rect(area.x + CONTENT_X + (int32_t) (level - 1) * SPEED_W, area.y + SPEED_Y, SPEED_W, SPEED_H);
 }
 
 static gt_rect tile_rect(gt_rect area, int tile) {
@@ -337,6 +445,77 @@ static void draw_wallpaper(int id, gt_rect area) {
         const char* name = tile_name(tile);
         text(id, r.x + ((int32_t) TILE_W - (int32_t) text_width(12, name)) / 2, r.y + TILE_H + 8, 12,
              tile == selected ? ACCENT_COLOR : TEXT_COLOR, name);
+    }
+}
+
+// A radio button: ring, dot when on, label.
+static void radio(int id, gt_rect r, bool on, const char* label) {
+    int32_t cy = r.y + (int32_t) r.height / 2;
+    fill_circle(id, r.x + 9, cy, 8, DIM_COLOR);
+    fill_circle(id, r.x + 9, cy, 7, BG_COLOR);
+    if (on) {
+        fill_circle(id, r.x + 9, cy, 4, ACCENT_COLOR);
+    }
+    text(id, r.x + 26, r.y + 5, 13, TEXT_COLOR, label);
+}
+
+// "+01:00" for an offset in minutes.
+static void format_offset(int32_t minutes, char* out) {
+    uint32_t a = (uint32_t) (minutes < 0 ? -minutes : minutes);
+    out[0] = minutes < 0 ? '-' : '+';
+    gt_clock_put2(&out[1], a / 60);
+    out[3] = ':';
+    gt_clock_put2(&out[4], a % 60);
+    out[6] = '\0';
+}
+
+static void draw_datetime(int id, gt_rect area) {
+    char line[64];
+    uint32_t len = 0;
+    line[0] = '\0';
+    gt_datetime now;
+    if (gt_clock_now(&g_clock, &now)) {
+        char t[12];
+        char d[12];
+        gt_clock_format_time(&g_clock, &now, t);
+        gt_clock_format_date(&now, d);
+        append_text(line, &len, "Now: ");
+        append_text(line, &len, t);
+        append_text(line, &len, ", ");
+        append_text(line, &len, d);
+        if (gt_clock_dst_at(&g_clock, gt_days_from_civil(now.year, now.month, now.day) * 1440)) {
+            append_text(line, &len, " (summer time)");
+        }
+    } else {
+        append_text(line, &len, "The time service isn't answering.");
+    }
+    draw_heading(id, area, "Date & Time", line);
+
+    text(id, area.x + CONTENT_X, area.y + ZONE_Y - 24, 14, TEXT_COLOR, "Time zone");
+    int selected = current_zone();
+    for (int zone = 0; zone < ZONE_COUNT; zone++) {
+        char label[48];
+        format_offset(zone_offset(zone), label);
+        uint32_t n = 6;
+        append_text(label, &n, "  ");
+        append_text(label, &n, zone_name(zone));
+        radio(id, zone_rect(area, zone), zone == selected, label);
+    }
+    text(id, area.x + CONTENT_X, area.y + FORMAT_Y - 24, 14, TEXT_COLOR, "Clock");
+    radio(id, format_rect(area, 0), g_clock.hour12 == 0, "24-hour (20:05)");
+    radio(id, format_rect(area, 1), g_clock.hour12 == 1, "12-hour (8:05 PM)");
+}
+
+static void draw_mouse(int id, gt_rect area) {
+    draw_heading(id, area, "Mouse", "Pointer speed. Changes apply right away.");
+    for (uint32_t level = GT_MOUSE_SPEED_MIN; level <= GT_MOUSE_SPEED_MAX; level++) {
+        gt_rect r = speed_rect(area, level);
+        bool on = level == g_speed;
+        gt_fill(id, r, on ? ACCENT_COLOR : SIDEBAR_COLOR);
+        frame(id, r, 1, on ? ACCENT_COLOR : LINE_COLOR);
+        const char* name = speed_name(level);
+        text(id, r.x + ((int32_t) SPEED_W - (int32_t) text_width(13, name)) / 2, r.y + 9, 13,
+             on ? BUTTON_TEXT_COLOR : TEXT_COLOR, name);
     }
 }
 
@@ -417,6 +596,10 @@ static void canvas_draw(gt_widget* w, void* ctx) {
         draw_display(id, area);
     } else if (g_page == PAGE_WALLPAPER) {
         draw_wallpaper(id, area);
+    } else if (g_page == PAGE_DATETIME) {
+        draw_datetime(id, area);
+    } else if (g_page == PAGE_MOUSE) {
+        draw_mouse(id, area);
     } else {
         draw_about(id, area);
     }
@@ -449,6 +632,17 @@ static void pick_tile(int tile) {
         save_file(WALLPAPER_PATH, WALLPAPER_NAME, &color, sizeof(color));
     }
     read_wallpaper();
+}
+
+static void save_clock(void) {
+    save_file(GT_CLOCK_PATH, GT_CLOCK_NAME, &g_clock, sizeof(g_clock));
+}
+
+static void pick_speed(uint32_t level) {
+    if (gt_mouse_set_speed(level)) {
+        g_speed = level;
+        save_file(GT_MOUSE_PATH, GT_MOUSE_NAME, &level, sizeof(level));
+    }
 }
 
 static void canvas_press(gt_widget* w, int32_t x, int32_t y, uint8_t buttons, void* ctx) {
@@ -486,13 +680,39 @@ static void canvas_press(gt_widget* w, int32_t x, int32_t y, uint8_t buttons, vo
                 return;
             }
         }
+    } else if (g_page == PAGE_DATETIME) {
+        for (int zone = 0; zone < ZONE_COUNT; zone++) {
+            if (gt_rect_contains(zone_rect(area, zone), x, y)) {
+                g_clock.offset_minutes = zone_offset(zone);
+                g_clock.dst = zone_dst(zone);
+                save_clock();
+                gt_widget_redraw(w);
+                return;
+            }
+        }
+        for (int hour12 = 0; hour12 < 2; hour12++) {
+            if (gt_rect_contains(format_rect(area, hour12), x, y)) {
+                g_clock.hour12 = (uint32_t) hour12;
+                save_clock();
+                gt_widget_redraw(w);
+                return;
+            }
+        }
+    } else if (g_page == PAGE_MOUSE) {
+        for (uint32_t level = GT_MOUSE_SPEED_MIN; level <= GT_MOUSE_SPEED_MAX; level++) {
+            if (gt_rect_contains(speed_rect(area, level), x, y)) {
+                pick_speed(level);
+                gt_widget_redraw(w);
+                return;
+            }
+        }
     }
 }
 
 static void on_timer(gt_app* app, void* ctx) {
     (void) app;
     (void) ctx;
-    if (g_page == PAGE_ABOUT) {
+    if (g_page == PAGE_ABOUT || g_page == PAGE_DATETIME) {
         gt_widget_redraw(g_canvas);
     }
 }
@@ -513,6 +733,8 @@ void _start(void) {
         }
     }
     read_wallpaper();
+    gt_clock_load(&g_clock);
+    g_speed = gt_mouse_speed();
     gt_widget* root = gt_app_window_root(w);
     gt_widget_set_padding(root, 0);
     g_canvas = gt_canvas(root, canvas_draw, NULL, canvas_press, NULL, NULL);
