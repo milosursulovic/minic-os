@@ -33,6 +33,8 @@ static uint8_t g_backend[BLOCKDEV_COUNT];
 static uint8_t g_usb_index[BLOCKDEV_COUNT];
 // An ATA drive written to since its last cache flush.
 static bool g_ata_dirty[BLOCKDEV_COUNT];
+// Sectors on the device (from ATA IDENTIFY), 0 = not known.
+static uint32_t g_sectors[BLOCKDEV_COUNT];
 
 // Legacy ATA PIO drives the PCI IDE controller (class 01:01) through its
 // compatibility-mode ports - claim that node. Returns it (-1 if none).
@@ -79,6 +81,7 @@ void blockdev_init(void) {
             g_backend[dev] = BACKEND_AHCI;
         } else if (ata_identify((uint8_t) dev, &ata_sectors)) {
             g_backend[dev] = BACKEND_ATA;
+            g_sectors[dev] = ata_sectors;
             if (!ide_bound) {
                 ide_node = bind_ide_controller();
                 ide_bound = true;
@@ -126,6 +129,10 @@ bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
     }
     g_ata_dirty[dev] = true;
     return ata_write_sector_drive(dev, lba, buffer);
+}
+
+uint32_t blockdev_sector_count(uint8_t dev) {
+    return dev < BLOCKDEV_COUNT ? g_sectors[dev] : 0;
 }
 
 void blockdev_flush_dirty(void) {

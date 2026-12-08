@@ -4,11 +4,18 @@
 // always used; an entry just now can point to ANOTHER directory sector
 // instead of only file data (is_dir), so the 16-per-sector cap is a
 // per-directory-level limit, not a whole-filesystem one - the tree as a
-// whole is bounded only by real disk space (next_free_lba, a simple bump
-// allocator that never reclaims deleted space - same deliberate
-// simplicity every allocator in this kernel started with).
-//   LBA 500 superblock, LBA 501 root directory, LBA 502+ bump-allocated
-//   (both file data AND subdirectory sectors come from the same pool).
+// whole is bounded only by real disk space.
+//   LBA 500 superblock, LBA 501 root directory, LBA 502+ data (both file
+//   data AND subdirectory sectors come from the same pool).
+//
+// Free space (Faza II point 29 - packages need room that comes back): a
+// bitmap of used sectors, one bit each, in the disk's last sectors,
+// cached in memory. Files are contiguous, allocated first fit; deleting a
+// file or an (empty) directory frees its sectors. A disk formatted before
+// the bitmap existed (bitmap_lba == 0: the old never-reclaiming bump
+// allocator) is upgraded the first time it's written - everything below
+// its next_free_lba is marked used. Without a known disk size (a backend
+// that doesn't report one) the old bump allocator stays.
 
 #include "minifs.h"
 #include "../blockdev/blockdev.h"
@@ -24,8 +31,18 @@ static const uint32_t MINIFS_MAGIC = 0x3153464D;  // "MFS1"
 typedef struct {
     uint32_t magic;
     uint32_t file_count;
-    uint32_t next_free_lba;
+    uint32_t next_free_lba;   // the bump allocator's (and the upgrade's) high-water mark
+    uint32_t total_sectors;   // the free-space bitmap's fields; all 0 on an old disk
+    uint32_t bitmap_lba;
+    uint32_t bitmap_sectors;
 } superblock;
+
+#define BITMAP_MAX_BYTES 32768  // disks up to 128 MB
+static uint8_t g_bitmap[BITMAP_MAX_BYTES];
+static bool g_bitmap_loaded;
+static uint32_t g_total_sectors;
+static uint32_t g_bitmap_lba;
+static uint32_t g_bitmap_sectors;
 
 // Exactly 32 bytes so 16 entries exactly fill one 512-byte sector:
 // name(20)+start_lba(4)+size_bytes(4)+used(1)+is_dir(1)+owner_uid(1)+
@@ -75,7 +92,8 @@ bool mkfs(void) {
     superblock* sb = (superblock*) &sb_buf[0];
     sb->magic = MINIFS_MAGIC;
     sb->file_count = 0;
-    sb->next_free_lba = DATA_START_LBA;
+    sb->next_free_lba = DATA_START_LBA;  // bitmap fields 0: rebuilt on the first write
+    g_bitmap_loaded = false;
     if (!blockdev_write_sector(BLOCKDEV_SYSTEM, SUPERBLOCK_LBA, sb_buf)) {
         return false;
     }
@@ -178,9 +196,118 @@ static bool resolve_dir(const char* path, uint32_t* dir_lba_out) {
     return true;
 }
 
-static bool alloc_lba(uint32_t sector_count, uint32_t* lba_out) {
+static bool read_superblock(uint8_t* sb_buf) {
+    return blockdev_read_sector(BLOCKDEV_SYSTEM, SUPERBLOCK_LBA, sb_buf);
+}
+
+static bool sector_used(uint32_t lba) {
+    return (g_bitmap[lba / 8] & (1u << (lba % 8))) != 0;
+}
+
+static void mark(uint32_t lba, uint32_t count, bool used) {
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t s = lba + i;
+        if (used) {
+            g_bitmap[s / 8] = (uint8_t) (g_bitmap[s / 8] | (1u << (s % 8)));
+        } else {
+            g_bitmap[s / 8] = (uint8_t) (g_bitmap[s / 8] & ~(1u << (s % 8)));
+        }
+    }
+}
+
+// Writes the bitmap sectors that hold bits lba..lba+count-1.
+static bool write_bitmap_range(uint32_t lba, uint32_t count) {
+    uint32_t first = lba / 4096;
+    uint32_t last = (lba + (count > 0 ? count - 1 : 0)) / 4096;
+    for (uint32_t sector = first; sector <= last; sector++) {
+        if (!blockdev_write_sector(BLOCKDEV_SYSTEM, g_bitmap_lba + sector, &g_bitmap[sector * 512])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The free-space bitmap for this disk: loaded, or created (on a fresh or
+// an old bump-allocated disk). False = no bitmap possible (unknown disk
+// size, too big, or the old data already reaches where it would go).
+static bool load_bitmap(void) {
+    if (g_bitmap_loaded) {
+        return true;
+    }
     uint8_t sb_buf[512];
-    if (!blockdev_read_sector(BLOCKDEV_SYSTEM, SUPERBLOCK_LBA, sb_buf)) {
+    if (!read_superblock(sb_buf)) {
+        return false;
+    }
+    superblock* sb = (superblock*) &sb_buf[0];
+    if (sb->magic != MINIFS_MAGIC) {
+        return false;
+    }
+    if (sb->bitmap_lba == 0) {
+        uint32_t total = blockdev_sector_count(BLOCKDEV_SYSTEM);
+        uint32_t sectors = (total + 4095) / 4096;
+        if (total == 0 || total / 8 > BITMAP_MAX_BYTES || sb->next_free_lba + sectors > total) {
+            return false;
+        }
+        for (uint32_t i = 0; i < BITMAP_MAX_BYTES; i++) {
+            g_bitmap[i] = 0;
+        }
+        g_total_sectors = total;
+        g_bitmap_lba = total - sectors;
+        g_bitmap_sectors = sectors;
+        mark(0, sb->next_free_lba, true);        // everything the bump allocator handed out
+        mark(g_bitmap_lba, sectors, true);       // the bitmap itself
+        mark(total, sectors * 4096 - total, true);  // bits past the disk's end
+        if (!write_bitmap_range(0, sectors * 4096)) {
+            return false;
+        }
+        sb->total_sectors = total;
+        sb->bitmap_lba = g_bitmap_lba;
+        sb->bitmap_sectors = sectors;
+        if (!blockdev_write_sector(BLOCKDEV_SYSTEM, SUPERBLOCK_LBA, sb_buf)) {
+            return false;
+        }
+    } else {
+        if (sb->bitmap_sectors * 512 > BITMAP_MAX_BYTES) {
+            return false;
+        }
+        g_total_sectors = sb->total_sectors;
+        g_bitmap_lba = sb->bitmap_lba;
+        g_bitmap_sectors = sb->bitmap_sectors;
+        for (uint32_t i = 0; i < g_bitmap_sectors; i++) {
+            if (!blockdev_read_sector(BLOCKDEV_SYSTEM, g_bitmap_lba + i, &g_bitmap[i * 512])) {
+                return false;
+            }
+        }
+    }
+    g_bitmap_loaded = true;
+    return true;
+}
+
+static bool alloc_lba(uint32_t sector_count, uint32_t* lba_out) {
+    if (sector_count == 0) {
+        *lba_out = DATA_START_LBA;  // an empty file owns no sectors
+        return true;
+    }
+    if (load_bitmap()) {
+        // First fit: the first run of sector_count free sectors.
+        uint32_t run = 0;
+        for (uint32_t lba = DATA_START_LBA; lba < g_bitmap_lba; lba++) {
+            run = sector_used(lba) ? 0 : run + 1;
+            if (run == sector_count) {
+                uint32_t start = lba + 1 - sector_count;
+                mark(start, sector_count, true);
+                if (!write_bitmap_range(start, sector_count)) {
+                    mark(start, sector_count, false);
+                    return false;
+                }
+                *lba_out = start;
+                return true;
+            }
+        }
+        return false;  // disk full (or too fragmented for this size)
+    }
+    uint8_t sb_buf[512];
+    if (!read_superblock(sb_buf)) {
         return false;
     }
     superblock* sb = (superblock*) &sb_buf[0];
@@ -196,6 +323,31 @@ static bool alloc_lba(uint32_t sector_count, uint32_t* lba_out) {
     *lba_out = sb->next_free_lba;
     sb->next_free_lba = sb->next_free_lba + sector_count;
     return blockdev_write_sector(BLOCKDEV_SYSTEM, SUPERBLOCK_LBA, sb_buf);
+}
+
+// Gives sectors back (no-op on a bump-allocated disk).
+static void free_lba(uint32_t lba, uint32_t sector_count) {
+    if (sector_count == 0 || !load_bitmap() || lba < DATA_START_LBA || lba + sector_count > g_bitmap_lba) {
+        return;
+    }
+    mark(lba, sector_count, false);
+    write_bitmap_range(lba, sector_count);
+}
+
+// Free sectors and the disk's size (0, 0 on a bump-allocated disk).
+bool fs_space_info(uint32_t* free_sectors_out, uint32_t* total_sectors_out) {
+    *free_sectors_out = 0;
+    *total_sectors_out = 0;
+    if (!load_bitmap()) {
+        return false;
+    }
+    uint32_t free_count = 0;
+    for (uint32_t lba = DATA_START_LBA; lba < g_bitmap_lba; lba++) {
+        free_count += sector_used(lba) ? 0 : 1;
+    }
+    *free_sectors_out = free_count;
+    *total_sectors_out = g_total_sectors;
+    return true;
 }
 
 static bool bump_file_count(int delta) {
@@ -345,10 +497,26 @@ bool fs_delete_file(const char* path) {
     if (slot < 0) {
         return false;
     }
+    dir_entry gone = entries[slot];
+    if (gone.is_dir) {
+        // A directory that still has entries would orphan them (and their
+        // sectors): delete what's inside first.
+        uint8_t child_buf[512];
+        if (!blockdev_read_sector(BLOCKDEV_SYSTEM, gone.start_lba, child_buf)) {
+            return false;
+        }
+        dir_entry* children = (dir_entry*) &child_buf[0];
+        for (int i = 0; i < (int) MAX_FILES; i++) {
+            if (children[i].used) {
+                return false;
+            }
+        }
+    }
     entries[slot].used = false;
     if (!blockdev_write_sector(BLOCKDEV_SYSTEM, parent_lba, dir_buf)) {
         return false;
     }
+    free_lba(gone.start_lba, gone.is_dir ? 1 : sectors_for(gone.size_bytes));
     return bump_file_count(-1);
 }
 

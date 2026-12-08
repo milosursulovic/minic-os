@@ -266,7 +266,9 @@ kernel.elf: $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $
 	@echo "built kernel.elf"
 
 disk.img:
-	dd if=/dev/zero of=disk.img bs=512 count=2048 status=none
+	# 32MB: room for installed packages (MiniFS keeps a free-space bitmap
+	# in the last sectors, created on the first write - see minifs.c).
+	dd if=/dev/zero of=disk.img bs=512 count=65536 status=none
 	printf 'ATA PIO driver test signature sector' | \
 		dd of=disk.img bs=512 seek=1 conv=notrunc status=none
 	# Pre-formatted MiniFS superblock at LBA 500 (kernel/fs/minifs/minifs.c's

@@ -56,4 +56,8 @@ bool fs_set_mode(const char* path, uint8_t mode, uint8_t caller_uid);
 
 #define MINIFS_MAX_FILES 16
 
+// Free sectors and the disk's size in sectors; false (both 0) on a disk
+// still using the old bump allocator.
+bool fs_space_info(uint32_t* free_sectors_out, uint32_t* total_sectors_out);
+
 #pragma GCC visibility pop

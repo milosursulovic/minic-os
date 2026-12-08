@@ -26,5 +26,7 @@ bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer);
 // (writes stay cached per sector) - after each VFS change and before
 // power off/reboot.
 void blockdev_flush_dirty(void);
+// The device's size in 512-byte sectors; 0 if the backend doesn't report it.
+uint32_t blockdev_sector_count(uint8_t dev);
 
 #pragma GCC visibility pop
