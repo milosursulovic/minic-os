@@ -62,6 +62,7 @@
 #define EDITOR_APP_ID 6
 #define VIEWER_APP_ID 10
 #define ARCHIVE_APP_ID 12
+#define PLAYER_APP_ID 14
 #define APP_START_TICKS 300
 
 // Menu bar.
@@ -283,6 +284,10 @@ static bool is_archive_name(const char* name) {
         || has_extension(name, "tgz");
 }
 
+static bool is_audio_name(const char* name) {
+    return has_extension(name, "mp3") || has_extension(name, "wav");
+}
+
 static int entry_icon(const entry* e) {
     if (e->is_dir) {
         return GT_ICON_FOLDER;
@@ -292,6 +297,9 @@ static int entry_icon(const entry* e) {
     }
     if (is_archive_name(e->name)) {
         return GT_ICON_ARCHIVE;
+    }
+    if (is_audio_name(e->name)) {
+        return GT_ICON_AUDIO;
     }
     if (has_extension(e->name, "elf") || has_extension(e->name, "app")) {
         return GT_ICON_APP;
@@ -311,6 +319,12 @@ static const char* entry_type(const entry* e) {
     }
     if (has_extension(e->name, "cfg")) {
         return "Settings file";
+    }
+    if (has_extension(e->name, "mp3")) {
+        return "MP3 audio";
+    }
+    if (has_extension(e->name, "wav")) {
+        return "WAV audio";
     }
     if (has_extension(e->name, "zip")) {
         return "ZIP archive";
@@ -602,6 +616,8 @@ static void open_entry(int i, bool force_editor) {
         open_with(VIEWER_APP_ID, "viewer", "Image Viewer", path);
     } else if (!force_editor && is_archive_name(e->name)) {
         open_with(ARCHIVE_APP_ID, "archive", "Archive Manager", path);
+    } else if (!force_editor && is_audio_name(e->name)) {
+        open_with(PLAYER_APP_ID, "player", "Media Player", path);
     } else if (force_editor || is_text_name(e->name)) {
         open_with(EDITOR_APP_ID, "editor", "Editor", path);
     } else {

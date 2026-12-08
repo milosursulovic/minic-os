@@ -83,7 +83,6 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
     }
     if (vector == 32) {
         g_tick_count = g_tick_count + 1;
-        audio_tick();  // keep the sound card's ring fed (kernel/audio/audio.h)
         if (g_tick_count % 100 == 0) {
             serial_putc('.');  // one dot per ~1s at 100Hz, proves the timer keeps firing
         }
@@ -608,6 +607,12 @@ void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip,
     }
     if (vector == LAPIC_TIMER_VECTOR && smp_timer_tick_entry()) {
         return;
+    }
+    if (vector == 32) {
+        // Keep the sound card's ring fed before waiting on the big kernel
+        // lock: another CPU can hold it far longer than the mixer's lead
+        // (kernel/audio/audio.c has its own lock for this).
+        audio_tick();
     }
     bool took = bkl_enter();
     interrupt_handler_locked(vector, error_code, saved_rip, saved_cs);

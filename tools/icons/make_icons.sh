@@ -38,6 +38,8 @@ user:apps/system-users
 network:apps/preferences-system-network
 archive:apps/ark
 software:apps/system-software-install
+player:apps/audio-player
+audio:mimetypes/audio-x-generic
 "
 
 for entry in $ICONS; do

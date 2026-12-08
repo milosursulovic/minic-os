@@ -4,7 +4,9 @@
 #include "../drivers/sound/hda.h"
 #include "../mm/heap/heap.h"
 
-#define STREAM_QUEUE_BYTES 65536  // per stream: ~340 ms of 48 kHz stereo 16-bit
+#define STREAM_QUEUE_BYTES 262144  // per stream: ~1.4 s of 48 kHz stereo 16-bit - room for a
+                                   // player to ride out a busy second (its decoder thread
+                                   // waits on the big kernel lock behind other apps' redraws)
 #define CAPTURE_RING_BYTES 65536
 // The mixer keeps this much (~120 ms) queued in the card's ring: enough
 // to ride out late timer ticks and a controller that fetches in bursts
@@ -38,6 +40,7 @@ static audio_stream g_streams[AUDIO_STREAMS];
 static audio_recorder g_recorders[AUDIO_RECORDERS];
 static bool g_ready;
 static uint32_t g_out_write;   // next byte of the card's output ring the mixer fills
+static uint32_t g_out_cleared; // the ring is silent from here up to the hardware's position
 static uint32_t g_in_read;     // next byte of the card's input ring to drain
 static int16_t* g_capture;     // CAPTURE_RING_BYTES
 static uint32_t g_capture_total;
@@ -46,13 +49,24 @@ static bool g_muted;
 static uint32_t g_out_peak;
 static uint32_t g_in_peak;
 
-static uint64_t disable_interrupts(void) {
+// The mixer runs from the timer interrupt without the big kernel lock
+// (a CPU holding it for a long disk read or redraw would otherwise stall
+// the card's feed), so stream and capture state has its own lock. Taken
+// with interrupts off: the timer tick on this CPU must not spin on a lock
+// its own interrupted code holds.
+static volatile uint32_t g_audio_lock;
+
+static uint64_t audio_lock(void) {
     uint64_t saved_flags;
     __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
+    while (__atomic_exchange_n(&g_audio_lock, 1, __ATOMIC_ACQUIRE) != 0) {
+        __asm__ volatile("pause");
+    }
     return saved_flags;
 }
 
-static void restore_interrupts(uint64_t saved_flags) {
+static void audio_unlock(uint64_t saved_flags) {
+    __atomic_store_n(&g_audio_lock, 0, __ATOMIC_RELEASE);
     if ((saved_flags & 0x200) != 0) {
         __asm__ volatile("sti" : : : "memory");
     }
@@ -64,6 +78,7 @@ void audio_init(void) {
     }
     g_capture = (int16_t*) kalloc(CAPTURE_RING_BYTES);
     g_out_write = hda_out_position();
+    g_out_cleared = g_out_write;
     g_in_read = hda_in_position();
     g_ready = g_capture != NULL;
 }
@@ -86,7 +101,7 @@ int audio_stream_open(int owner_process, uint32_t rate, uint32_t channels, uint3
     if (queue == NULL) {
         return -1;
     }
-    uint64_t flags = disable_interrupts();
+    uint64_t flags = audio_lock();
     int slot = -1;
     for (int i = 0; i < AUDIO_STREAMS && slot < 0; i++) {
         if (!g_streams[i].used) {
@@ -94,7 +109,7 @@ int audio_stream_open(int owner_process, uint32_t rate, uint32_t channels, uint3
         }
     }
     if (slot < 0) {
-        restore_interrupts(flags);
+        audio_unlock(flags);
         kfree(queue);
         return -1;
     }
@@ -112,7 +127,7 @@ int audio_stream_open(int owner_process, uint32_t rate, uint32_t channels, uint3
     s->read_pos = 0;
     s->write_pos = 0;
     s->used = true;
-    restore_interrupts(flags);
+    audio_unlock(flags);
     return slot;
 }
 
@@ -120,11 +135,11 @@ void audio_stream_close(int slot) {
     if (!valid_stream(slot)) {
         return;
     }
-    uint64_t flags = disable_interrupts();
+    uint64_t flags = audio_lock();
     uint8_t* queue = g_streams[slot].queue;
     g_streams[slot].used = false;
     g_streams[slot].queue = NULL;
-    restore_interrupts(flags);
+    audio_unlock(flags);
     kfree(queue);
 }
 
@@ -132,7 +147,7 @@ uint32_t audio_stream_write(int slot, const uint8_t* data, uint32_t len) {
     if (!valid_stream(slot)) {
         return 0;
     }
-    uint64_t flags = disable_interrupts();
+    uint64_t flags = audio_lock();
     audio_stream* s = &g_streams[slot];
     uint32_t free_bytes = STREAM_QUEUE_BYTES - (s->write_pos - s->read_pos);
     uint32_t n = len < free_bytes ? len : free_bytes;
@@ -141,7 +156,7 @@ uint32_t audio_stream_write(int slot, const uint8_t* data, uint32_t len) {
         s->queue[(s->write_pos + i) % STREAM_QUEUE_BYTES] = data[i];
     }
     s->write_pos += n;
-    restore_interrupts(flags);
+    audio_unlock(flags);
     return n;
 }
 
@@ -163,10 +178,10 @@ void audio_stream_set_paused(int slot, bool paused) {
 
 void audio_stream_flush(int slot) {
     if (valid_stream(slot)) {
-        uint64_t flags = disable_interrupts();
+        uint64_t flags = audio_lock();
         g_streams[slot].read_pos = g_streams[slot].write_pos;
         g_streams[slot].frac = 0;
-        restore_interrupts(flags);
+        audio_unlock(flags);
     }
 }
 
@@ -290,7 +305,16 @@ void audio_tick(void) {
     if (!g_ready) {
         return;
     }
+    uint64_t flags = audio_lock();
     uint32_t hw = hda_out_position();
+    // Silence what the card has already played: if the mixer then stalls
+    // (a long stretch with timer interrupts off), the card runs out of
+    // the mixed lead into silence instead of looping the old ring contents.
+    int16_t* ring = hda_out_ring();
+    while (g_out_cleared != hw) {
+        ring[g_out_cleared / 2] = 0;
+        g_out_cleared = (g_out_cleared + 2) % HDA_RING_BYTES;
+    }
     uint32_t ahead = (g_out_write + HDA_RING_BYTES - hw) % HDA_RING_BYTES;
     if (ahead > HDA_RING_BYTES / 2) {
         // The hardware overtook the mixer (a long stall): restart just
@@ -303,6 +327,7 @@ void audio_tick(void) {
         ahead += MIX_CHUNK_FRAMES * HDA_FRAME_BYTES;
     }
     drain_capture();
+    audio_unlock(flags);
 }
 
 // ---- recording ----
@@ -311,16 +336,16 @@ int audio_record_open(void) {
     if (!g_ready || !hda_has_input()) {
         return -1;
     }
-    uint64_t flags = disable_interrupts();
+    uint64_t flags = audio_lock();
     for (int i = 0; i < AUDIO_RECORDERS; i++) {
         if (!g_recorders[i].used) {
             g_recorders[i].used = true;
             g_recorders[i].read_pos = g_capture_total;
-            restore_interrupts(flags);
+            audio_unlock(flags);
             return i;
         }
     }
-    restore_interrupts(flags);
+    audio_unlock(flags);
     return -1;
 }
 
@@ -334,7 +359,7 @@ uint32_t audio_record_read(int slot, uint8_t* out, uint32_t len) {
     if (slot < 0 || slot >= AUDIO_RECORDERS || !g_recorders[slot].used) {
         return 0;
     }
-    uint64_t flags = disable_interrupts();
+    uint64_t flags = audio_lock();
     audio_recorder* rec = &g_recorders[slot];
     if (g_capture_total - rec->read_pos > CAPTURE_RING_BYTES) {
         rec->read_pos = g_capture_total - CAPTURE_RING_BYTES;  // fell behind: the oldest still kept
@@ -347,7 +372,7 @@ uint32_t audio_record_read(int slot, uint8_t* out, uint32_t len) {
         out[i] = ring[(rec->read_pos + i) % CAPTURE_RING_BYTES];
     }
     rec->read_pos += n;
-    restore_interrupts(flags);
+    audio_unlock(flags);
     return n;
 }
 

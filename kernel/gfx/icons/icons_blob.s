@@ -123,3 +123,13 @@ g_icon_archive_end:
 g_icon_software_start:
 .incbin "../../../assets/icons/software.png"
 g_icon_software_end:
+.global g_icon_player_start
+.global g_icon_player_end
+g_icon_player_start:
+.incbin "../../../assets/icons/player.png"
+g_icon_player_end:
+.global g_icon_audio_start
+.global g_icon_audio_end
+g_icon_audio_start:
+.incbin "../../../assets/icons/audio.png"
+g_icon_audio_end:

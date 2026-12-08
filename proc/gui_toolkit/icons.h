@@ -34,6 +34,8 @@
 #define GT_ICON_NETWORK 17
 #define GT_ICON_ARCHIVE 18
 #define GT_ICON_SOFTWARE 19
+#define GT_ICON_PLAYER 20
+#define GT_ICON_AUDIO 21
 
 #define GT_ICON_MAX 48
 
@@ -50,6 +52,9 @@ static __attribute__((unused)) int gt_app_icon(int app_id) {
     }
     if (app_id == 13) {
         return GT_ICON_SOFTWARE;
+    }
+    if (app_id == 14) {
+        return GT_ICON_PLAYER;
     }
     return app_id >= 0 && app_id <= 9 ? app_id : GT_ICON_APP;
 }

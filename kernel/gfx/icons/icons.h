@@ -33,7 +33,9 @@
 #define ICON_NETWORK 17
 #define ICON_ARCHIVE 18
 #define ICON_SOFTWARE 19
-#define ICON_COUNT 20
+#define ICON_PLAYER 20
+#define ICON_AUDIO 21
+#define ICON_COUNT 22
 #define ICON_SOURCE_SIZE 48
 
 // Writes icon `id` scaled to size x size (1..ICON_SOURCE_SIZE) into out

@@ -40,6 +40,8 @@ extern uint8_t g_network_prog_start;
 extern uint8_t g_network_prog_end;
 extern uint8_t g_archive_prog_start;
 extern uint8_t g_archive_prog_end;
+extern uint8_t g_media_player_prog_start;
+extern uint8_t g_media_player_prog_end;
 extern uint8_t g_software_prog_start;
 extern uint8_t g_software_prog_end;
 extern uint8_t g_wifi_prog_end;
@@ -133,6 +135,11 @@ static bool gui_app_bounds(int app_id, uint8_t** start_out, uint8_t** end_out) {
         *end_out = &g_software_prog_end;
         return true;
     }
+    if (app_id == 14) {
+        *start_out = &g_media_player_prog_start;
+        *end_out = &g_media_player_prog_end;
+        return true;
+    }
     return false;
 }
 
@@ -148,7 +155,7 @@ int spawn_gui_app_index(int app_id) {
         return -1;
     }
     uint64_t load_vaddr = randomize_load_vaddr(BUILTIN_LOAD_BASE);
-    const char* names = "terminal|files|settings|devices|services|wifi|editor|calculator|taskmgr|sysmon|viewer|network|archive|software";
+    const char* names = "terminal|files|settings|devices|services|wifi|editor|calculator|taskmgr|sysmon|viewer|network|archive|software|player";
     char name[PROCESS_NAME_MAX];
     int field = 0;
     int n = 0;

@@ -44,6 +44,10 @@ extern uint8_t g_icon_archive_start;
 extern uint8_t g_icon_archive_end;
 extern uint8_t g_icon_software_start;
 extern uint8_t g_icon_software_end;
+extern uint8_t g_icon_player_start;
+extern uint8_t g_icon_player_end;
+extern uint8_t g_icon_audio_start;
+extern uint8_t g_icon_audio_end;
 #pragma GCC visibility pop
 
 static image g_icons[ICON_COUNT];
@@ -133,6 +137,14 @@ static bool icon_blob(int id, const uint8_t** start, const uint8_t** end) {
         case 19:
             *start = &g_icon_software_start;
             *end = &g_icon_software_end;
+            return true;
+        case 20:
+            *start = &g_icon_player_start;
+            *end = &g_icon_player_end;
+            return true;
+        case 21:
+            *start = &g_icon_audio_start;
+            *end = &g_icon_audio_end;
             return true;
         default:
             return false;
