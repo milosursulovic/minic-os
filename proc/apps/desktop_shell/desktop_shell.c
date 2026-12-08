@@ -548,6 +548,7 @@ void _start(void) {
     read_wallpaper_setting();
     gt_clock_load(&g_clock);
     gt_mouse_apply_saved_speed();
+    gt_audio_apply_saved_master();
 
     g_wallpaper = gt_window_create_borderless(0, 0, g_sw, g_sh, g_wallpaper_color);
     draw_wallpaper();

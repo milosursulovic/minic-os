@@ -1,6 +1,7 @@
 // Called from boot/interrupts.s's isr_common_stub for every known vector.
 
 #include "isr.h"
+#include "../audio/audio.h"
 #include "../drivers/io/io.h"
 #include "../drivers/keyboard/keyboard.h"
 #include "../drivers/mouse/mouse.h"
@@ -82,6 +83,7 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
     }
     if (vector == 32) {
         g_tick_count = g_tick_count + 1;
+        audio_tick();  // keep the sound card's ring fed (kernel/audio/audio.h)
         if (g_tick_count % 100 == 0) {
             serial_putc('.');  // one dot per ~1s at 100Hz, proves the timer keeps firing
         }

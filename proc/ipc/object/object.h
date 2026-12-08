@@ -64,6 +64,10 @@
 // port.h's encoded slot+generation. RECEIVE = the owning service,
 // SEND = a connected client.
 #define OBJ_PORT 20
+// Faza II point 26: a playback stream / a recording handle of the audio
+// subsystem (kernel/audio/audio.h) - data_index is its slot.
+#define OBJ_AUDIO_STREAM 21
+#define OBJ_AUDIO_RECORDER 22
 
 typedef struct {
     bool used;

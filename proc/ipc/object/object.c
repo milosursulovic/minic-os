@@ -5,6 +5,7 @@
 #include "../timer/timer.h"
 #include "../event/event.h"
 #include "../mutex/mutex.h"
+#include "../../../kernel/audio/audio.h"
 
 kernel_object g_objects[OBJECT_SLOTS];
 int g_object_count;
@@ -62,6 +63,10 @@ void free_object(int object_index) {
         g_events[obj->data_index].used = false;
     } else if (obj->type == OBJ_MUTEX && obj->data_index >= 0 && obj->data_index < MUTEX_SLOTS) {
         g_mutexes[obj->data_index].used = false;
+    } else if (obj->type == OBJ_AUDIO_STREAM) {
+        audio_stream_close(obj->data_index);  // closed, or its process exited: the sound stops
+    } else if (obj->type == OBJ_AUDIO_RECORDER) {
+        audio_record_close(obj->data_index);
     }
     g_objects[object_index].used = false;
     g_object_count = g_object_count - 1;

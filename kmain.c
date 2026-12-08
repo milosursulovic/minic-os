@@ -39,6 +39,8 @@
 #include "shell/shell/shell.h"
 #include "shell/editor/editor.h"
 #include "kernel/lib/strings.h"
+#include "kernel/drivers/sound/hda.h"
+#include "kernel/audio/audio.h"
 
 #pragma GCC visibility push(hidden)
 extern uint8_t g_test_prog_start;
@@ -143,6 +145,12 @@ void _start(void) {
     // chip - unverified until tested on this dev laptop's real
     // hardware.
     rtw89_init();
+
+    // Sound (Faza II point 26): Intel HD Audio, then the mixer the timer
+    // interrupt drives. Both quietly do nothing without a sound card.
+    if (hda_init()) {
+        audio_init();
+    }
 
     // Must run before `sti` - the timer ISR calls yield(), which divides by g_task_count.
     scheduler_init();

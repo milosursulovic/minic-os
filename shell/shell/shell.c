@@ -19,6 +19,7 @@
 #include "commands/process.h"
 #include "commands/fs.h"
 #include "commands/ext2check.h"
+#include "commands/sound.h"
 #include "commands/platform.h"
 #include "commands/fonttest.h"
 #include "commands/hardware.h"
@@ -154,7 +155,7 @@ bool split_two_args(char* args, char* first_out, char** second_out) {
 // kernel/gfx/cursor_image.h documents for g_cursor_image.pixels). Fixed
 // the same way: assign every pointer at runtime instead (real `lea`/`mov`
 // instructions, which -fPIC handles fine), lazily on first use.
-#define SHELL_COMMAND_COUNT 129
+#define SHELL_COMMAND_COUNT 130
 static const char* g_shell_commands[SHELL_COMMAND_COUNT];
 static bool g_shell_commands_initialized;
 
@@ -238,6 +239,7 @@ static void shell_commands_init(void) {
     g_shell_commands[126] = "clipboard";
     g_shell_commands[127] = "ring3app";
     g_shell_commands[128] = "launch";
+    g_shell_commands[129] = "soundtest";
     g_shell_commands_initialized = true;
 }
 
@@ -681,6 +683,8 @@ void run_command(void) {
         cmd_acpi();
     } else if (streq(g_line_buffer, "ext2check")) {
         cmd_ext2check();
+    } else if (streq(g_line_buffer, "soundtest")) {
+        cmd_soundtest();
     } else if (streq(g_line_buffer, "pngtest")) {
         cmd_pngtest();
     } else if (g_line_len > 0) {
