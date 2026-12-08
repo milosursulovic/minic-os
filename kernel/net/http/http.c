@@ -217,6 +217,12 @@ bool http_parse_response(uint8_t* raw, int raw_len, http_response_t* out) {
     return true;
 }
 
+// One receive call's room: the transports take a 16-bit length, and a
+// bigger buffer (a 2 MB package download) used to wrap that to 0.
+static uint16_t chunk_room(uint32_t room) {
+    return (uint16_t) (room > 0xFFFFu ? 0xFFFFu : room);
+}
+
 bool http_fetch(const char* url, uint8_t* response_buf, uint32_t max_len, http_response_t* out) {
     bool use_tls;
     const char* rest;
@@ -287,7 +293,7 @@ bool http_fetch(const char* url, uint8_t* response_buf, uint32_t max_len, http_r
             bool peer_open = true;
             while (peer_open && total_received < max_len) {
                 uint16_t chunk_len;
-                if (!tls_receive(&conn, &response_buf[total_received], (uint16_t) (max_len - total_received), 3000, &chunk_len)) {
+                if (!tls_receive(&conn, &response_buf[total_received], chunk_room(max_len - total_received), 3000, &chunk_len)) {
                     peer_open = false;
                 } else {
                     total_received = total_received + chunk_len;
@@ -305,7 +311,7 @@ bool http_fetch(const char* url, uint8_t* response_buf, uint32_t max_len, http_r
             bool peer_open = true;
             while (peer_open && total_received < max_len) {
                 uint16_t chunk_len;
-                if (!tcp_stream_receive(&conn, &response_buf[total_received], (uint16_t) (max_len - total_received), 3000, &chunk_len)) {
+                if (!tcp_stream_receive(&conn, &response_buf[total_received], chunk_room(max_len - total_received), 3000, &chunk_len)) {
                     peer_open = false;
                 } else {
                     total_received = total_received + chunk_len;
