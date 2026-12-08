@@ -290,6 +290,9 @@ static int entry_icon(const entry* e) {
     if (is_image_name(e->name)) {
         return GT_ICON_IMAGE;
     }
+    if (is_archive_name(e->name)) {
+        return GT_ICON_ARCHIVE;
+    }
     if (has_extension(e->name, "elf") || has_extension(e->name, "app")) {
         return GT_ICON_APP;
     }

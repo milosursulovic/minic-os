@@ -35,6 +35,8 @@ image:mimetypes/image-x-generic
 app:mimetypes/application-x-executable
 power:apps/system-shutdown
 user:apps/system-users
+network:apps/preferences-system-network
+archive:apps/ark
 "
 
 for entry in $ICONS; do

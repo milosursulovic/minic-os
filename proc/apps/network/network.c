@@ -30,8 +30,6 @@
 #define LOG_LINES 64
 #define LOG_TEXT_MAX 80
 #define WIFI_APP_ID 5
-// The window/menu icon - for now the same Papirus network icon Wi-Fi uses.
-#define GT_ICON_NETWORK GT_ICON_WIFI
 
 #define BG_COLOR 0xFFFFFFu
 #define PANEL_COLOR 0xF3F6FAu

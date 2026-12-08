@@ -56,8 +56,6 @@
 #define KIND_TAR 2   // entries point into g_data (a plain tar, or a gunzipped one)
 #define KIND_GZIP 3  // one file: all of g_data
 
-// The window/menu icon - for now the Papirus file icon.
-#define GT_ICON_ARCHIVE GT_ICON_FILE
 
 typedef struct {
     char name[ENTRY_NAME_MAX];  // path inside the archive, '/'-separated

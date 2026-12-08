@@ -105,3 +105,15 @@ g_icon_logo_end:
 g_icon_user_start:
 .incbin "../../../assets/icons/user.png"
 g_icon_user_end:
+
+.global g_icon_network_start
+.global g_icon_network_end
+g_icon_network_start:
+.incbin "../../../assets/icons/network.png"
+g_icon_network_end:
+
+.global g_icon_archive_start
+.global g_icon_archive_end
+g_icon_archive_start:
+.incbin "../../../assets/icons/archive.png"
+g_icon_archive_end:
