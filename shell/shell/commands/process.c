@@ -120,7 +120,7 @@ void cmd_objs(void) {
 // verifier uses, no host tool needed for this path) so the existing
 // install-then-spawn shell demo keeps working end-to-end through the
 // new verification gate.
-#define INSTALL_SIGN_BUF_SIZE (512 * 1024)  // matches proc/process.c's LOADED_IMAGE_BUF_SIZE
+#define INSTALL_SIGN_BUF_SIZE (512 * 1024)  // room for the ring3prog demo blob, signed
 static uint8_t g_install_sign_buf[INSTALL_SIGN_BUF_SIZE];
 
 void cmd_install(void) {

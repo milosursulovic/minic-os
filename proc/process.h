@@ -101,6 +101,10 @@ void process_release_handles(int process_index);
 // released. If the caller is one of its threads it must yield() right
 // after and never return to ring3.
 void process_terminate(int process_index);
+// The biggest signed program file spawn_process_from_path() loads (the
+// flat image includes its zero-filled .bss). Read into a kalloc buffer
+// sized to the file, so this only bounds a transient kernel-heap use.
+#define PROCESS_IMAGE_MAX (4 * 1024 * 1024)
 // stack_pages: as spawn_process_with_stack() (1 = the classic single page).
 int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stack_vaddr, uint32_t stack_pages);
 

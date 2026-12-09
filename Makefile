@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 
 .PHONY: all run iso disk clean sign_exec packages
@@ -167,6 +167,37 @@ $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.bin: proc/demo/ustack_test/ustack
 -include $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.d
 
 
+# Optimised ring3 programs (GUI apps and packages). Every .c file in an
+# app's own folder is compiled on its own through the same freestanding
+# .code64 pipeline as the kernel, at -O2 (the kernel itself stays -O0),
+# and the objects are linked together with proc/runtime/runtime.c's
+# memcpy/memset/memmove/memcmp - gcc may emit calls to those for big
+# struct copies or zero-initialisations even with -ffreestanding.
+# -fno-strict-aliasing: apps reinterpret byte buffers (file formats,
+# pixels, packets) through wider pointer types all over the place.
+# -fno-asynchronous-unwind-tables: nothing in ring3 unwinds, so .eh_frame
+# would only be dead weight inside the loaded image.
+USER_CFLAGS := $(CFLAGS) -O2 -fno-strict-aliasing -fno-asynchronous-unwind-tables
+
+# --orphan-handling=error turns any section proc/ring3.ld doesn't place
+# into a link failure instead of ld silently parking it after .bss -
+# notably .data.rel*, which would mean an absolute pointer baked in for
+# base 0 that the ASLR'd load address (kernel/lib/rand.h) makes wrong.
+USER_LDFLAGS := -m elf_i386 -T proc/ring3.ld --orphan-handling=error
+
+$(BUILD_DIR)/user/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -S -o $(basename $@).gen.s $<
+	{ echo ".code64"; cat $(basename $@).gen.s; } | $(AS) --32 -o $@
+
+USER_RUNTIME_OBJ := $(BUILD_DIR)/user/proc/runtime/runtime.o
+
+# The runtime is the one file that must not have its own loops turned
+# into calls to itself.
+$(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
+
+-include $(shell find $(BUILD_DIR)/user -name '*.d' 2>/dev/null)
+
 # GUI apps (proc/apps/<name>/<name>.c): the same standalone link + flat
 # blob + .incbin wrapper as every program above, from one template.
 # desktop_shell is auto-spawned by kmain.c; every other one is launched
@@ -175,17 +206,15 @@ $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.bin: proc/demo/ustack_test/ustack
 APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software media_player
 
 define APP_RULES
-$(BUILD_DIR)/proc/apps/$(1)/$(1).bin: proc/apps/$(1)/$(1).c proc/ring3.ld
+$(1)_APP_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/$(1)/*.c))
+
+$(BUILD_DIR)/proc/apps/$(1)/$(1).bin: $$($(1)_APP_OBJS) $(USER_RUNTIME_OBJ) proc/ring3.ld
 	@mkdir -p $(BUILD_DIR)/proc/apps/$(1)
-	$(CC) $(CFLAGS) -MMD -MP -MT $$@ -MF $(BUILD_DIR)/proc/apps/$(1)/$(1).d -S -o $(BUILD_DIR)/proc/apps/$(1)/$(1).gen.s $$<
-	{ echo ".code64"; cat $(BUILD_DIR)/proc/apps/$(1)/$(1).gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/apps/$(1)/$(1)_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/apps/$(1)/$(1)_linked.elf $(BUILD_DIR)/proc/apps/$(1)/$(1)_raw.o
+	$(LD) $(USER_LDFLAGS) -o $(BUILD_DIR)/proc/apps/$(1)/$(1)_linked.elf $$($(1)_APP_OBJS) $(USER_RUNTIME_OBJ)
 	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents $(BUILD_DIR)/proc/apps/$(1)/$(1)_linked.elf $$@
 
 $(BUILD_DIR)/proc/apps/$(1)/$(1)_blob.o: proc/apps/$(1)/$(1)_blob.s $(BUILD_DIR)/proc/apps/$(1)/$(1).bin
 	cd proc/apps/$(1) && $(AS) --32 $(1)_blob.s -o ../../../$$@
-
--include $(BUILD_DIR)/proc/apps/$(1)/$(1).d
 endef
 
 $(foreach a,$(APP_NAMES),$(eval $(call APP_RULES,$(a))))
@@ -401,19 +430,17 @@ build/tools/mkmapp: tools/mkmapp.c kernel/pkg/mapp.h \
 PKG_NAMES := piano clock
 
 define PKG_RULES
-$(BUILD_DIR)/packages/$(1)/$(1).bin: proc/packages/$(1)/$(1).c proc/ring3.ld
+$(1)_PKG_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/packages/$(1)/*.c))
+
+$(BUILD_DIR)/packages/$(1)/$(1).bin: $$($(1)_PKG_OBJS) $(USER_RUNTIME_OBJ) proc/ring3.ld
 	@mkdir -p $(BUILD_DIR)/packages/$(1)
-	$(CC) $(CFLAGS) -MMD -MP -MT $$@ -MF $(BUILD_DIR)/packages/$(1)/$(1).d -S -o $(BUILD_DIR)/packages/$(1)/$(1).gen.s $$<
-	{ echo ".code64"; cat $(BUILD_DIR)/packages/$(1)/$(1).gen.s; } | $(AS) --32 -o $(BUILD_DIR)/packages/$(1)/$(1)_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/packages/$(1)/$(1)_linked.elf $(BUILD_DIR)/packages/$(1)/$(1)_raw.o
+	$(LD) $(USER_LDFLAGS) -o $(BUILD_DIR)/packages/$(1)/$(1)_linked.elf $$($(1)_PKG_OBJS) $(USER_RUNTIME_OBJ)
 	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents $(BUILD_DIR)/packages/$(1)/$(1)_linked.elf $$@
 
 $(BUILD_DIR)/repo/$(1).mapp: $(BUILD_DIR)/packages/$(1)/$(1).bin proc/packages/$(1)/manifest.txt proc/packages/$(1)/icon.png build/tools/sign_exec build/tools/mkmapp
 	@mkdir -p $(BUILD_DIR)/repo
 	build/tools/sign_exec $(BUILD_DIR)/packages/$(1)/$(1).bin $(BUILD_DIR)/packages/$(1)/$(1).signed proc/packages/$(1)/manifest.txt
 	build/tools/mkmapp $$@ $(BUILD_DIR)/packages/$(1)/$(1).signed proc/packages/$(1)/icon.png > $(BUILD_DIR)/packages/$(1)/index.line
-
--include $(BUILD_DIR)/packages/$(1)/$(1).d
 endef
 
 $(foreach p,$(PKG_NAMES),$(eval $(call PKG_RULES,$(p))))

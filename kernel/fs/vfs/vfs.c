@@ -10,6 +10,7 @@
 #include "../fat32/fat32.h"
 #include "../ext2/ext2.h"
 #include "../../lib/strings.h"
+#include "../../mm/heap/heap.h"
 
 const uint32_t BACKEND_MINIFS = 1;
 const uint32_t BACKEND_DEVICE = 2;
@@ -142,6 +143,29 @@ int vfs_read(const char* path, uint8_t* buf, uint32_t max_len, uint8_t caller_ui
         return ext2_read_file(rest, buf, max_len);
     }
     return -1;
+}
+
+uint8_t* vfs_read_whole(const char* path, uint32_t max_len, uint32_t* len_out, uint8_t caller_uid) {
+    uint32_t size;
+    bool is_dir;
+    uint8_t owner_uid;
+    uint8_t mode;
+    if (!vfs_stat(path, &size, &is_dir, &owner_uid, &mode) || is_dir || size > max_len) {
+        return NULL;
+    }
+    // One byte of slack: a read that fills it means the file grew since
+    // the stat, and is refused rather than silently truncated.
+    uint8_t* buf = (uint8_t*) kalloc((uint64_t) size + 1);
+    if (buf == NULL) {
+        return NULL;
+    }
+    int n = vfs_read(path, buf, size + 1, caller_uid);
+    if (n < 0 || (uint32_t) n > size) {
+        kfree(buf);
+        return NULL;
+    }
+    *len_out = (uint32_t) n;
+    return buf;
 }
 
 // Device/process/mount-listing pseudo-files are read-only; MiniFS- and

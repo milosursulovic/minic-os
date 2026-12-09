@@ -48,6 +48,10 @@ bool vfs_mount_at(const char* prefix, uint32_t backend, const char* backend_root
 // this older raw path too. A path with no owner/mode set yet (or on a
 // non-MiniFS mount) is unaffected - no restriction to check.
 int vfs_read(const char* path, uint8_t* buf, uint32_t max_len, uint8_t caller_uid);
+// The whole file in a new kalloc'd buffer sized to it (kfree it), with
+// its length in *len_out. NULL if it can't be read, is a directory, or
+// is bigger than max_len. Same caller_uid check as vfs_read.
+uint8_t* vfs_read_whole(const char* path, uint32_t max_len, uint32_t* len_out, uint8_t caller_uid);
 bool vfs_write(const char* path, uint8_t* data, uint32_t len, uint8_t caller_uid);
 // dir_path == "" is the real VFS root itself - lists the registered mount
 // points (their own prefixes, minus the leading '/') as directories, so

@@ -14,8 +14,7 @@
 
 #define APPS_DIR "/apps"
 #define CONFIG_PATH "/system/mpkg.cfg"
-#define APP_IMAGE_MAX (512 * 1024)   // what spawn_process_from_path() loads
-#define PACKAGE_MAX (2 * 1024 * 1024)
+#define PACKAGE_MAX (PROCESS_IMAGE_MAX + 1024 * 1024)  // the program plus its icon
 #define INDEX_MAX 16384
 #define MAX_SOURCES 4
 
@@ -129,10 +128,6 @@ static void info_from_manifest(const app_manifest* m, pkg_info* out) {
 
 static void rebuild_installed(void) {
     g_installed_count = 0;
-    uint8_t* image = (uint8_t*) kalloc(APP_IMAGE_MAX);
-    if (image == NULL) {
-        return;
-    }
     for (int slot = 0; slot < 16 && g_installed_count < PKG_MAX_INSTALLED; slot++) {
         char name[VFS_LIST_NAME_MAX];
         uint32_t size;
@@ -142,15 +137,16 @@ static void rebuild_installed(void) {
         }
         char path[96];
         app_path(path, sizeof(path), name, "app");
-        int n = vfs_read(path, image, APP_IMAGE_MAX, 0);
+        uint32_t n;
+        uint8_t* image = vfs_read_whole(path, PROCESS_IMAGE_MAX, &n, 0);
         app_manifest m;
         // Only folders holding a validly signed app whose manifest names
         // that same folder count as installed.
-        if (n > 0 && manifest_of(image, (uint32_t) n, &m) && same_text(m.name, name)) {
+        if (image != NULL && manifest_of(image, n, &m) && same_text(m.name, name)) {
             info_from_manifest(&m, &g_installed[g_installed_count++]);
         }
+        kfree(image);
     }
-    kfree(image);
     g_installed_valid = true;
 }
 
@@ -243,7 +239,7 @@ bool pkg_install_image(const uint8_t* data, uint32_t len, pkg_info* out, const c
         *why = "the program isn't validly signed, or its manifest is invalid";
         return false;
     }
-    if (entries[app].size > APP_IMAGE_MAX) {
+    if (entries[app].size > PROCESS_IMAGE_MAX) {
         *why = "the program is too big to load";
         return false;
     }
@@ -299,30 +295,25 @@ bool pkg_remove(const char* name, const char** why) {
 // Reads a whole file - from a repository URL or a VFS path - into a new
 // buffer (kfree it). NULL if it can't.
 static uint8_t* fetch(const char* location, uint32_t max, uint32_t* len_out) {
+    if (!starts_with(location, "http://")) {
+        return vfs_read_whole(location, max, len_out, 0);
+    }
+    // Over HTTP the size isn't known up front: room for the biggest allowed.
     uint8_t* buf = (uint8_t*) kalloc(max + 1);
     if (buf == NULL) {
         return NULL;
     }
-    if (starts_with(location, "http://")) {
-        http_response_t resp;
-        if (!http_fetch(location, buf, max, &resp) || resp.status_code != 200 || resp.body_len < 0) {
-            kfree(buf);
-            return NULL;
-        }
-        // Move the body to the start (it points into buf, after the headers).
-        uint32_t n = (uint32_t) resp.body_len;
-        for (uint32_t i = 0; i < n; i++) {
-            buf[i] = resp.body[i];
-        }
-        *len_out = n;
-        return buf;
-    }
-    int n = vfs_read(location, buf, max + 1, 0);
-    if (n < 0 || (uint32_t) n > max) {
+    http_response_t resp;
+    if (!http_fetch(location, buf, max, &resp) || resp.status_code != 200 || resp.body_len < 0) {
         kfree(buf);
         return NULL;
     }
-    *len_out = (uint32_t) n;
+    // Move the body to the start (it points into buf, after the headers).
+    uint32_t n = (uint32_t) resp.body_len;
+    for (uint32_t i = 0; i < n; i++) {
+        buf[i] = resp.body[i];
+    }
+    *len_out = n;
     return buf;
 }
 

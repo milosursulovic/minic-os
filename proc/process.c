@@ -8,6 +8,7 @@
 #include "../kernel/sched/task.h"
 #include "ipc/object/object.h"
 #include "../kernel/fs/vfs/vfs.h"
+#include "../kernel/mm/heap/heap.h"
 #include "../kernel/security/exec_sign/exec_sign.h"
 #include "../kernel/security/sandbox/sandbox.h"
 #include "ipc/socket/socket.h"
@@ -242,19 +243,6 @@ int spawn_process_with_stack(uint8_t* image_start, uint8_t* image_end, uint64_t 
     return proc_index;
 }
 
-// Real, latent capacity bug found 2026-08-31 (same "bump the cap before
-// the new consumer starves everyone else" class as MAX_TASKS/
-// MAX_PROCESSES earlier this session): ring3prog.c's own natural growth
-// this session (Thread/Event/Mutex/Timer/SharedMemory-sync demos) pushed
-// its compiled size (0x7b00 = 31488 bytes as of this fix) past the old
-// 16384-byte cap - fs_read_file() correctly refuses (`size > max_len`
-// returns -2, not a silent truncation), so spawn_process_from_path()
-// simply always failed for testprog.bin from that point on, with no
-// crash - just spawn_process()-family syscalls silently returning -1.
-// 65536 is real headroom, not another exact-fit.
-#define LOADED_IMAGE_BUF_SIZE (512 * 1024)  // grown again: testprog.bin passed 256KB (~285KB now)
-static uint8_t g_loaded_image_buf[LOADED_IMAGE_BUF_SIZE];
-
 // Faza I point 14, item 17: this is a real trust boundary - path can
 // point anywhere writable (/system, /apps, /fat32), so unlike every
 // direct spawn_process() call site above (all trusted builtins baked
@@ -262,11 +250,8 @@ static uint8_t g_loaded_image_buf[LOADED_IMAGE_BUF_SIZE];
 // kernel/security/exec_sign/ signature before a single byte of it runs.
 // A verified spawn is also automatically sandboxed (sandboxed=true) -
 // least-privilege by default for anything loaded from disk, no opt-out.
-int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stack_vaddr, uint32_t stack_pages) {
-    int n = vfs_read(path, &g_loaded_image_buf[0], LOADED_IMAGE_BUF_SIZE, 0);  // out of item 7's scope - unchanged, fully-permissive spawn read
-    if (n < 0) {
-        return -1;
-    }
+static int spawn_verified_image(const char* path, const uint8_t* image, uint32_t n, uint64_t load_vaddr,
+                                uint64_t stack_vaddr, uint32_t stack_pages) {
     // Named after the file: "/system/testprog.bin" -> "testprog.bin".
     const char* base = path;
     for (const char* c = path; *c != '\0'; c++) {
@@ -278,7 +263,7 @@ int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stac
     uint32_t payload_len;
     const uint8_t* manifest_text;
     uint32_t manifest_len;
-    if (!exec_sign_verify(&g_loaded_image_buf[0], (uint32_t) n, &payload, &payload_len, &manifest_text, &manifest_len)) {
+    if (!exec_sign_verify(image, n, &payload, &payload_len, &manifest_text, &manifest_len)) {
         return -1;
     }
     // Faza I point 14: a signed manifest replaces the default policy with
@@ -296,6 +281,19 @@ int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stac
     int index = spawn_process_with_stack((uint8_t*) payload, (uint8_t*) payload + payload_len, load_vaddr, stack_vaddr,
                                          stack_pages, true, NULL);
     process_set_name(index, base);
+    return index;
+}
+
+int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stack_vaddr, uint32_t stack_pages) {
+    uint32_t n;
+    uint8_t* image = vfs_read_whole(path, PROCESS_IMAGE_MAX, &n, 0);  // fully-permissive spawn read, as before
+    if (image == NULL) {
+        return -1;
+    }
+    // spawn_process_with_stack() copies the payload into the new address
+    // space, so the buffer is only needed until then.
+    int index = spawn_verified_image(path, image, n, load_vaddr, stack_vaddr, stack_pages);
+    kfree(image);
     return index;
 }
 

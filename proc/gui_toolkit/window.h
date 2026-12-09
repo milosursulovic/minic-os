@@ -64,6 +64,12 @@ static __attribute__((unused)) int gt_window_create(int32_t x, int32_t y, uint32
 static __attribute__((unused)) bool gt_window_query(int id, int32_t* body_x, int32_t* body_y, uint32_t* body_width, uint32_t* body_height) {
     uint64_t packed = gt_syscall(33, (uint64_t) id, 0, 0);
     if (packed == (uint64_t) -1) {
+        // Defined outputs even on failure: callers that ignore the result
+        // (a window that just closed) must not compute with stack garbage.
+        *body_x = 0;
+        *body_y = 0;
+        *body_width = 0;
+        *body_height = 0;
         return false;
     }
     *body_x = (int32_t) (packed & 0xFFFF);
@@ -226,6 +232,8 @@ static __attribute__((unused)) bool gt_text_measure(uint32_t pixel_size, const c
                                                     uint32_t* line_height_out) {
     uint64_t r = gt_syscall(134, pixel_size, (uint64_t) text, 0);
     if (r == (uint64_t) -1) {
+        *width_out = 0;
+        *line_height_out = 0;
         return false;
     }
     *width_out = (uint32_t) r;

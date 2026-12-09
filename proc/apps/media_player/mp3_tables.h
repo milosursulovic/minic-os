@@ -1,4 +1,4 @@
-// Generated tables for the MPEG-1 Layer III decoder (mp3.h). Every value
+// Generated tables for the MPEG-1 Layer III decoder (mp3.c). Every value
 // comes from the Layer III specification ("MPEG Layer3 Bitstream Syntax
 // and Decoding"): the Huffman codes of Tables 24-41 and the synthesis
 // window D[] of Table 22 transcribed from it (each Huffman table checked
