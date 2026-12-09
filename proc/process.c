@@ -15,6 +15,7 @@
 #include "ipc/port/port.h"
 #include "ipc/aio/aio.h"
 #include "../kernel/lib/strings.h"
+#include "../kernel/drivers/io/io.h"
 #include "../kernel/gfx/window/window.h"
 
 #pragma GCC visibility push(hidden)
@@ -295,6 +296,18 @@ int spawn_process_from_path(const char* path, uint64_t load_vaddr, uint64_t stac
     int index = spawn_verified_image(path, image, n, load_vaddr, stack_vaddr, stack_pages);
     kfree(image);
     return index;
+}
+
+void process_kill_if_faulted(void) {
+    int process_index = g_tasks[g_current_task].process_index;
+    if (!g_tasks[g_current_task].fault_kill || process_index < 0 || !g_processes[process_index].used) {
+        return;
+    }
+    serial_print("process 0x");
+    serial_print_hex((uint64_t) process_index);
+    serial_print(" killed: a syscall faulted on its buffer\n");
+    process_terminate(process_index);
+    yield();  // never returns: this task is no longer schedulable
 }
 
 void process_terminate(int process_index) {

@@ -82,6 +82,40 @@ uint64_t read_cr2(void) {
 
 static bool kill_faulting_process(bool process_at_fault);
 
+// Kernel code working for the current process - a syscall - faulted on one
+// of that process's user addresses: a buffer it was handed is unmapped or
+// read-only. Killing the process right here would abandon that kernel code
+// half-way (its kalloc()s leaked, its structures half-updated), so instead a
+// zeroed private page replaces whatever was mapped there, the access is
+// retried and succeeds, the code finishes normally, and fault_kill makes
+// sure the process never runs ring3 code again (process_kill_if_faulted()
+// at syscall exit and interrupt return). False - kill it right away - only
+// when there is no process or no free frame.
+static bool stand_in_user_page(uint64_t fault_addr, uint64_t error_code) {
+    int process_index = g_tasks[g_current_task].process_index;
+    if (process_index < 0 || (error_code & 0x10) != 0) {  // 0x10: instruction fetch
+        return false;
+    }
+    uint8_t* frame = (uint8_t*) alloc_frame();
+    if (frame == NULL) {
+        return false;
+    }
+    for (uint32_t i = 0; i < 4096; i++) {
+        frame[i] = 0;
+    }
+    uint64_t cr3 = g_tasks[g_current_task].cr3;
+    uint64_t page = fault_addr & ~((uint64_t) 0xFFF);
+    if ((error_code & 0x1) != 0) {
+        release_user_page(cr3, page);  // present but read-only
+    }
+    if (!map_page_in(cr3, page, (uint64_t) frame, 0x06 | PAGE_NX)) {
+        free_frame(frame);
+        return false;
+    }
+    g_tasks[g_current_task].fault_kill = true;
+    return true;
+}
+
 static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
     if (vector == LAPIC_TIMER_VECTOR) {
         smp_timer_tick();  // an AP's scheduler tick
@@ -507,18 +541,31 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
                 }
             }
         }
-        serial_print(stack_overflow ? "stack overflow: page fault at 0x" : "page fault at 0x");
-        print_hex(fault_addr);
-        serial_print(", error_code=0x");
-        print_hex(error_code);
-        serial_print(", rip=0x");
-        print_hex(saved_rip);
-        // In kernel mode, a fault on a user address is a syscall writing a
+        // In kernel mode, a fault on a user address is a syscall using a
         // buffer the process handed it: unmapped, or read-only (CR0.WP is
         // set - boot.s). That's the process's fault, not the kernel's. No
         // kernel mapping lives in that range (paging.h).
         bool user_address = fault_addr >= USER_SPACE_LOW && fault_addr < USER_SPACE_HIGH;
-        if (kill_faulting_process((saved_cs & 3) == 3 || user_address)) {
+        bool in_kernel = (saved_cs & 3) != 3;
+        int process_index = g_tasks[g_current_task].process_index;
+        bool first_bad_access = !g_tasks[g_current_task].fault_kill;
+        if (!in_kernel || !user_address || first_bad_access) {
+            serial_print(stack_overflow ? "stack overflow: page fault at 0x" : "page fault at 0x");
+            print_hex(fault_addr);
+            serial_print(", error_code=0x");
+            print_hex(error_code);
+            serial_print(", rip=0x");
+            print_hex(saved_rip);
+        }
+        if (in_kernel && user_address && stand_in_user_page(fault_addr, error_code)) {
+            if (first_bad_access) {
+                serial_print(", in a syscall: process 0x");
+                serial_print_hex((uint64_t) process_index);
+                serial_print(" dies when it ends\n");
+            }
+            return;
+        }
+        if (kill_faulting_process(!in_kernel || user_address)) {
             return;
         }
         serial_print(", halting\n");
@@ -664,10 +711,18 @@ void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip,
             return;
         }
         interrupt_handler_locked(vector, error_code, saved_rip, saved_cs);
+        if ((saved_cs & 3) == 3) {
+            process_kill_if_faulted();
+        }
         bkl_exit(entry == BKL_TICK_TOOK);
         return;
     }
     bool took = bkl_enter();
     interrupt_handler_locked(vector, error_code, saved_rip, saved_cs);
+    // Back to ring3 next: not if this interrupt's handler faulted on one of
+    // the interrupted process's pages (stand_in_user_page()).
+    if ((saved_cs & 3) == 3) {
+        process_kill_if_faulted();
+    }
     bkl_exit(took);
 }

@@ -101,6 +101,11 @@ void process_release_handles(int process_index);
 // released. If the caller is one of its threads it must yield() right
 // after and never return to ring3.
 void process_terminate(int process_index);
+// If the current task's fault_kill is set (a syscall of it faulted on a
+// user buffer - see kernel/isr/isr.c's stand_in_user_page()), its process
+// is terminated here and this call never returns. Called wherever the
+// kernel is about to go back to ring3 - syscall exit, interrupt return.
+void process_kill_if_faulted(void);
 // The biggest signed program file spawn_process_from_path() loads (the
 // flat image includes its zero-filled .bss). Read into a kalloc buffer
 // sized to the file, so this only bounds a transient kernel-heap use.

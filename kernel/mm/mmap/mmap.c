@@ -116,19 +116,6 @@ static uint64_t find_free_range(int process_index, uint32_t pages) {
     return 0;
 }
 
-static void release_page(uint64_t cr3, uint64_t vaddr) {
-    uint64_t paddr = unmap_page_in(cr3, vaddr);
-    if (paddr == 0) {
-        return;
-    }
-    void* frame = (void*) paddr;
-    // Same order and reasoning as free_address_space(): cow_should_free()
-    // always runs (it drops a COW refcount even when the answer is no).
-    if (cow_should_free(frame) && !shared_memory_owns_frame(frame)) {
-        free_frame(frame);
-    }
-}
-
 uint64_t mem_map(int process_index, uint64_t length, uint64_t prot) {
     uint32_t pages = length_to_pages(length);
     if (!valid_process(process_index) || pages == 0 || !valid_prot(prot)) {
@@ -179,7 +166,7 @@ uint64_t mem_map(int process_index, uint64_t length, uint64_t prot) {
     if (mapped < pages) {
         while (mapped > 0) {
             mapped = mapped - 1;
-            release_page(cr3, base + (uint64_t) mapped * 4096);
+            release_user_page(cr3, base + (uint64_t) mapped * 4096);
         }
         region->used = false;
         return 0;
@@ -204,7 +191,7 @@ bool mem_unmap(int process_index, uint64_t base, uint64_t length) {
     uint64_t cr3 = g_processes[process_index].cr3;
     uint32_t p = 0;
     while (p < pages) {
-        release_page(cr3, base + (uint64_t) p * 4096);
+        release_user_page(cr3, base + (uint64_t) p * 4096);
         p = p + 1;
     }
     return true;

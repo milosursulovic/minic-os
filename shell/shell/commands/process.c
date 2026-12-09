@@ -12,6 +12,7 @@
 #include "../../../kernel/security/users/users.h"
 #include "../../../kernel/security/exec_sign/exec_sign.h"
 #include "../../../kernel/mm/frames/frames.h"
+#include "../../../kernel/mm/heap/heap.h"
 #include "../../../kernel/lib/rand.h"
 
 #pragma GCC visibility push(hidden)
@@ -264,6 +265,7 @@ void cmd_spawnm(void) {
 // lines it prints itself.
 static void run_test_program(uint8_t* start, uint8_t* end, const char* name, const char* env_key, const char* mode) {
     uint32_t frames_before = g_free_frame_count;
+    uint64_t heap_before = heap_free_bytes();
     int index = spawn_process_with_stack(start, end, randomize_load_vaddr(0x80000000), SPAWN_STACK_GROWABLE, 0, false,
                                          NULL);
     if (index < 0) {
@@ -292,6 +294,12 @@ static void run_test_program(uint8_t* start, uint8_t* end, const char* name, con
     vga_print(" after=0x");
     serial_print(" after=0x");
     print_hex(g_free_frame_count);
+    vga_print(" heap free before=0x");
+    serial_print(" heap free before=0x");
+    print_hex(heap_before);
+    vga_print(" after=0x");
+    serial_print(" after=0x");
+    print_hex(heap_free_bytes());
     vga_print("\n");
     serial_print("\n");
 }

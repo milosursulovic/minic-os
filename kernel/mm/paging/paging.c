@@ -290,10 +290,22 @@ uint32_t count_private_pages(uint64_t pml4_phys) {
     return pages;
 }
 
-void free_address_space(uint64_t pml4_phys) {
-    uint64_t* pml4 = (uint64_t*) pml4_phys;
-    uint64_t* pdpt = (uint64_t*) (pml4[0] & ~((uint64_t) 0xFFF));
-    uint32_t i3 = 2;
+void release_user_page(uint64_t pml4_phys, uint64_t vaddr) {
+    uint64_t paddr = unmap_page_in(pml4_phys, vaddr);
+    if (paddr == 0) {
+        return;
+    }
+    void* frame = (void*) paddr;
+    // Same order and reasoning as free_address_space(): cow_should_free()
+    // always runs (it drops a COW refcount even when the answer is no).
+    if (cow_should_free(frame) && !shared_memory_owns_frame(frame)) {
+        free_frame(frame);
+    }
+}
+
+// Frees every page table below pdpt[i3..511] and every leaf frame no one
+// else still owns. The PDPT page itself stays - the caller frees it.
+static void free_pdpt_from(uint64_t* pdpt, uint32_t i3) {
     while (i3 < 512) {
         if ((pdpt[i3] & 1) != 0) {
             uint64_t* pd = (uint64_t*) (pdpt[i3] & ~((uint64_t) 0xFFF));
@@ -337,7 +349,23 @@ void free_address_space(uint64_t pml4_phys) {
         }
         i3 = i3 + 1;
     }
-    free_frame((void*) (pml4[0] & ~((uint64_t) 0xFFF)));
+}
+
+void free_address_space(uint64_t pml4_phys) {
+    uint64_t* pml4 = (uint64_t*) pml4_phys;
+    // PML4[0]'s PDPT[0..1] are the shared identity map and kernel heap:
+    // only the process's own region from PDPT[2] up is freed there. Every
+    // other lower-half entry is the process's alone (the kernel maps
+    // nothing above 2GB) - normally empty, but a stand-in page for a bad
+    // syscall buffer can land at any user address (kernel/isr/isr.c's
+    // stand_in_user_page()), and its tables must not leak.
+    for (uint32_t i4 = 0; i4 < 256; i4++) {
+        if ((pml4[i4] & 1) != 0) {
+            uint64_t* pdpt = (uint64_t*) (pml4[i4] & ~((uint64_t) 0xFFF));
+            free_pdpt_from(pdpt, i4 == 0 ? 2 : 0);
+            free_frame(pdpt);
+        }
+    }
     free_frame((void*) pml4_phys);
 }
 

@@ -1,11 +1,13 @@
-// CR0.WP, checked from ring3. Spawned by the shell's `wptest [ro|np]`;
+// CR0.WP, checked from ring3. Spawned by the shell's `wptest [ro|np|dp]`;
 // WP_MODE in its environment picks the case:
 //   (none)  after fork, a syscall filling a buffer in a page the child
 //           still shares copy-on-write with its parent must give the
 //           child a private copy - the parent's bytes stay unchanged
 //   ro      a syscall handed a read-only Memory.map buffer: the kernel's
-//           own write faults and only this process is killed
+//           own write faults, the syscall still finishes, and then only
+//           this process is killed
 //   np      the same with an unmapped user address
+//   dp      a syscall reading an unmapped string runs to its end first
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -51,6 +53,14 @@ void _start(void) {
         gt_debug_print("wp: random into it refused=0x", !gt_random((void*) base, 16));
         gt_process_info_at(slot, (gt_process_info*) base);
         gt_debug_print("wp: BUG - survived a syscall writing a read-only page", 0);
+        gt_syscall(12, 0, 0, 0);
+    }
+    if (mode[0] == 'd') {
+        // A syscall reading an unmapped string: it still finishes (prints
+        // the value after an empty message), and only then is the process
+        // killed - never back in ring3 to print the line after.
+        gt_debug_print((const char*) 0x700000001000ull, 0xC0FFEE);
+        gt_debug_print("wp: BUG - survived a syscall reading an unmapped page", 0);
         gt_syscall(12, 0, 0, 0);
     }
     if (mode[0] == 'n') {

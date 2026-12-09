@@ -126,6 +126,7 @@ int create_task_with_cr3(void (*entry)(void), uint64_t cr3) {
     t->affinity = 1;   // kernel tasks: CPU 0; ring3 creators widen it
     t->on_cpu = -1;
     t->is_idle = false;
+    t->fault_kill = false;
     return index;
 }
 

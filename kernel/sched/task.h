@@ -39,6 +39,12 @@ typedef struct {
     uint32_t affinity;
     int on_cpu;    // the CPU running it right now, -1 = none (its kernel stack is free)
     bool is_idle;  // an AP's idle task: chosen only when nothing else can run there
+    // A syscall of this task faulted on one of its process's user pages; a
+    // stand-in page let it finish. Its process dies before this task gets
+    // back to ring3 - proc/process.h's process_kill_if_faulted(). Per task,
+    // not per process: another thread's tick must not kill the process
+    // while this one is still inside the kernel holding resources.
+    bool fault_kill;
     int ustack_slot;  // a thread's stack slot (kernel/mm/ustack/ustack.h), -1 = none
     // Its x87/SSE registers while it isn't running (kernel/sched/fpu.h).
     uint8_t fpu_state[FPU_STATE_BYTES] __attribute__((aligned(16)));
