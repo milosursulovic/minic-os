@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../smp/smp.h"
+#include "fpu.h"
 
 #pragma GCC visibility push(hidden)
 
@@ -39,6 +40,8 @@ typedef struct {
     int on_cpu;    // the CPU running it right now, -1 = none (its kernel stack is free)
     bool is_idle;  // an AP's idle task: chosen only when nothing else can run there
     int ustack_slot;  // a thread's stack slot (kernel/mm/ustack/ustack.h), -1 = none
+    // Its x87/SSE registers while it isn't running (kernel/sched/fpu.h).
+    uint8_t fpu_state[FPU_STATE_BYTES] __attribute__((aligned(16)));
 } task;
 
 #define TASK_AFFINITY_ALL 0xFFFFFFFFu

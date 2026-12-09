@@ -37,6 +37,11 @@ run_ring3_test:
     mov gs, ax
     # ss isn't reloaded here - iretq below sets it from the pushed frame
 
+    # The entry function starts as if it had been called: rsp = 8 mod 16,
+    # where a return address would sit. gcc's code relies on that SysV
+    # alignment for 16-byte SSE stack slots (movaps) - entering with the
+    # bare page-aligned stack top misaligns every one of them (#GP).
+    sub rsi, 8
     push 0x23            # SS
     push rsi              # RSP
     pushfq                 # RFLAGS (IF is already 1 - we're long past boot's `sti`)

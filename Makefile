@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 
 .PHONY: all run iso disk clean sign_exec packages
@@ -177,7 +177,15 @@ $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.bin: proc/demo/ustack_test/ustack
 # pixels, packets) through wider pointer types all over the place.
 # -fno-asynchronous-unwind-tables: nothing in ring3 unwinds, so .eh_frame
 # would only be dead weight inside the loaded image.
-USER_CFLAGS := $(CFLAGS) -O2 -fno-strict-aliasing -fno-asynchronous-unwind-tables
+# No -mgeneral-regs-only: ring3 code has real x87/SSE (double, float),
+# saved and restored per task by kernel/sched/fpu.c. The kernel itself
+# keeps the flag - it must never touch those registers.
+# -fno-tree-slp-vectorize: with SSE available, SLP merges neighbouring
+# stores - including two function pointers into one struct - into a single
+# 16-byte load from a constant holding their absolute addresses
+# (.data.rel.ro). The image has no relocations (and as --32 can't even
+# encode a 64-bit one), so such a constant can't exist here.
+USER_CFLAGS := $(filter-out -mgeneral-regs-only,$(CFLAGS)) -O2 -fno-strict-aliasing -fno-asynchronous-unwind-tables -fno-tree-slp-vectorize
 
 # --orphan-handling=error turns any section proc/ring3.ld doesn't place
 # into a link failure instead of ld silently parking it after .bss -
@@ -197,6 +205,15 @@ USER_RUNTIME_OBJ := $(BUILD_DIR)/user/proc/runtime/runtime.o
 $(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
 
 -include $(shell find $(BUILD_DIR)/user -name '*.d' 2>/dev/null)
+
+# The shell's `fputest` program (userland x87/SSE): built like an app.
+$(BUILD_DIR)/proc/demo/fpu_test/fpu_test.bin: $(BUILD_DIR)/user/proc/demo/fpu_test/fpu_test.o $(USER_RUNTIME_OBJ) proc/ring3.ld
+	@mkdir -p $(BUILD_DIR)/proc/demo/fpu_test
+	$(LD) $(USER_LDFLAGS) -o $(BUILD_DIR)/proc/demo/fpu_test/fpu_test_linked.elf $(BUILD_DIR)/user/proc/demo/fpu_test/fpu_test.o $(USER_RUNTIME_OBJ)
+	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents $(BUILD_DIR)/proc/demo/fpu_test/fpu_test_linked.elf $@
+
+$(BUILD_DIR)/proc/demo/fpu_test/fpu_test_blob.o: proc/demo/fpu_test/fpu_test_blob.s $(BUILD_DIR)/proc/demo/fpu_test/fpu_test.bin
+	cd proc/demo/fpu_test && $(AS) --32 fpu_test_blob.s -o ../../../$@
 
 # GUI apps (proc/apps/<name>/<name>.c): the same standalone link + flat
 # blob + .incbin wrapper as every program above, from one template.
@@ -304,8 +321,8 @@ endef
 $(foreach s,$(SERVICE_NAMES),$(eval $(call SERVICE_RULES,$(s))))
 SERVICE_BLOBS := $(foreach s,$(SERVICE_NAMES),$(BUILD_DIR)/proc/services/$(s)/$(s)_service_blob.o)
 
-kernel.elf: $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(BUILD_DIR)/proc/demo/ustack_test/ustack_test_blob.o $(SERVICE_BLOBS) $(APP_BLOBS) $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
-	$(LD) -m elf_i386 -T kernel/boot/linker.ld -o $@ $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(BUILD_DIR)/proc/demo/ustack_test/ustack_test_blob.o $(SERVICE_BLOBS) $(APP_BLOBS) $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
+kernel.elf: $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(BUILD_DIR)/proc/demo/ustack_test/ustack_test_blob.o $(BUILD_DIR)/proc/demo/fpu_test/fpu_test_blob.o $(SERVICE_BLOBS) $(APP_BLOBS) $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
+	$(LD) -m elf_i386 -T kernel/boot/linker.ld -o $@ $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(BUILD_DIR)/proc/demo/ustack_test/ustack_test_blob.o $(BUILD_DIR)/proc/demo/fpu_test/fpu_test_blob.o $(SERVICE_BLOBS) $(APP_BLOBS) $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
 	@echo "built kernel.elf"
 
 disk.img:

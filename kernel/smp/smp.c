@@ -383,6 +383,7 @@ static void ap_main(void) {
     __asm__ volatile("ltr %0" : : "r"(tss_selector));
     idt_load();
     lapic_enable();
+    fpu_cpu_init();
     uint64_t stack_top = g_ap_stack_top;
     smp_set_rsp0(stack_top);
     __atomic_store_n(&g_cpus[cpu].started, true, __ATOMIC_RELEASE);

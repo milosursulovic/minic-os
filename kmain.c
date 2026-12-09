@@ -153,6 +153,7 @@ void _start(void) {
     }
 
     // Must run before `sti` - the timer ISR calls yield(), which divides by g_task_count.
+    fpu_cpu_init();  // CPU 0 - each AP does its own in ap_main()
     scheduler_init();
     create_task(&task1_entry);
     create_task(&task2_entry);

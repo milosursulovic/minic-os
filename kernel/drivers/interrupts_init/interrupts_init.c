@@ -20,8 +20,12 @@ typedef struct __attribute__((packed)) {
 
 #pragma GCC visibility push(hidden)
 extern void isr0(void);
+extern void isr6(void);
+extern void isr7(void);
 extern void isr13(void);
 extern void isr14(void);
+extern void isr16(void);
+extern void isr19(void);
 extern void irq0(void);
 extern void irq1(void);
 extern void irq12(void);
@@ -49,6 +53,12 @@ void idt_init(void) {
     set_idt_entry(0, (uint64_t) &isr0, 0);
     set_idt_entry(13, (uint64_t) &isr13, 0);
     set_idt_entry(14, (uint64_t) &isr14, 0);
+    // The x87/SSE-related faults (kernel/sched/fpu.h): invalid opcode,
+    // device not available, x87 error, SIMD floating-point error.
+    set_idt_entry(6, (uint64_t) &isr6, 0);
+    set_idt_entry(7, (uint64_t) &isr7, 0);
+    set_idt_entry(16, (uint64_t) &isr16, 0);
+    set_idt_entry(19, (uint64_t) &isr19, 0);
     set_idt_entry(32, (uint64_t) &irq0, 0);
     set_idt_entry(33, (uint64_t) &irq1, 0);
     set_idt_entry(44, (uint64_t) &irq12, 0);

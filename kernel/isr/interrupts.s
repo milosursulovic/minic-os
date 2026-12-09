@@ -4,9 +4,10 @@
 # common call, is calling-convention plumbing below what a MiniC function
 # body (or asm("...")'s no-operand-binding splice) can express.
 #
-# Handles: divide-by-zero (0), general protection fault (13), page fault
-# (14) - just enough exceptions to report something useful if a kernel bug
-# trips one - plus IRQ0/IRQ1 (timer/keyboard, remapped to vectors 32/33 by
+# Handles: divide-by-zero (0), invalid opcode (6), device not available
+# (7), general protection fault (13), page fault (14), x87 error (16),
+# SIMD floating-point error (19) - just enough exceptions to report
+# something useful if a kernel bug or a ring3 program trips one - plus IRQ0/IRQ1 (timer/keyboard, remapped to vectors 32/33 by
 # kmain.mc's PIC setup). Not the full 0-31 exception table yet; the same
 # isr_noerr/isr_err macro pattern extends to the rest when something
 # actually needs them.
@@ -17,8 +18,12 @@
 .extern interrupt_handler
 .extern syscall_dispatch
 .global isr0
+.global isr6
+.global isr7
 .global isr13
 .global isr14
+.global isr16
+.global isr19
 .global irq0
 .global irq1
 .global irq12
@@ -41,8 +46,12 @@ isr\num:
 .endm
 
 isr_noerr 0
+isr_noerr 6
+isr_noerr 7
 isr_err   13
 isr_err   14
+isr_noerr 16
+isr_noerr 19
 
 irq0:
     push 0

@@ -19,6 +19,8 @@ extern uint8_t g_test_prog_start;
 extern uint8_t g_test_prog_end;
 extern uint8_t g_ustack_test_prog_start;
 extern uint8_t g_ustack_test_prog_end;
+extern uint8_t g_fpu_test_prog_start;
+extern uint8_t g_fpu_test_prog_end;
 #pragma GCC visibility pop
 
 void cmd_tasks(void) {
@@ -252,25 +254,33 @@ void cmd_spawnm(void) {
 // waits for it to end. The program prints its own checks; this prints
 // the free frame count before the spawn and after the exit, which must
 // match: its stacks went with its address space.
-void cmd_ustacktest(const char* mode) {
+// Runs a test program built into the kernel with a growable main stack
+// and env_key=mode, waits for it to exit (up to 3000 ticks) and reports
+// that plus the free frame count before/after - its own checks are the
+// lines it prints itself.
+static void run_test_program(uint8_t* start, uint8_t* end, const char* name, const char* env_key, const char* mode) {
     uint32_t frames_before = g_free_frame_count;
-    int index = spawn_process_with_stack(&g_ustack_test_prog_start, &g_ustack_test_prog_end,
-                                         randomize_load_vaddr(0x80000000), SPAWN_STACK_GROWABLE, 0, false, NULL);
+    int index = spawn_process_with_stack(start, end, randomize_load_vaddr(0x80000000), SPAWN_STACK_GROWABLE, 0, false,
+                                         NULL);
     if (index < 0) {
-        vga_print("ustacktest: spawn failed\n");
-        serial_print("ustacktest: spawn failed\n");
+        vga_print(name);
+        serial_print(name);
+        vga_print(": spawn failed\n");
+        serial_print(": spawn failed\n");
         return;
     }
-    process_set_name(index, "ustack_test");
+    process_set_name(index, name);
     // Set before it can ask: it needs the kernel lock for that, which this
     // shell holds until it yields below.
-    env_set(index, "USTACK_MODE", mode);
-    uint64_t start = g_tick_count;
-    while (g_processes[index].used && g_tick_count - start < 3000) {
+    env_set(index, env_key, mode);
+    uint64_t begin = g_tick_count;
+    while (g_processes[index].used && g_tick_count - begin < 3000) {
         yield();
     }
-    vga_print("ustacktest: exited=0x");
-    serial_print("ustacktest: exited=0x");
+    vga_print(name);
+    serial_print(name);
+    vga_print(": exited=0x");
+    serial_print(": exited=0x");
     print_hex((uint64_t) !g_processes[index].used);
     vga_print(" free frames before=0x");
     serial_print(" free frames before=0x");
@@ -280,4 +290,12 @@ void cmd_ustacktest(const char* mode) {
     print_hex(g_free_frame_count);
     vga_print("\n");
     serial_print("\n");
+}
+
+void cmd_ustacktest(const char* mode) {
+    run_test_program(&g_ustack_test_prog_start, &g_ustack_test_prog_end, "ustacktest", "USTACK_MODE", mode);
+}
+
+void cmd_fputest(const char* mode) {
+    run_test_program(&g_fpu_test_prog_start, &g_fpu_test_prog_end, "fputest", "FPU_MODE", mode);
 }

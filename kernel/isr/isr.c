@@ -516,6 +516,20 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
             return;
         }
         serial_print(", halting\n");
+    } else if (vector == 6 || vector == 7 || vector == 16 || vector == 19) {
+        // 16/19: an x87/SSE operation hit an exception its program had
+        // unmasked (FCW/MXCSR). 6/7 can't come from correct FP code at all
+        // (CR0/CR4 are set up by kernel/sched/fpu.c) - from ring3 they
+        // still mean only that program is broken.
+        serial_print(vector == 6    ? "invalid opcode, rip=0x"
+                     : vector == 7  ? "device not available, rip=0x"
+                     : vector == 16 ? "x87 floating-point exception, rip=0x"
+                                    : "SIMD floating-point exception, rip=0x");
+        print_hex(saved_rip);
+        if (kill_faulting_process(saved_cs)) {
+            return;
+        }
+        serial_print(", halting\n");
     } else {
         serial_print("unhandled exception, halting\n");
     }

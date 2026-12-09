@@ -194,6 +194,9 @@ bool syscall_fork(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
         g_processes[proc_index].ustack_main = g_processes[parent_process].ustack_main;
         g_processes[proc_index].ustack_thread_slots = g_processes[parent_process].ustack_thread_slots;
         g_tasks[task_index].ustack_slot = g_tasks[g_current_task].ustack_slot;
+        // The parent's x87/SSE registers are still live (this syscall
+        // hasn't switched away): the child resumes with exactly them.
+        fpu_save(g_tasks[task_index].fpu_state);
         env_inherit(proc_index, parent_process);
         mem_regions_copy(proc_index, parent_process);
         g_tasks[task_index].process_index = proc_index;

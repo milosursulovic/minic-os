@@ -49,6 +49,7 @@ void scheduler_init(void) {
     g_tasks[0].quantum_left = TASK_PRIORITY_DEFAULT;
     g_tasks[0].affinity = 1;  // CPU 0
     g_tasks[0].on_cpu = 0;
+    fpu_init_state(g_tasks[0].fpu_state);
     g_task_count = 1;
     g_current_task = 0;
 }
@@ -115,6 +116,7 @@ int create_task_with_cr3(void (*entry)(void), uint64_t cr3) {
     t->ring3_entry_vaddr = 0;
     t->ring3_user_stack_top = 0;
     t->ustack_slot = -1;
+    fpu_init_state(t->fpu_state);  // a fresh thread/process: clean x87/SSE state
     t->process_index = -1;    // -1, not 0, so it can't look like g_processes[0]
     t->waiting_on = NULL;
     t->kernel_stack_top = stack_top;  // reused as this task's TSS.RSP0 target
@@ -217,6 +219,10 @@ void yield(void) {
     if (next_task->kernel_stack_top != 0) {
         smp_set_rsp0(next_task->kernel_stack_top);
     }
+    // The kernel never uses x87/SSE, so the registers still hold prev's
+    // ring3 state - and from here on, next's.
+    fpu_save(prev_task->fpu_state);
+    fpu_restore(next_task->fpu_state);
     switch_context(&prev_task->saved_rsp, next_task->saved_rsp);
     // Resumes here once some other task switches back.
 }
