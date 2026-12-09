@@ -9,6 +9,11 @@
 // PTE bit 63; meaningful because boot.s enables EFER.NXE at boot.
 #define PAGE_NX 0x8000000000000000ULL
 
+// A process's own part of the address space - everything the kernel
+// itself maps (identity map, heap, MMIO windows) lives below it.
+#define USER_SPACE_LOW 0x80000000ULL
+#define USER_SPACE_HIGH 0x0000800000000000ULL
+
 extern uint64_t g_pml4_phys;
 
 void read_pml4(void);

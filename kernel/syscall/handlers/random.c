@@ -1,26 +1,27 @@
 #include "random.h"
 #include "../../sched/task.h"
+#include "../../mm/cow/cow.h"
+#include "../../mm/mmap/mmap.h"
 #include "../../mm/paging/paging.h"
 #include "../../mm/ustack/ustack.h"
 #include "../../security/random/random.h"
 
 #define RANDOM_MAX_REQUEST 65536  // per call: the DRBG runs with interrupts off
-#define USER_PRIVATE_LOW 0x80000000ull
-#define USER_PRIVATE_HIGH 0x0000800000000000ull
 
 #define PTE_WRITABLE 0x2
 #define PTE_USER 0x4
 
 // Every page of [addr, addr + len) must be the caller's own, user-
-// accessible and writable - or a not-yet-mapped page of its growable
-// stack, mapped here. A read-only page (including a copy-on-write one
-// after fork) is refused: the kernel runs with CR0.WP clear, so writing
-// it would silently land in a frame another process still shares.
+// accessible and writable - a not-yet-mapped page of its growable stack
+// is mapped here, and a copy-on-write page after fork counts as writable
+// when its region allows writes: the write below faults (CR0.WP) and the
+// page-fault handler gives it a private copy. Anything else gets -1
+// instead of the process being killed by the kernel's own write faulting.
 static bool user_buffer_writable(uint64_t addr, uint64_t len) {
     if (len == 0) {
         return true;
     }
-    if (addr < USER_PRIVATE_LOW || addr >= USER_PRIVATE_HIGH || len > USER_PRIVATE_HIGH - addr) {
+    if (addr < USER_SPACE_LOW || addr >= USER_SPACE_HIGH || len > USER_SPACE_HIGH - addr) {
         return false;
     }
     task* t = &g_tasks[g_current_task];
@@ -32,8 +33,18 @@ static bool user_buffer_writable(uint64_t addr, uint64_t len) {
             return false;
         }
         uint64_t flags = pte_flags_in(t->cr3, page);
-        if ((flags & (PTE_WRITABLE | PTE_USER)) != (PTE_WRITABLE | PTE_USER)) {
+        if ((flags & PTE_USER) == 0) {
             return false;
+        }
+        if ((flags & PTE_WRITABLE) == 0) {
+            void* frame = (void*) (translate_in(t->cr3, page) & ~0xFFFull);
+            bool write_allowed = false;
+            if (cow_is_shared(frame)) {
+                mem_cow_flags(t->process_index, page, flags, &write_allowed);
+            }
+            if (!write_allowed) {
+                return false;
+            }
         }
         page += 4096;
     }

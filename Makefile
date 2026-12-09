@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 
 .PHONY: all run iso disk clean sign_exec packages
@@ -208,8 +208,8 @@ $(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
 
 # Shell test programs built like the apps (-O2, x87/SSE, runtime):
 # proc/demo/<name>/<name>.c, wrapped by <name>_blob.s - `fputest`
-# (userland FPU state) and `rngtest` (the CSPRNG syscall).
-USER_DEMO_NAMES := fpu_test rng_test
+# (userland FPU state), `rngtest` (the CSPRNG syscall) and `wptest` (CR0.WP).
+USER_DEMO_NAMES := fpu_test rng_test wp_test
 
 define USER_DEMO_RULES
 $(BUILD_DIR)/proc/demo/$(1)/$(1).bin: $(BUILD_DIR)/user/proc/demo/$(1)/$(1).o $(USER_RUNTIME_OBJ) proc/ring3.ld

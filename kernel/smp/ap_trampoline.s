@@ -63,7 +63,7 @@ ap_pm32:
     or eax, 0x900                # LME | NXE - same bits boot.s sets
     wrmsr
     mov eax, cr0
-    or eax, 0x80000000           # PG
+    or eax, 0x80010000           # PG | WP - same bits boot.s sets
     mov cr0, eax
     # jmp far 0x08:ap_lm64 - now a 64-bit code segment
     .byte 0xEA

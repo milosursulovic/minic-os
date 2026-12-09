@@ -23,6 +23,8 @@ extern uint8_t g_fpu_test_prog_start;
 extern uint8_t g_fpu_test_prog_end;
 extern uint8_t g_rng_test_prog_start;
 extern uint8_t g_rng_test_prog_end;
+extern uint8_t g_wp_test_prog_start;
+extern uint8_t g_wp_test_prog_end;
 #pragma GCC visibility pop
 
 void cmd_tasks(void) {
@@ -304,4 +306,8 @@ void cmd_fputest(const char* mode) {
 
 void cmd_rngtest(void) {
     run_test_program(&g_rng_test_prog_start, &g_rng_test_prog_end, "rngtest", "RNG_MODE", "");
+}
+
+void cmd_wptest(const char* mode) {
+    run_test_program(&g_wp_test_prog_start, &g_wp_test_prog_end, "wptest", "WP_MODE", mode);
 }

@@ -225,9 +225,11 @@ _boot_start:
 
     # Enable paging (CR0 bit 31) - activates long mode, though we're still
     # running in a 32-bit code segment until the far jump below reloads CS
-    # from the 64-bit descriptor.
+    # from the 64-bit descriptor. WP (bit 16): read-only pages are read-only
+    # for the kernel too - a syscall writing into a copy-on-write user page
+    # faults and gets its private copy instead of changing the shared frame.
     mov eax, cr0
-    or eax, 0x80000000
+    or eax, 0x80010000           # PG | WP
     mov cr0, eax
 
     lgdt [gdt_ptr]

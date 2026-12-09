@@ -80,7 +80,7 @@ uint64_t read_cr2(void) {
     return value;
 }
 
-static bool kill_faulting_process(uint64_t saved_cs);
+static bool kill_faulting_process(bool process_at_fault);
 
 static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
     if (vector == LAPIC_TIMER_VECTOR) {
@@ -442,7 +442,7 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
     if (vector == 0) {
         serial_print("divide by zero, rip=0x");
         print_hex(saved_rip);
-        if (kill_faulting_process(saved_cs)) {
+        if (kill_faulting_process((saved_cs & 3) == 3)) {
             return;
         }
         serial_print(", halting\n");
@@ -451,7 +451,7 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
         print_hex(error_code);
         serial_print(", rip=0x");
         print_hex(saved_rip);
-        if (kill_faulting_process(saved_cs)) {
+        if (kill_faulting_process((saved_cs & 3) == 3)) {
             return;
         }
         serial_print(", halting\n");
@@ -472,10 +472,10 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
         // Real copy-on-write fork() write-fault repair (Faza I point 4,
         // item 8) - a write (error_code bit 1) to a page that's present
         // (bit 0) but read-only because it's COW-shared gets a fresh
-        // private copy instead of halting. Every other page-fault
-        // scenario (kernel-write, NX, a genuinely bad access, or a write
-        // to a present-but-NOT-cow page) falls through to the existing
-        // halt below, completely unchanged.
+        // private copy - whether the program wrote it or the kernel did,
+        // filling a syscall's output buffer (CR0.WP makes that fault too).
+        // Every other page fault (NX, a genuinely bad access, a write to a
+        // present-but-NOT-cow page) falls through to the kill/halt below.
         if ((error_code & 0x3) == 0x3) {
             uint64_t page_vaddr = fault_addr & ~((uint64_t) 0xFFF);
             uint64_t cr3 = g_tasks[g_current_task].cr3;
@@ -513,7 +513,12 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
         print_hex(error_code);
         serial_print(", rip=0x");
         print_hex(saved_rip);
-        if (kill_faulting_process(saved_cs)) {
+        // In kernel mode, a fault on a user address is a syscall writing a
+        // buffer the process handed it: unmapped, or read-only (CR0.WP is
+        // set - boot.s). That's the process's fault, not the kernel's. No
+        // kernel mapping lives in that range (paging.h).
+        bool user_address = fault_addr >= USER_SPACE_LOW && fault_addr < USER_SPACE_HIGH;
+        if (kill_faulting_process((saved_cs & 3) == 3 || user_address)) {
             return;
         }
         serial_print(", halting\n");
@@ -527,7 +532,7 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
                      : vector == 16 ? "x87 floating-point exception, rip=0x"
                                     : "SIMD floating-point exception, rip=0x");
         print_hex(saved_rip);
-        if (kill_faulting_process(saved_cs)) {
+        if (kill_faulting_process((saved_cs & 3) == 3)) {
             return;
         }
         serial_print(", halting\n");
@@ -544,10 +549,11 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
 // divide error used to halt the whole machine, so one crashing service
 // took the OS down with it and the service manager's restart could
 // never happen. Kernel-mode faults (CPL 0) still halt - there the
-// kernel's own state is what's broken.
-static bool kill_faulting_process(uint64_t saved_cs) {
+// kernel's own state is what's broken - except a page fault on a user
+// address, which is a syscall handed a bad buffer (see vector 14).
+static bool kill_faulting_process(bool process_at_fault) {
     int process_index = g_tasks[g_current_task].process_index;
-    if ((saved_cs & 3) != 3 || process_index < 0) {
+    if (!process_at_fault || process_index < 0) {
         return false;
     }
     serial_print(", killing process 0x");
