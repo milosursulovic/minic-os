@@ -4,6 +4,7 @@
 #include "process.h"
 #include "../kernel/mm/frames/frames.h"
 #include "../kernel/mm/paging/paging.h"
+#include "../kernel/mm/ustack/ustack.h"
 #include "../kernel/sched/task.h"
 #include "ipc/object/object.h"
 #include "../kernel/fs/vfs/vfs.h"
@@ -102,6 +103,11 @@ int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr,
 
 int spawn_process_with_stack(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr, uint64_t stack_vaddr,
                              uint32_t stack_pages, bool sandboxed, const app_manifest* manifest) {
+    bool growable = stack_vaddr == SPAWN_STACK_GROWABLE;
+    if (growable) {
+        stack_vaddr = USTACK_MAIN_TOP_PAGE;
+        stack_pages = 1;  // the rest of the reserve is mapped as it's touched
+    }
     if (stack_pages == 0 || (uint64_t) (stack_pages - 1) * 4096 > stack_vaddr) {
         return -1;
     }
@@ -157,15 +163,7 @@ int spawn_process_with_stack(uint8_t* image_start, uint8_t* image_end, uint64_t 
 
     // NX on the stack only - the image itself has no code/data split to mark NX.
     for (uint32_t s = 0; s < stack_pages; s++) {
-        uint8_t* stack_frame = (uint8_t*) alloc_frame();
-        if (stack_frame == NULL) {
-            return -1;
-        }
-        for (uint32_t b = 0; b < 4096; b++) {
-            stack_frame[b] = 0;  // fresh frames aren't zeroed; a stack must not leak old data
-        }
-        if (!map_page_in(cr3, stack_low + (uint64_t) s * 4096, (uint64_t) stack_frame, 0x06 | PAGE_NX)) {
-            free_frame(stack_frame);
+        if (!ustack_map_top(cr3, stack_low + (uint64_t) s * 4096)) {
             return -1;
         }
     }
@@ -196,11 +194,9 @@ int spawn_process_with_stack(uint8_t* image_start, uint8_t* image_end, uint64_t 
     g_processes[proc_index].cr3 = cr3;
     g_processes[proc_index].task_index = task_index;
     g_processes[proc_index].uid = 0;
-    // 64KB past the main thread's own one-page stack - generous, collision-
-    // free room for thread_create() (syscall 71) to hand out real, distinct
-    // stack pages without any per-thread region bookkeeping.
     g_processes[proc_index].main_stack_vaddr = stack_vaddr;
-    g_processes[proc_index].next_thread_stack_vaddr = stack_vaddr + 0x10000;
+    g_processes[proc_index].ustack_main = growable;
+    g_processes[proc_index].ustack_thread_slots = 0;
     // Still the spawning task here: a process calling spawn (syscalls
     // 11/15) passes its environment on; a kernel-side spawn gets none.
     env_inherit(proc_index, g_tasks[g_current_task].process_index);

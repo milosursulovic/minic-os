@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './.claude/*' -not -path './tools/*'))
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 
 .PHONY: all run iso disk clean sign_exec packages
@@ -156,6 +156,16 @@ $(BUILD_DIR)/proc/demo/hello_service/hello_service.bin: proc/demo/hello_service/
 
 -include $(BUILD_DIR)/proc/demo/hello_service/hello_service.d
 
+# The shell's `ustacktest` program (growable user stacks), same shape.
+$(BUILD_DIR)/proc/demo/ustack_test/ustack_test.bin: proc/demo/ustack_test/ustack_test.c proc/ring3.ld
+	@mkdir -p $(BUILD_DIR)/proc/demo/ustack_test
+	$(CC) $(CFLAGS) -MMD -MP -MT $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.bin -MF $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.d -S -o $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.gen.s proc/demo/ustack_test/ustack_test.c
+	{ echo ".code64"; cat $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/demo/ustack_test/ustack_test_raw.o
+	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/demo/ustack_test/ustack_test_linked.elf $(BUILD_DIR)/proc/demo/ustack_test/ustack_test_raw.o
+	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents 		$(BUILD_DIR)/proc/demo/ustack_test/ustack_test_linked.elf $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.bin
+
+-include $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.d
+
 
 # GUI apps (proc/apps/<name>/<name>.c): the same standalone link + flat
 # blob + .incbin wrapper as every program above, from one template.
@@ -198,6 +208,10 @@ $(BUILD_DIR)/proc/demo/init/init_blob.o: proc/demo/init/init_blob.s $(BUILD_DIR)
 $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o: proc/demo/hello_service/hello_service_blob.s $(BUILD_DIR)/proc/demo/hello_service/hello_service.bin
 	@mkdir -p $(BUILD_DIR)/proc/demo/hello_service
 	cd proc/demo/hello_service && $(AS) --32 hello_service_blob.s -o ../../../$@
+
+$(BUILD_DIR)/proc/demo/ustack_test/ustack_test_blob.o: proc/demo/ustack_test/ustack_test_blob.s $(BUILD_DIR)/proc/demo/ustack_test/ustack_test.bin
+	@mkdir -p $(BUILD_DIR)/proc/demo/ustack_test
+	cd proc/demo/ustack_test && $(AS) --32 ustack_test_blob.s -o ../../../$@
 
 
 # These three `.incbin` a real, committed binary asset directly (assets/*.png)
@@ -261,8 +275,8 @@ endef
 $(foreach s,$(SERVICE_NAMES),$(eval $(call SERVICE_RULES,$(s))))
 SERVICE_BLOBS := $(foreach s,$(SERVICE_NAMES),$(BUILD_DIR)/proc/services/$(s)/$(s)_service_blob.o)
 
-kernel.elf: $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(SERVICE_BLOBS) $(APP_BLOBS) $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
-	$(LD) -m elf_i386 -T kernel/boot/linker.ld -o $@ $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(SERVICE_BLOBS) $(APP_BLOBS) $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
+kernel.elf: $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(BUILD_DIR)/proc/demo/ustack_test/ustack_test_blob.o $(SERVICE_BLOBS) $(APP_BLOBS) $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
+	$(LD) -m elf_i386 -T kernel/boot/linker.ld -o $@ $(ASM_OBJS) $(C_OBJS) $(BUILD_DIR)/proc/demo/ring3prog/ring3blob.o $(BUILD_DIR)/proc/demo/init/init_blob.o $(BUILD_DIR)/proc/demo/hello_service/hello_service_blob.o $(BUILD_DIR)/proc/demo/ustack_test/ustack_test_blob.o $(SERVICE_BLOBS) $(APP_BLOBS) $(PNG_ASSET_BLOBS) $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o
 	@echo "built kernel.elf"
 
 disk.img:

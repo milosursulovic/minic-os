@@ -11,10 +11,14 @@
 #include "../../../kernel/fs/vfs/vfs.h"
 #include "../../../kernel/security/users/users.h"
 #include "../../../kernel/security/exec_sign/exec_sign.h"
+#include "../../../kernel/mm/frames/frames.h"
+#include "../../../kernel/lib/rand.h"
 
 #pragma GCC visibility push(hidden)
 extern uint8_t g_test_prog_start;
 extern uint8_t g_test_prog_end;
+extern uint8_t g_ustack_test_prog_start;
+extern uint8_t g_ustack_test_prog_end;
 #pragma GCC visibility pop
 
 void cmd_tasks(void) {
@@ -241,4 +245,39 @@ void cmd_spawnm(void) {
     vga_print("spawnm result=0x");
     serial_print("spawnm result=0x");
     print_hex((uint64_t) (int64_t) idx);
+}
+
+// ustacktest [main|thread] - runs proc/demo/ustack_test with the growable
+// main stack (kernel/mm/ustack/ustack.h), USTACK_MODE = the argument, and
+// waits for it to end. The program prints its own checks; this prints
+// the free frame count before the spawn and after the exit, which must
+// match: its stacks went with its address space.
+void cmd_ustacktest(const char* mode) {
+    uint32_t frames_before = g_free_frame_count;
+    int index = spawn_process_with_stack(&g_ustack_test_prog_start, &g_ustack_test_prog_end,
+                                         randomize_load_vaddr(0x80000000), SPAWN_STACK_GROWABLE, 0, false, NULL);
+    if (index < 0) {
+        vga_print("ustacktest: spawn failed\n");
+        serial_print("ustacktest: spawn failed\n");
+        return;
+    }
+    process_set_name(index, "ustack_test");
+    // Set before it can ask: it needs the kernel lock for that, which this
+    // shell holds until it yields below.
+    env_set(index, "USTACK_MODE", mode);
+    uint64_t start = g_tick_count;
+    while (g_processes[index].used && g_tick_count - start < 3000) {
+        yield();
+    }
+    vga_print("ustacktest: exited=0x");
+    serial_print("ustacktest: exited=0x");
+    print_hex((uint64_t) !g_processes[index].used);
+    vga_print(" free frames before=0x");
+    serial_print(" free frames before=0x");
+    print_hex(frames_before);
+    vga_print(" after=0x");
+    serial_print(" after=0x");
+    print_hex(g_free_frame_count);
+    vga_print("\n");
+    serial_print("\n");
 }

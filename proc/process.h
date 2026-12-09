@@ -44,13 +44,14 @@ typedef struct {
     // primitive for now (any process can change its own uid arbitrarily).
     // Real per-file enforcement lives in proc/ipc/file/file.c.
     uint8_t uid;
-    // Real Threads (syscall 71 thread_create) share this process's own cr3
-    // instead of getting a freshly cloned address space - each one still
-    // needs its own private stack page though, so these track where the
-    // main thread's stack sits and where to place the next thread's,
-    // never overlapping. See object.h's OBJ_THREAD.
+    // The main thread's top stack page. ustack_main: it is the growable
+    // reserve at USTACK_MAIN_TOP_PAGE; else a fixed stack the spawner
+    // placed. Threads (syscall 71) share this process's cr3, each with its
+    // own growable stack in a slot - bit n of ustack_thread_slots = slot n
+    // taken. See kernel/mm/ustack/ustack.h.
     uint64_t main_stack_vaddr;
-    uint64_t next_thread_stack_vaddr;
+    bool ustack_main;
+    uint64_t ustack_thread_slots;
     env_var env[ENV_MAX_VARS];
     mem_region regions[MEM_MAX_REGIONS];  // Memory.map regions - see kernel/mm/mmap/mmap.h
 } process;
@@ -84,8 +85,11 @@ int spawn_process(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr,
 // Same, with stack_pages pages of main-thread stack: stack_vaddr stays
 // the top page, the rest are mapped below it (spawn_process() maps just
 // the one - the unmapped page under it is the guard ring3prog's stack
-// test relies on). For GUI apps, whose toolkit and decoders (inflate's
-// Huffman tables alone take ~6KB) outgrow a single page.
+// test relies on). stack_vaddr = SPAWN_STACK_GROWABLE instead puts the
+// main stack in the 8MB growable reserve (kernel/mm/ustack/ustack.h;
+// stack_pages is then ignored) - what every app gets, so the image can be
+// as big as it needs.
+#define SPAWN_STACK_GROWABLE 0
 int spawn_process_with_stack(uint8_t* image_start, uint8_t* image_end, uint64_t load_vaddr, uint64_t stack_vaddr,
                              uint32_t stack_pages, bool sandboxed, const app_manifest* manifest);
 // Frees every handle the process holds and the objects behind them

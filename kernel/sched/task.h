@@ -38,6 +38,7 @@ typedef struct {
     uint32_t affinity;
     int on_cpu;    // the CPU running it right now, -1 = none (its kernel stack is free)
     bool is_idle;  // an AP's idle task: chosen only when nothing else can run there
+    int ustack_slot;  // a thread's stack slot (kernel/mm/ustack/ustack.h), -1 = none
 } task;
 
 #define TASK_AFFINITY_ALL 0xFFFFFFFFu

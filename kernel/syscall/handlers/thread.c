@@ -2,6 +2,7 @@
 #include "../../sched/task.h"
 #include "../../mm/frames/frames.h"
 #include "../../mm/paging/paging.h"
+#include "../../mm/ustack/ustack.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/process.h"
 #include "../../isr/isr.h"
@@ -56,9 +57,9 @@ static int resolve_thread_handle(uint64_t handle_arg, uint8_t right) {
 
 // Real Thread object (Faza I point 3) - a second task sharing the
 // calling process's own cr3 (create_task_with_cr3 already accepts an
-// arbitrary cr3 - no scheduler changes needed), given its own private
-// stack page since that can't be shared. See object.h's OBJ_THREAD
-// and proc/process.h's main_stack_vaddr/next_thread_stack_vaddr.
+// arbitrary cr3 - no scheduler changes needed), given its own growable
+// stack in a slot since that can't be shared. See object.h's OBJ_THREAD
+// and kernel/mm/ustack/ustack.h.
 bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     (void) a2;
     (void) a3;
@@ -78,30 +79,25 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = (uint64_t) -1;
             return true;
         }
-        void* frame = alloc_frame();
-        if (frame == NULL) {
+        // A growable stack in its own slot (kernel/mm/ustack/ustack.h). A
+        // slot freed by an exited thread still has its top page mapped.
+        int slot = ustack_thread_slot_alloc(caller_process);
+        uint64_t stack_vaddr = slot >= 0 ? ustack_thread_top_page(slot) : 0;
+        if (slot < 0 || (translate_in(p->cr3, stack_vaddr) == 0 && !ustack_map_top(p->cr3, stack_vaddr))) {
+            ustack_thread_slot_free(caller_process, slot);
             g_tasks[task_index].used = false;
             restore_interrupts(saved_flags);
             *result = (uint64_t) -1;
             return true;
         }
-        uint64_t stack_vaddr = p->next_thread_stack_vaddr;
-        // Writable + user + NX, same flags spawn_process() already uses
-        // for the main thread's own stack - never executable.
-        if (!map_page_in(p->cr3, stack_vaddr, (uint64_t) frame, 0x06 | PAGE_NX)) {
-            free_frame(frame);
-            g_tasks[task_index].used = false;
-            restore_interrupts(saved_flags);
-            *result = (uint64_t) -1;
-            return true;
-        }
-        p->next_thread_stack_vaddr = p->next_thread_stack_vaddr + 0x10000;
+        g_tasks[task_index].ustack_slot = slot;
         g_tasks[task_index].ring3_entry_vaddr = a1;
         g_tasks[task_index].ring3_user_stack_top = stack_vaddr + 4096;
         g_tasks[task_index].process_index = caller_process;
         g_tasks[task_index].affinity = g_tasks[g_current_task].affinity;  // inherits its creator's
         int obj = alloc_object(OBJ_THREAD, task_index);
         if (obj < 0) {
+            ustack_thread_slot_free(caller_process, slot);
             g_tasks[task_index].used = false;
             restore_interrupts(saved_flags);
             *result = (uint64_t) -1;
@@ -111,6 +107,7 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         int h = alloc_handle(caller_process, obj, RIGHT_QUERY | RIGHT_WRITE);
         if (h < 0) {
             free_object(obj);
+            ustack_thread_slot_free(caller_process, slot);
             g_tasks[task_index].used = false;
             restore_interrupts(saved_flags);
             *result = (uint64_t) -1;
@@ -156,6 +153,7 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         // syscall 12's own exit path) - used=false is shared scheduler
         // state yield()'s round-robin scan reads.
         uint64_t saved_flags = disable_interrupts();
+        ustack_thread_slot_free(g_tasks[g_current_task].process_index, g_tasks[g_current_task].ustack_slot);
         g_tasks[g_current_task].used = false;
         restore_interrupts(saved_flags);
         yield();

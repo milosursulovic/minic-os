@@ -187,7 +187,13 @@ bool syscall_fork(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
         process_set_name(proc_index, g_processes[parent_process].name);
         g_processes[proc_index].critical = false;
         g_processes[proc_index].main_stack_vaddr = g_processes[parent_process].main_stack_vaddr;
-        g_processes[proc_index].next_thread_stack_vaddr = g_processes[parent_process].next_thread_stack_vaddr;
+        // The child's only thread is a copy of the forking one, on a copy
+        // of the same stack: same stack reserves, same slot. (Slots of the
+        // parent's other threads stay marked taken - a few unused MB of
+        // address space, never a collision.)
+        g_processes[proc_index].ustack_main = g_processes[parent_process].ustack_main;
+        g_processes[proc_index].ustack_thread_slots = g_processes[parent_process].ustack_thread_slots;
+        g_tasks[task_index].ustack_slot = g_tasks[g_current_task].ustack_slot;
         env_inherit(proc_index, parent_process);
         mem_regions_copy(proc_index, parent_process);
         g_tasks[task_index].process_index = proc_index;

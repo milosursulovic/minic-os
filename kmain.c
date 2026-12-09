@@ -283,11 +283,10 @@ void _start(void) {
     // (kernel/syscall/syscall.c's gui_app_bounds()), so only the shell
     // itself needs to exist at boot.
     uint64_t desktop_shell_load_vaddr = randomize_load_vaddr(0x80000000);
-    // Laid out like every compiled-in GUI app (system.c's
-    // spawn_gui_app_index): 512KB of room for the image, a 64KB stack.
+    // Like every compiled-in GUI app (system.c's spawn_gui_app_index):
+    // the growable main stack (kernel/mm/ustack/ustack.h).
     int desktop_index = spawn_process_with_stack(&g_desktop_shell_prog_start, &g_desktop_shell_prog_end,
-                                                 desktop_shell_load_vaddr, desktop_shell_load_vaddr + 0x80000, 16,
-                                                 false, NULL);
+                                                 desktop_shell_load_vaddr, SPAWN_STACK_GROWABLE, 0, false, NULL);
     process_set_name(desktop_index, "desktop");
     if (desktop_index >= 0) {
         g_processes[desktop_index].critical = true;

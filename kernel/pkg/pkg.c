@@ -18,8 +18,6 @@
 #define PACKAGE_MAX (2 * 1024 * 1024)
 #define INDEX_MAX 16384
 #define MAX_SOURCES 4
-#define GUI_STACK_PAGES 16           // as compiled-in GUI apps (system.c)
-#define GUI_STACK_OFFSET 0x80000
 
 static pkg_info g_installed[PKG_MAX_INSTALLED];
 static int g_installed_count;
@@ -502,7 +500,7 @@ int pkg_launch(const char* name) {
     char path[96];
     app_path(path, sizeof(path), name, "app");
     uint64_t load = randomize_load_vaddr(BUILTIN_LOAD_BASE);
-    int index = spawn_process_from_path(path, load, load + GUI_STACK_OFFSET, GUI_STACK_PAGES);
+    int index = spawn_process_from_path(path, load, SPAWN_STACK_GROWABLE, 0);  // as compiled-in GUI apps
     if (index >= 0) {
         process_set_name(index, name);
     }

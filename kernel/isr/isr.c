@@ -20,6 +20,7 @@
 #include "../../proc/process.h"
 #include "../smp/smp.h"
 #include "../smp/lapic.h"
+#include "../mm/ustack/ustack.h"
 
 uint64_t g_tick_count;
 // PIT ticks that found the big kernel lock busy and were only charged
@@ -455,6 +456,18 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
         serial_print(", halting\n");
     } else if (vector == 14) {
         uint64_t fault_addr = read_cr2();
+        // A not-present page in a growable user stack reserve: map it and
+        // retry - whether the program touched it or the kernel did, writing
+        // a syscall result into a buffer on that stack. The reserve's
+        // guard page instead means the stack overflowed.
+        bool stack_overflow = false;
+        if ((error_code & 0x1) == 0) {
+            int stack = ustack_fault(g_tasks[g_current_task].process_index, g_tasks[g_current_task].cr3, fault_addr);
+            if (stack == USTACK_FAULT_MAPPED) {
+                return;
+            }
+            stack_overflow = stack == USTACK_FAULT_GUARD;
+        }
         // Real copy-on-write fork() write-fault repair (Faza I point 4,
         // item 8) - a write (error_code bit 1) to a page that's present
         // (bit 0) but read-only because it's COW-shared gets a fresh
@@ -493,7 +506,7 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
                 }
             }
         }
-        serial_print("page fault at 0x");
+        serial_print(stack_overflow ? "stack overflow: page fault at 0x" : "page fault at 0x");
         print_hex(fault_addr);
         serial_print(", error_code=0x");
         print_hex(error_code);

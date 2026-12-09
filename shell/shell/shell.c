@@ -515,6 +515,10 @@ void run_command(void) {
         cmd_send();
     } else if (streq(g_line_buffer, "ps")) {
         cmd_ps();
+    } else if (streq(g_line_buffer, "ustacktest")) {
+        cmd_ustacktest("");
+    } else if (starts_with(g_line_buffer, "ustacktest ")) {
+        cmd_ustacktest(g_line_buffer + 11);
     } else if (streq(g_line_buffer, "objs")) {
         cmd_objs();
     } else if (streq(g_line_buffer, "netconns")) {

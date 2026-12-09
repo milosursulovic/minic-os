@@ -12,7 +12,6 @@
 #include "../../../proc/process.h"
 
 // Main-thread stack of every compiled-in GUI app (see spawn_gui_app_index).
-#define GUI_APP_STACK_PAGES 16
 
 #pragma GCC visibility push(hidden)
 extern uint8_t g_terminal_prog_start;
@@ -167,11 +166,9 @@ int spawn_gui_app_index(int app_id) {
         }
     }
     name[n] = '\0';
-    // 512KB between image and stack: the Faza II framework apps (TrueType
-    // widgets, dialogs) outgrow the 128KB the first apps fit in. A 64KB
-    // stack below that top page (a single page overflowed as soon as the
-    // Image Viewer inflated a PNG).
-    int index = spawn_process_with_stack(start, end, load_vaddr, load_vaddr + 0x80000, GUI_APP_STACK_PAGES, false, NULL);
+    // The growable main stack (kernel/mm/ustack/ustack.h): up to 8MB, and
+    // nothing limits how big the image is.
+    int index = spawn_process_with_stack(start, end, load_vaddr, SPAWN_STACK_GROWABLE, 0, false, NULL);
     process_set_name(index, name);
     return index;
 }

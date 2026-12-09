@@ -114,6 +114,7 @@ int create_task_with_cr3(void (*entry)(void), uint64_t cr3) {
     t->cr3 = cr3;
     t->ring3_entry_vaddr = 0;
     t->ring3_user_stack_top = 0;
+    t->ustack_slot = -1;
     t->process_index = -1;    // -1, not 0, so it can't look like g_processes[0]
     t->waiting_on = NULL;
     t->kernel_stack_top = stack_top;  // reused as this task's TSS.RSP0 target
