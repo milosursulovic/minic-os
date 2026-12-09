@@ -11,6 +11,7 @@
 #include "../mm/paging/paging.h"
 #include "../sched/task.h"
 #include "../lib/strings.h"
+#include "../audio/audio.h"
 
 #define AP_TRAMPOLINE_BASE 0x8000
 #define AP_STACK_SIZE 16384
@@ -165,12 +166,20 @@ void smp_evict_address_space(uint64_t cr3) {
 
 static void bkl_spin(cpu_state* c) {
     uint32_t ticket = __atomic_fetch_add(&g_bkl_next_ticket, 1, __ATOMIC_ACQ_REL);
+    uint32_t spins = 0;
     while (__atomic_load_n(&g_bkl_now_serving, __ATOMIC_ACQUIRE) != ticket) {
         // Interrupts are off while spinning, so a TLB-sync IPI can't be
         // taken here - answer it by polling, or the CPU holding the lock
         // (waiting for our acknowledgement) would deadlock with us.
         if (__atomic_load_n(&c->sync_pending, __ATOMIC_ACQUIRE)) {
             do_sync(c);
+        }
+        // Nor can the timer tick that feeds the sound card, and the holder
+        // may keep the lock (and its own interrupts off) for a second-long
+        // disk read: feed it from here every so often (~0.1 ms).
+        spins = spins + 1;
+        if ((spins & 0xFFF) == 0) {
+            audio_tick();
         }
         cpu_relax();
     }
@@ -212,12 +221,12 @@ static bool bkl_try_enter(cpu_state* c) {
     return true;
 }
 
-bool smp_timer_tick_entry(void) {
+int bkl_enter_tick(void) {
     uint64_t flags = disable_interrupts();
     cpu_state* c = &g_cpus[cpu_index()];
     if (c->holds_bkl) {
         restore_interrupts(flags);
-        return false;  // interrupted kernel code: the caller's normal path
+        return BKL_TICK_HELD;  // interrupted kernel code
     }
     int current = c->current_task;
     // A quantum ending only matters if yield() would hand the CPU to
@@ -236,8 +245,6 @@ bool smp_timer_tick_entry(void) {
         // turn" (ring3prio's 3:1 ratio drifted past its tolerance). The
         // fields touched belong to the task running here, which nothing
         // else changes while it runs.
-        lapic_eoi();
-        c->timer_ticks = c->timer_ticks + 1;
         if (current >= 0) {
             g_tasks[current].ticks_run = g_tasks[current].ticks_run + 1;
             if (g_tasks[current].quantum_left > 1) {
@@ -245,7 +252,7 @@ bool smp_timer_tick_entry(void) {
             }
         }
         restore_interrupts(flags);
-        return true;
+        return BKL_TICK_SKIPPED;
     }
     if (!c->holds_bkl) {
         // The quantum ends on this tick, another task is waiting for
@@ -258,11 +265,23 @@ bool smp_timer_tick_entry(void) {
     if (current >= 0 && !g_tasks[current].used) {
         yield();  // killed meanwhile - never back into it
     }
-    smp_timer_tick();
-    c = &g_cpus[cpu_index()];
-    c->holds_bkl = false;
-    bkl_release();
     restore_interrupts(flags);
+    return BKL_TICK_TOOK;
+}
+
+bool smp_timer_tick_entry(void) {
+    int entry = bkl_enter_tick();
+    if (entry == BKL_TICK_HELD) {
+        return false;  // the caller's normal path
+    }
+    if (entry == BKL_TICK_SKIPPED) {
+        lapic_eoi();
+        cpu_state* c = &g_cpus[cpu_index()];
+        c->timer_ticks = c->timer_ticks + 1;
+        return true;
+    }
+    smp_timer_tick();
+    bkl_exit(true);
     return true;
 }
 

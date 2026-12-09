@@ -65,6 +65,16 @@ int smp_init(void);
 
 bool bkl_enter(void);
 void bkl_exit(bool took);
+// A timer tick's way in: like bkl_enter(), except that when another CPU
+// holds the lock and the running task's quantum isn't used up, it doesn't
+// wait - it charges the tick to the task and returns BKL_TICK_SKIPPED (the
+// caller then only acknowledges the interrupt). Waiting would hold this
+// CPU's interrupts off for as long as the holder runs, a disk read can
+// take a second, and every tick in between would be lost.
+#define BKL_TICK_HELD 0     // this CPU already held it: bkl_exit(false)
+#define BKL_TICK_TOOK 1     // taken: bkl_exit(true)
+#define BKL_TICK_SKIPPED 2  // not taken, tick charged
+int bkl_enter_tick(void);
 // If another CPU is waiting for the BKL, hand it over and wait for it
 // back. Needs the lock held. yield() calls it; so must any kernel loop
 // that runs long without yielding, or every other CPU's syscalls and

@@ -200,10 +200,19 @@ void vbe_max_mode(uint32_t* width_out, uint32_t* height_out) {
         *height_out = g_fb_height;
         return;
     }
-    vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED | VBE_DISPI_GETCAPS);
-    *width_out = vbe_read_reg(VBE_DISPI_INDEX_XRES);
-    *height_out = vbe_read_reg(VBE_DISPI_INDEX_YRES);
-    vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED);
+    // Asked once: the capabilities never change, and each ENABLE write
+    // makes QEMU rebuild the adapter's memory mapping (tens of ms, with
+    // the timer interrupt held off - display_info is polled).
+    static uint32_t max_w;
+    static uint32_t max_h;
+    if (max_w == 0) {
+        vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED | VBE_DISPI_GETCAPS);
+        max_w = vbe_read_reg(VBE_DISPI_INDEX_XRES);
+        max_h = vbe_read_reg(VBE_DISPI_INDEX_YRES);
+        vbe_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED);
+    }
+    *width_out = max_w;
+    *height_out = max_h;
 }
 
 bool vbe_set_mode(uint32_t width, uint32_t height) {

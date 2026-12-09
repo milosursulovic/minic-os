@@ -22,6 +22,10 @@
 #include "../smp/lapic.h"
 
 uint64_t g_tick_count;
+// PIT ticks that found the big kernel lock busy and were only charged
+// (bkl_enter_tick()); the next tick that takes the lock counts them, so
+// g_tick_count still never changes under a lock holder's feet.
+static uint64_t g_pit_ticks_missed;
 
 // Scancode set 1 sends an extended key (arrows, etc) as two separate IRQ1
 // bytes: a 0xE0 prefix, then the actual code. Set on the prefix byte,
@@ -82,8 +86,10 @@ static void interrupt_handler_locked(uint64_t vector, uint64_t error_code, uint6
         return;
     }
     if (vector == 32) {
-        g_tick_count = g_tick_count + 1;
-        if (g_tick_count % 100 == 0) {
+        uint64_t before = g_tick_count;
+        g_tick_count = g_tick_count + 1 + g_pit_ticks_missed;
+        g_pit_ticks_missed = 0;
+        if (g_tick_count / 100 != before / 100) {
             serial_putc('.');  // one dot per ~1s at 100Hz, proves the timer keeps firing
         }
 
@@ -609,10 +615,20 @@ void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip,
         return;
     }
     if (vector == 32) {
-        // Keep the sound card's ring fed before waiting on the big kernel
-        // lock: another CPU can hold it far longer than the mixer's lead
-        // (kernel/audio/audio.c has its own lock for this).
+        // The sound card's ring is fed outside the big kernel lock (the
+        // mixer has its own), and a busy lock doesn't hold this CPU's
+        // interrupts off: another CPU can keep it far longer than the
+        // mixer's lead.
         audio_tick();
+        int entry = bkl_enter_tick();
+        if (entry == BKL_TICK_SKIPPED) {
+            g_pit_ticks_missed = g_pit_ticks_missed + 1;
+            outb(0x20, 0x20);
+            return;
+        }
+        interrupt_handler_locked(vector, error_code, saved_rip, saved_cs);
+        bkl_exit(entry == BKL_TICK_TOOK);
+        return;
     }
     bool took = bkl_enter();
     interrupt_handler_locked(vector, error_code, saved_rip, saved_cs);
