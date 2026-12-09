@@ -1,4 +1,5 @@
 #include "net_request.h"
+#include "../user_ptr.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/net_request/net_request.h"
@@ -77,6 +78,10 @@ bool syscall_net_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, ui
             *result = (uint64_t) -1;
             return true;
         }
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         char* hostname = (char*) a1;
         int slot = alloc_net_dns_request(hostname);
         if (slot < 0) {
@@ -126,7 +131,7 @@ bool syscall_net_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, ui
         }
         net_ping_request_wait(slot);
         bool ok = g_net_ping_requests[slot].ok;
-        if (ok) {
+        if (ok && user_ptr(a2)) {
             uint8_t* ip_out = (uint8_t*) a2;
             int i = 0;
             while (i < 4) {
@@ -154,6 +159,10 @@ bool syscall_net_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, ui
         target_ip[1] = (uint8_t) (packed_ip >> 16);
         target_ip[2] = (uint8_t) (packed_ip >> 8);
         target_ip[3] = (uint8_t) packed_ip;
+        if (!user_buf(a2, a3)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         char* payload = (char*) a2;
         uint16_t payload_len = (uint16_t) a3;
         int slot = alloc_net_tcp_request(&target_ip[0], target_port, payload, payload_len);
@@ -203,7 +212,7 @@ bool syscall_net_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, ui
         uint32_t response_len = g_net_tcp_requests[slot].response_len;
         if (response_len > 0) {
             uint8_t* buf = (uint8_t*) a2;
-            uint32_t max_len = (uint32_t) a3;
+            uint32_t max_len = user_ptr(a2) ? (uint32_t) a3 : 0;  // a bad buffer gets nothing; the request still completes
             uint32_t n = response_len;
             if (n > max_len) {
                 n = max_len;

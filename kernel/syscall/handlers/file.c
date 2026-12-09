@@ -1,4 +1,5 @@
 #include "file.h"
+#include "../user_ptr.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/file/file.h"
@@ -8,6 +9,10 @@ bool syscall_file(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
     if (num == 44) {
         int caller_process = g_tasks[g_current_task].process_index;
         if (caller_process < 0) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        if (!user_ptr(a1)) {
             *result = (uint64_t) -1;
             return true;
         }
@@ -70,6 +75,10 @@ bool syscall_file(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
             return true;
         }
         int slot = g_objects[obj_index].data_index;
+        if (!user_buf(a2, a3)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         uint8_t* buf = (uint8_t*) a2;
         int n = file_object_read(slot, buf, (uint32_t) a3);
         *result = (uint64_t) n;
@@ -100,6 +109,10 @@ bool syscall_file(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
             return true;
         }
         int slot = g_objects[obj_index].data_index;
+        if (!user_buf(a2, a3)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         uint8_t* data = (uint8_t*) a2;
         int n = file_object_write(slot, data, (uint32_t) a3);
         *result = (uint64_t) n;

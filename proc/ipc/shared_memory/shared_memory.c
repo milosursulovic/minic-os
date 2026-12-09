@@ -61,6 +61,9 @@ int alloc_shared_memory(uint32_t size) {
 
 bool shared_memory_map(int index, uint64_t cr3, uint64_t vaddr) {
     shared_region* r = &g_shared_regions[index];
+    if (!user_pages_ok(vaddr, (uint64_t) r->page_count * 4096)) {
+        return false;  // vaddr comes straight from a process
+    }
     uint32_t p = 0;
     while (p < r->page_count) {
         if (!map_page_in(cr3, vaddr + (uint64_t) p * 4096, (uint64_t) r->frames[p], 0x06)) {

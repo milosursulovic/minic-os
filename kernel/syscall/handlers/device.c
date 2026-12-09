@@ -1,4 +1,5 @@
 #include "device.h"
+#include "../user_ptr.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../drivers/device_manager/device_manager.h"
@@ -19,7 +20,18 @@ typedef struct __attribute__((packed)) {
 bool syscall_device(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     (void) a3;
     if (num == 64) {
-        device_list_args* args = (device_list_args*) a1;
+        if (!user_ptr(a1)) {
+            *result = 0;
+            return true;
+        }
+        // Copied once: another thread can't swap a pointer after its check.
+        device_list_args args_copy = *(device_list_args*) a1;
+        device_list_args* args = &args_copy;
+        if (!user_ptr((uint64_t) args->name_out) || !user_ptr((uint64_t) args->category_out)
+            || !user_ptr((uint64_t) args->info_out)) {
+            *result = 0;
+            return true;
+        }
         bool ok = device_manager_get(args->index, args->name_out, args->category_out, args->info_out);
         *result = (uint64_t) ok;
         return true;
@@ -80,7 +92,18 @@ bool syscall_device(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             return true;
         }
         int index = g_objects[obj_index].data_index;
-        device_query_args* args = (device_query_args*) a2;
+        if (!user_ptr(a2)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        // Copied once: another thread can't swap a pointer after its check.
+        device_query_args args_copy = *(device_query_args*) a2;
+        device_query_args* args = &args_copy;
+        if (!user_ptr((uint64_t) args->name_out) || !user_ptr((uint64_t) args->category_out)
+            || !user_ptr((uint64_t) args->info_out)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         bool ok = device_manager_get(index, args->name_out, args->category_out, args->info_out);
         *result = ok ? 0 : (uint64_t) -1;
         return true;

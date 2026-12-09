@@ -1,4 +1,5 @@
-// CR0.WP, checked from ring3. Spawned by the shell's `wptest [ro|np|dp]`;
+// CR0.WP and syscall pointer checks, from ring3. Spawned by the shell's
+// `wptest [ro|np|dp|kp]`;
 // WP_MODE in its environment picks the case:
 //   (none)  after fork, a syscall filling a buffer in a page the child
 //           still shares copy-on-write with its parent must give the
@@ -8,6 +9,7 @@
 //           this process is killed
 //   np      the same with an unmapped user address
 //   dp      a syscall reading an unmapped string runs to its end first
+//   kp      kernel addresses handed to syscalls are refused
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -53,6 +55,22 @@ void _start(void) {
         gt_debug_print("wp: random into it refused=0x", !gt_random((void*) base, 16));
         gt_process_info_at(slot, (gt_process_info*) base);
         gt_debug_print("wp: BUG - survived a syscall writing a read-only page", 0);
+        gt_syscall(12, 0, 0, 0);
+    }
+    if (mode[0] == 'k') {
+        // Kernel addresses handed to syscalls: refused, nothing read or
+        // written there, the process lives on.
+        uint8_t* kernel = (uint8_t*) 0x200000;
+        gt_debug_print("wp: info into kernel refused=0x", gt_process_info_at(slot, (gt_process_info*) kernel) == -1);
+        gt_debug_print("wp: random into kernel refused=0x", !gt_random(kernel, 16));
+        gt_debug_print("wp: print kernel string refused=0x", gt_syscall(1, (uint64_t) kernel, 0, 0) == (uint64_t) -1);
+        int shm = gt_shm_create(4096);
+        gt_debug_print("wp: shm map at 2MB refused=0x", !gt_shm_map(shm, 0x200000));
+        gt_debug_print("wp: shm map unaligned refused=0x", !gt_shm_map(shm, 0x90000010ull));
+        gt_debug_print("wp: shm map in user space ok=0x", gt_shm_map(shm, 0x90000000ull));
+        gt_debug_print("wp: spawn loaded at 2MB refused=0x",
+                       gt_syscall(6, (uint64_t) "/system/testprog.bin", 0x200000, 0x80080000ull) == (uint64_t) -1);
+        gt_debug_print("wp: still alive", 0);
         gt_syscall(12, 0, 0, 0);
     }
     if (mode[0] == 'd') {

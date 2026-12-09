@@ -1,4 +1,5 @@
 #include "vfs.h"
+#include "../user_ptr.h"
 #include "../../fs/vfs/vfs.h"
 #include "../../fs/minifs/minifs.h"
 #include "../../sched/task.h"
@@ -21,6 +22,17 @@ typedef struct __attribute__((packed)) {
 } vfs_stat_args;
 
 bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
+    bool known = num == 4 || num == 5 || num == 37 || num == 38 || num == 39 || num == 50 || num == 51 || num == 97
+                 || num == 98 || num == 158 || num == 159;
+    if (!known) {
+        return false;
+    }
+    // a1 is a pointer for every one of them - a path or an args struct.
+    bool bool_result = num == 37 || num == 38 || num == 39 || num == 159;
+    if (!user_ptr(a1) || ((num == 4 || num == 5) && !user_buf(a2, a3))) {
+        *result = bool_result ? 0 : (uint64_t) -1;
+        return true;
+    }
     if (num == 4) {
         int caller_process = g_tasks[g_current_task].process_index;
         uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
@@ -53,7 +65,14 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         // table (system/devices/processes) as the true namespace root,
         // not just a raw MiniFS listing - see kernel/fs/vfs/vfs.c's
         // vfs_list_entry().
-        fs_list_args* args = (fs_list_args*) a1;
+        // Copied once: another thread can't swap a pointer after its check.
+        fs_list_args args_copy = *(fs_list_args*) a1;
+        fs_list_args* args = &args_copy;
+        if (!user_ptr((uint64_t) args->dir_path) || !user_ptr((uint64_t) args->name_out)
+            || !user_ptr((uint64_t) args->size_out) || !user_ptr((uint64_t) args->is_dir_out)) {
+            *result = 0;
+            return true;
+        }
         bool ok = vfs_list_entry(args->dir_path, args->index, args->name_out,
                                   args->size_out, args->is_dir_out);
         *result = (uint64_t) ok;
@@ -88,7 +107,15 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         return true;
     }
     if (num == 97) {
-        vfs_stat_args* args = (vfs_stat_args*) a1;
+        // Copied once: another thread can't swap a pointer after its check.
+        vfs_stat_args args_copy = *(vfs_stat_args*) a1;
+        vfs_stat_args* args = &args_copy;
+        if (!user_ptr((uint64_t) args->path) || !user_ptr((uint64_t) args->size_out)
+            || !user_ptr((uint64_t) args->is_dir_out) || !user_ptr((uint64_t) args->owner_uid_out)
+            || !user_ptr((uint64_t) args->mode_out)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         bool ok = vfs_stat(args->path, args->size_out, args->is_dir_out,
                             args->owner_uid_out, args->mode_out);
         *result = ok ? 0 : (uint64_t) -1;

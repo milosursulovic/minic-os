@@ -1,4 +1,5 @@
 #include "pkg.h"
+#include "../user_ptr.h"
 #include "../../sched/task.h"
 #include "../../pkg/pkg.h"
 #include "../../../proc/process.h"
@@ -36,7 +37,7 @@ static void export_info(const pkg_info* in, pkg_info_out* out) {
 
 // A NUL-terminated name or path from the caller, bounded.
 static bool copy_arg(const char* in, char* out, int max) {
-    if (in == NULL) {
+    if (!user_ptr((uint64_t) in)) {
         return false;
     }
     int i = 0;
@@ -64,7 +65,7 @@ bool syscall_pkg(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         // pkg_list(which: 0 installed / 1 available, index, out) -> 0, or -1 past the end
         pkg_info info;
         bool ok = a1 == 0 ? pkg_installed_at((int) a2, &info) : pkg_available_at((int) a2, &info);
-        if (ok && a3 != 0) {
+        if (ok && user_ptr(a3)) {
             export_info(&info, (pkg_info_out*) a3);
             *result = 0;
         }
@@ -81,7 +82,7 @@ bool syscall_pkg(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         if (g_processes[caller].uid == 0 && copy_arg((const char*) a1, arg, sizeof(arg))) {
             ok = num == 172 ? pkg_install(arg, NULL, &why) : pkg_remove(arg, &why);
         }
-        if (a2 != 0) {
+        if (user_ptr(a2)) {
             copy_field((char*) a2, ok ? "" : why, PKG_WHY_MAX);
         }
         *result = ok ? 0 : (uint64_t) -1;
@@ -97,7 +98,7 @@ bool syscall_pkg(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
     } else if (num == 175) {
         // pkg_icon(name, size, out)
         char name[32];
-        if (copy_arg((const char*) a1, name, sizeof(name)) && a3 != 0
+        if (copy_arg((const char*) a1, name, sizeof(name)) && user_ptr(a3)
             && pkg_icon(name, (uint32_t) a2, (uint32_t*) a3)) {
             *result = 0;
         }

@@ -1,5 +1,6 @@
 #include "aio.h"
 #include "../../sched/task.h"
+#include "../user_ptr.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/aio/aio.h"
 #include "../../../proc/ipc/pipe/pipe.h"
@@ -46,10 +47,12 @@ bool syscall_aio(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
     if (num == 115) {
         // aio_submit(cq_handle, aio_submit_args*) -> 0 / -1
         int cq = object_from_handle(caller_process, (int) a1, OBJ_COMPLETION_QUEUE, RIGHT_SEND);
-        aio_submit_args* args = (aio_submit_args*) a2;
-        if (cq < 0 || args == NULL) {
+        if (cq < 0 || !user_ptr(a2)) {
             return true;
         }
+        // Copied once: another thread can't swap the buffer after its check.
+        aio_submit_args args_copy = *(aio_submit_args*) a2;
+        aio_submit_args* args = &args_copy;
         int target = -1;
         if (args->op == AIO_OP_FILE_READ) {
             target = object_from_handle(caller_process, args->target_handle, OBJ_FILE, RIGHT_READ);
@@ -58,7 +61,7 @@ bool syscall_aio(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         } else if (args->op == AIO_OP_PIPE_READ) {
             target = object_from_handle(caller_process, args->target_handle, OBJ_PIPE, RIGHT_RECEIVE);
         }
-        if (target < 0) {
+        if (target < 0 || !user_buf(args->buf, args->len)) {
             return true;
         }
         int ok = aio_submit(caller_process, cq, (int) args->op, target, args->buf, args->len, args->tag);
@@ -70,7 +73,7 @@ bool syscall_aio(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         // 0 empty (poll only), -1 error (wait: nothing in flight)
         int cq = object_from_handle(caller_process, (int) a1, OBJ_COMPLETION_QUEUE, RIGHT_RECEIVE);
         aio_completion* out = (aio_completion*) a2;
-        if (cq < 0 || out == NULL) {
+        if (cq < 0 || !user_ptr(a2)) {
             return true;
         }
         int r = num == 116 ? cq_poll(caller_process, cq, out) : cq_wait(caller_process, cq, out);
@@ -80,7 +83,7 @@ bool syscall_aio(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
     // 118: pipe_read_wait(pipe_handle, buf, len) - the synchronous form of
     // syscall 54: blocks until the pipe holds at least one byte, then reads.
     int pipe_index = object_from_handle(caller_process, (int) a1, OBJ_PIPE, RIGHT_RECEIVE);
-    if (pipe_index < 0 || a3 == 0) {
+    if (pipe_index < 0 || a3 == 0 || !user_ptr(a2)) {
         return true;
     }
     uint32_t n = 0;

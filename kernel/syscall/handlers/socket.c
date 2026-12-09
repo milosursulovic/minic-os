@@ -1,4 +1,5 @@
 #include "socket.h"
+#include "../user_ptr.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/socket/socket.h"
@@ -72,7 +73,7 @@ typedef struct __attribute__((packed)) {
 bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     if (num == 130) {  // net_config(out): the stack's live addressing (DHCP or fallback)
         net_config_out* out = (net_config_out*) a1;
-        if (out == NULL) {
+        if (!user_ptr(a1)) {
             *result = (uint64_t) -1;
             return true;
         }
@@ -86,7 +87,7 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     }
     if (num == 162) {  // net_info(out): the active interface, its MAC and link state
         net_info_out* out = (net_info_out*) a1;
-        if (out == NULL) {
+        if (!user_ptr(a1)) {
             *result = (uint64_t) -1;
             return true;
         }
@@ -161,10 +162,18 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         return true;
     }
     if (num == 61) {  // send(handle, buf, len)
+        if (!user_buf(a2, a3)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         *result = (uint64_t) (int64_t) socket_send(slot, (const uint8_t*) a2, (uint32_t) a3);
         return true;
     }
     if (num == 62) {  // receive(handle, buf, max_len)
+        if (!user_buf(a2, a3)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         *result = (uint64_t) (int64_t) socket_receive(slot, (uint8_t*) a2, (uint32_t) a3, SOCKET_SYSCALL_TIMEOUT, NULL, NULL);
         return true;
     }
@@ -190,20 +199,25 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         *result = socket_connect(slot, &ip[0], (uint16_t) (a2 & 0xFFFF)) ? 0 : (uint64_t) -1;
         return true;
     }
-    socket_msg* msg = (socket_msg*) a2;
-    if (msg == NULL) {
+    if (!user_ptr(a2)) {
+        return true;
+    }
+    socket_msg* msg = (socket_msg*) a2;  // recvfrom writes the sender back here
+    uint64_t msg_buf = msg->buf;  // read once: another thread can't swap it after its check
+    uint32_t msg_len = msg->len;
+    if (!user_buf(msg_buf, msg_len)) {
         return true;
     }
     if (num == 123) {  // sendto(handle, msg)
         uint8_t ip[4];
         unpack_ip(msg->ip, &ip[0]);
-        *result = (uint64_t) (int64_t) socket_sendto(slot, (const uint8_t*) msg->buf, msg->len, &ip[0], msg->port);
+        *result = (uint64_t) (int64_t) socket_sendto(slot, (const uint8_t*) msg_buf, msg_len, &ip[0], msg->port);
         return true;
     }
     // 124: recvfrom(handle, msg)
     uint8_t src_ip[4] = {0, 0, 0, 0};
     uint16_t src_port = 0;
-    int n = socket_receive(slot, (uint8_t*) msg->buf, msg->len, SOCKET_SYSCALL_TIMEOUT, &src_ip[0], &src_port);
+    int n = socket_receive(slot, (uint8_t*) msg_buf, msg_len, SOCKET_SYSCALL_TIMEOUT, &src_ip[0], &src_port);
     msg->ip = pack_ip(&src_ip[0]);
     msg->port = src_port;
     *result = (uint64_t) (int64_t) n;

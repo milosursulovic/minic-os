@@ -1,4 +1,5 @@
 #include "users.h"
+#include "../user_ptr.h"
 #include "../../security/users/users.h"
 
 typedef struct __attribute__((packed)) {
@@ -10,7 +11,17 @@ bool syscall_users(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t
     (void) a3;
     if (num == 93) {
         uint8_t uid = (uint8_t) a1;
-        user_lookup_args* args = (user_lookup_args*) a2;
+        if (!user_ptr(a2)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        // Copied once: another thread can't swap a pointer after its check.
+        user_lookup_args args_copy = *(user_lookup_args*) a2;
+        user_lookup_args* args = &args_copy;
+        if (!user_ptr((uint64_t) args->name_out) || !user_ptr((uint64_t) args->gid_out)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         user_account account;
         if (!user_lookup_by_uid(uid, &account)) {
             *result = (uint64_t) -1;

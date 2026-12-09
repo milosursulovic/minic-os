@@ -1,4 +1,5 @@
 #include "../../gfx/ttf/ttf.h"
+#include "../user_ptr.h"
 #include "../../gfx/desktop_ipc/desktop_ipc.h"
 #include "../../sched/task.h"
 #include "window.h"
@@ -103,15 +104,19 @@ static bool syscall_desktop_ipc(uint64_t num, uint64_t a1, uint64_t a2, uint64_t
     int caller = g_tasks[g_current_task].process_index;
     *result = (uint64_t) -1;
     if (num == 137) {  // clipboard_set(type, args{buf=data, max=length}) -> new sequence number
-        desktop_read_args* args = (desktop_read_args*) a2;
-        if (args != NULL && clipboard_set((uint32_t) a1, (const uint8_t*) args->buf, args->max, caller)) {
+        desktop_read_args* args = user_ptr(a2) ? (desktop_read_args*) a2 : NULL;  // type/x/y go back here
+        uint64_t dbuf = args != NULL ? args->buf : 0;  // read once: another thread can't swap it after its check
+        uint32_t dmax = args != NULL ? args->max : 0;
+        if (args != NULL && user_buf(dbuf, dmax) && clipboard_set((uint32_t) a1, (const uint8_t*) dbuf, dmax, caller)) {
             *result = clipboard_sequence();
         }
     } else if (num == 138) {  // clipboard_get(args) -> full length
-        desktop_read_args* args = (desktop_read_args*) a1;
-        if (args != NULL) {
+        desktop_read_args* args = user_ptr(a1) ? (desktop_read_args*) a1 : NULL;  // type/x/y go back here
+        uint64_t dbuf = args != NULL ? args->buf : 0;  // read once: another thread can't swap it after its check
+        uint32_t dmax = args != NULL ? args->max : 0;
+        if (args != NULL && user_buf(dbuf, dmax)) {
             uint32_t type = 0;
-            int len = clipboard_get(&type, (uint8_t*) args->buf, args->max);
+            int len = clipboard_get(&type, (uint8_t*) dbuf, dmax);
             if (len >= 0) {
                 args->type = type;
                 *result = (uint64_t) len;
@@ -120,18 +125,22 @@ static bool syscall_desktop_ipc(uint64_t num, uint64_t a1, uint64_t a2, uint64_t
     } else if (num == 139) {
         *result = clipboard_sequence();
     } else if (num == 140) {  // dnd_begin(window, args{buf=data, max=len, type})
-        desktop_read_args* args = (desktop_read_args*) a2;
-        if (args != NULL && caller_owns_window((int) a1)
-            && dnd_begin((int) a1, args->type, (const uint8_t*) args->buf, args->max)) {
+        desktop_read_args* args = user_ptr(a2) ? (desktop_read_args*) a2 : NULL;  // type/x/y go back here
+        uint64_t dbuf = args != NULL ? args->buf : 0;  // read once: another thread can't swap it after its check
+        uint32_t dmax = args != NULL ? args->max : 0;
+        if (args != NULL && user_buf(dbuf, dmax) && caller_owns_window((int) a1)
+            && dnd_begin((int) a1, args->type, (const uint8_t*) dbuf, dmax)) {
             *result = 0;
         }
     } else if (num == 141) {  // dnd_take(window, args) -> length
-        desktop_read_args* args = (desktop_read_args*) a2;
-        if (args != NULL && caller_owns_window((int) a1)) {
+        desktop_read_args* args = user_ptr(a2) ? (desktop_read_args*) a2 : NULL;  // type/x/y go back here
+        uint64_t dbuf = args != NULL ? args->buf : 0;  // read once: another thread can't swap it after its check
+        uint32_t dmax = args != NULL ? args->max : 0;
+        if (args != NULL && user_buf(dbuf, dmax) && caller_owns_window((int) a1)) {
             uint32_t type = 0;
             int32_t x = 0;
             int32_t y = 0;
-            int len = dnd_take((int) a1, &type, (uint8_t*) args->buf, args->max, &x, &y);
+            int len = dnd_take((int) a1, &type, (uint8_t*) dbuf, dmax, &x, &y);
             if (len >= 0) {
                 args->type = type;
                 args->x = x;
@@ -140,13 +149,13 @@ static bool syscall_desktop_ipc(uint64_t num, uint64_t a1, uint64_t a2, uint64_t
             }
         }
     } else if (num == 142) {  // notify_post(title, body) -> id
-        if (a1 != 0 && a2 != 0) {
+        if (user_ptr(a1) && user_ptr(a2)) {
             *result = notify_post((const char*) a1, (const char*) a2, caller);
         }
     } else if (num == 143) {  // notify_next(after_id, out) -> 1 if one was copied
         notification n;
         notification_out* out = (notification_out*) a2;
-        if (out != NULL && notify_next((uint32_t) a1, &n)) {
+        if (user_ptr(a2) && notify_next((uint32_t) a1, &n)) {
             out->id = n.id;
             out->sender_process = n.sender_process;
             int i = 0;
@@ -171,6 +180,10 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     if (num == 26) {
         if (!g_fb_enabled) {
             graphics_init(DEFAULT_SCREEN_WIDTH, DEFAULT_SCREEN_HEIGHT);
+        }
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
         }
         window_create_args* args = (window_create_args*) a1;
         int id = window_create(args->x, args->y, args->width, args->height,
@@ -215,6 +228,10 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         return true;
     }
     if (num == 30) {
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         window_fill_rect_args* args = (window_fill_rect_args*) a1;
         bool ok = window_fill_content_rect(args->id, args->x, args->y, args->width,
                                             args->height, args->color);
@@ -236,8 +253,14 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     }
     if (num == 151) {
         // window_blit(args) - ARGB image into the caller's own window.
-        window_blit_args* args = (window_blit_args*) a1;
-        if (args == NULL || !caller_owns_window((int) args->id)
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        // Copied once: another thread can't swap a pointer after its check.
+        window_blit_args args_copy = *(window_blit_args*) a1;
+        window_blit_args* args = &args_copy;
+        if (!user_ptr((uint64_t) args->pixels) || !caller_owns_window((int) args->id)
             || !window_blit((int) args->id, args->x, args->y, args->width, args->height, args->pixels)) {
             *result = (uint64_t) -1;
             return true;
@@ -268,7 +291,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     }
     if (num == 152) {
         // window_set_icon(id, pixels) - the caller's own window.
-        if (!caller_owns_window((int) a1) || !window_set_icon((int) a1, (const uint32_t*) a2)) {
+        if (!caller_owns_window((int) a1) || !user_ptr(a2) || !window_set_icon((int) a1, (const uint32_t*) a2)) {
             *result = (uint64_t) -1;
             return true;
         }
@@ -288,6 +311,10 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         window* w = &g_windows[id];
         if (!w->used || w->borderless) {
             *result = 0;
+            return true;
+        }
+        if (!user_ptr(a2)) {
+            *result = (uint64_t) -1;
             return true;
         }
         window_info_out* out = (window_info_out*) a2;
@@ -317,7 +344,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     if (num == 155) {
         // icon_get(id, size, out) - size x size ARGB pixels of system icon
         // `id` (kernel/gfx/icons/icons.h) into the caller's buffer.
-        *result = icon_get((int) a1, (uint32_t) a2, (uint32_t*) a3) ? 0 : (uint64_t) -1;
+        *result = user_ptr(a3) && icon_get((int) a1, (uint32_t) a2, (uint32_t*) a3) ? 0 : (uint64_t) -1;
         return true;
     }
     if (num == 149) {
@@ -361,7 +388,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     }
     if (num == 144) {
         // window_set_title(id, utf8) - Faza II point 28. Owner only.
-        if (a2 != 0 && caller_owns_window((int) a1) && window_set_title((int) a1, (const char*) a2)) {
+        if (user_ptr(a2) && caller_owns_window((int) a1) && window_set_title((int) a1, (const char*) a2)) {
             compositor_redraw();
             *result = 0;
         } else {
@@ -384,8 +411,14 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     }
     if (num == 133) {
         // window_draw_text_ttf(args) - Faza II point 20.
-        window_draw_text_ttf_args* args = (window_draw_text_ttf_args*) a1;
-        if (args == NULL || args->text == NULL
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        // Copied once: another thread can't swap a pointer after its check.
+        window_draw_text_ttf_args args_copy = *(window_draw_text_ttf_args*) a1;
+        window_draw_text_ttf_args* args = &args_copy;
+        if (!user_ptr((uint64_t) args->text)
             || !window_draw_text_ttf(args->id, args->x, args->y, args->pixel_size, args->color, args->text)) {
             *result = (uint64_t) -1;
             return true;
@@ -397,7 +430,7 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     if (num == 134) {
         // text_measure(pixel_size, text) -> (line height << 32) | width.
         const char* text = (const char*) a2;
-        if (text == NULL || TTF_SIZE_PIXELS(a1) < 6 || TTF_SIZE_PIXELS(a1) > 200 || TTF_SIZE_FACE(a1) >= TTF_FACE_COUNT) {
+        if (!user_ptr(a2) || TTF_SIZE_PIXELS(a1) < 6 || TTF_SIZE_PIXELS(a1) > 200 || TTF_SIZE_FACE(a1) >= TTF_FACE_COUNT) {
             *result = (uint64_t) -1;
             return true;
         }
@@ -405,7 +438,17 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         return true;
     }
     if (num == 32) {
-        window_draw_text_args* args = (window_draw_text_args*) a1;
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        // Copied once: another thread can't swap a pointer after its check.
+        window_draw_text_args args_copy = *(window_draw_text_args*) a1;
+        window_draw_text_args* args = &args_copy;
+        if (!user_ptr((uint64_t) args->text)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         bool ok = window_draw_text(args->id, args->x, args->y, args->text,
                                     args->fg_color, args->bg_color);
         if (!ok) {
@@ -438,6 +481,10 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     if (num == 34) {
         if (!g_fb_enabled) {
             graphics_init(DEFAULT_SCREEN_WIDTH, DEFAULT_SCREEN_HEIGHT);
+        }
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
         }
         window_create_borderless_args* args = (window_create_borderless_args*) a1;
         int id = window_create_borderless(args->x, args->y, args->width, args->height,
@@ -487,6 +534,10 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = (uint64_t) -1;
             return true;
         }
+        if (!user_buf(a1, a2)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         const char* text = (const char*) a1;
         uint64_t saved_flags;
         __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
@@ -519,6 +570,10 @@ bool syscall_window(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         // Real richer input event (Faza II point 17) - a2 points at the
         // caller's own input_event_t buffer; a1 is the window id, same
         // focus-gating window_pop_key() (syscall 70) already enforces.
+        if (!user_ptr(a2)) {
+            *result = 0;
+            return true;
+        }
         input_event_t* out = (input_event_t*) a2;
         bool ok = window_pop_event((int) a1, out);
         *result = (uint64_t) ok;

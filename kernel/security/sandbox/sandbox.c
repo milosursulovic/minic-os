@@ -4,6 +4,7 @@
 #include "sandbox.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/process.h"
+#include "../../syscall/user_ptr.h"
 
 static uint64_t disable_interrupts(void) {
     uint64_t saved_flags;
@@ -297,9 +298,14 @@ bool sandbox_path_denied(int process_index, uint64_t syscall_num, uint64_t a1) {
         if (hd->used && g_objects[hd->object_index].type == OBJ_SANDBOX) {
             sandbox_policy* p = &g_sandbox_policies[g_objects[hd->object_index].data_index];
             if (p->restrict_paths) {
+                // a1 and the path it leads to come from the process: never
+                // read either outside user space (kernel/syscall/user_ptr.h).
+                if (!user_ptr(a1)) {
+                    return true;
+                }
                 const char* raw = kind == PATH_A1_STRUCT ? *(const char**) a1 : (const char*) a1;
                 char path[SANDBOX_PATH_MAX];
-                if (raw == NULL || !normalized_path(kind, raw, path)) {
+                if (!user_ptr((uint64_t) raw) || !normalized_path(kind, raw, path)) {
                     return true;
                 }
                 bool allowed = false;

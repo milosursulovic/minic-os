@@ -113,6 +113,12 @@ int spawn_process_with_stack(uint8_t* image_start, uint8_t* image_end, uint64_t 
     if (stack_pages == 0 || (uint64_t) (stack_pages - 1) * 4096 > stack_vaddr) {
         return -1;
     }
+    // Both addresses can come straight from a process (syscall 6).
+    uint64_t image_bytes = (uint64_t) image_end - (uint64_t) image_start;
+    uint64_t stack_low = stack_vaddr - (uint64_t) (stack_pages - 1) * 4096;
+    if (!user_pages_ok(load_vaddr, image_bytes) || !user_pages_ok(stack_low, (uint64_t) stack_pages * 4096)) {
+        return -1;
+    }
     int proc_index = -1;
     int p = 0;
     while (p < g_process_count) {
@@ -128,8 +134,6 @@ int spawn_process_with_stack(uint8_t* image_start, uint8_t* image_end, uint64_t 
 
     // The image must end below its lowest stack page - mapping the stack
     // over the image's last pages would silently share them.
-    uint64_t image_bytes = (uint64_t) image_end - (uint64_t) image_start;
-    uint64_t stack_low = stack_vaddr - (uint64_t) (stack_pages - 1) * 4096;
     if (load_vaddr < stack_vaddr + 4096 && stack_low < load_vaddr + ((image_bytes + 4095) & ~((uint64_t) 4095))) {
         return -1;
     }

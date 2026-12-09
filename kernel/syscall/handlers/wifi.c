@@ -1,4 +1,5 @@
 #include "wifi.h"
+#include "../user_ptr.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/wifi_request/wifi_request.h"
@@ -54,7 +55,7 @@ bool syscall_wifi(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
         int slot = g_objects[obj_index].data_index;
         wifi_request_wait(slot);
         wifi_network* out_buf = (wifi_network*) a2;
-        uint32_t max_count = (uint32_t) a3;
+        uint32_t max_count = user_ptr(a2) ? (uint32_t) a3 : 0;  // a bad buffer gets nothing; the request still completes
         int n = g_wifi_requests[slot].scan_count;
         if (n > (int) max_count) {
             n = (int) max_count;
@@ -76,7 +77,15 @@ bool syscall_wifi(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
             *result = (uint64_t) -1;
             return true;
         }
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         const char* ssid = (const char*) a1;
+        if (!user_buf(a2, a3)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         const char* passphrase = (const char*) a2;
         uint32_t passphrase_len = (uint32_t) a3;
         int slot = alloc_wifi_connect_request(ssid, passphrase, passphrase_len);
@@ -128,7 +137,7 @@ bool syscall_wifi(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
     }
     if (num == 105) {
         char* ssid_out = (char*) a1;
-        uint32_t max_len = (uint32_t) a2;
+        uint32_t max_len = user_ptr(a1) ? (uint32_t) a2 : 0;
         if (g_wifi_state == WIFI_STATE_CONNECTED && ssid_out != 0 && max_len > 0) {
             uint32_t i = 0;
             while (i < max_len - 1 && g_wifi_connected_ssid[i] != 0) {

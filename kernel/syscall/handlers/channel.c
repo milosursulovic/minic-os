@@ -1,4 +1,5 @@
 #include "channel.h"
+#include "../user_ptr.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/channel/channel.h"
@@ -119,7 +120,7 @@ bool syscall_channel(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
             return true;
         }
         uint32_t len = (uint32_t) a3;
-        if (len > CHANNEL_MSG_MAX) {
+        if (len > CHANNEL_MSG_MAX || (len != 0 && !user_ptr(a2))) {
             *result = (uint64_t) -1;
             return true;
         }
@@ -156,6 +157,10 @@ bool syscall_channel(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
         }
         int channel_index = g_objects[obj_index].data_index;
         uint32_t max_len = (uint32_t) a3;
+        if (max_len != 0 && !user_ptr(a2)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         uint32_t got = channel_receive_msg(channel_index, (void*) a2, max_len);
         *result = (uint64_t) got;
         return true;

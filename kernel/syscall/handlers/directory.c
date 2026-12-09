@@ -1,4 +1,5 @@
 #include "directory.h"
+#include "../user_ptr.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/directory/directory.h"
@@ -16,6 +17,10 @@ bool syscall_directory(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint
         // alloc_handle shape as syscall 44 (file_object_open).
         int caller_process = g_tasks[g_current_task].process_index;
         if (caller_process < 0) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        if (!user_ptr(a1)) {
             *result = (uint64_t) -1;
             return true;
         }
@@ -66,7 +71,18 @@ bool syscall_directory(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint
             return true;
         }
         int slot = g_objects[obj_index].data_index;
-        directory_read_args* args = (directory_read_args*) a2;
+        if (!user_ptr(a2)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        // Copied once: another thread can't swap a pointer after its check.
+        directory_read_args args_copy = *(directory_read_args*) a2;
+        directory_read_args* args = &args_copy;
+        if (!user_ptr((uint64_t) args->name_out) || !user_ptr((uint64_t) args->size_out)
+            || !user_ptr((uint64_t) args->is_dir_out)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         bool ok = directory_object_read_next(slot, args->name_out, args->size_out, args->is_dir_out);
         *result = ok ? 0 : (uint64_t) -1;
         return true;

@@ -96,6 +96,12 @@ static bool stand_in_user_page(uint64_t fault_addr, uint64_t error_code) {
     if (process_index < 0 || (error_code & 0x10) != 0) {  // 0x10: instruction fetch
         return false;
     }
+    uint64_t page = fault_addr & ~((uint64_t) 0xFFF);
+    if (page >= USER_SPACE_HIGH - 4096) {
+        // Never the top page: a copy running on past it would reach a
+        // non-canonical address - a #GP in the kernel, which halts.
+        return false;
+    }
     uint8_t* frame = (uint8_t*) alloc_frame();
     if (frame == NULL) {
         return false;
@@ -104,7 +110,6 @@ static bool stand_in_user_page(uint64_t fault_addr, uint64_t error_code) {
         frame[i] = 0;
     }
     uint64_t cr3 = g_tasks[g_current_task].cr3;
-    uint64_t page = fault_addr & ~((uint64_t) 0xFFF);
     if ((error_code & 0x1) != 0) {
         release_user_page(cr3, page);  // present but read-only
     }

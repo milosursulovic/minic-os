@@ -1,4 +1,5 @@
 #include "io_request.h"
+#include "../user_ptr.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/io_request/io_request.h"
@@ -7,6 +8,10 @@ bool syscall_io_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uin
     if (num == 16) {
         int caller_process = g_tasks[g_current_task].process_index;
         if (caller_process < 0) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        if (!user_ptr(a1)) {
             *result = (uint64_t) -1;
             return true;
         }
@@ -59,7 +64,7 @@ bool syscall_io_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uin
         }
         io_request_wait(slot);
         uint8_t* buf = (uint8_t*) a2;
-        uint32_t max_len = (uint32_t) a3;
+        uint32_t max_len = user_ptr(a2) ? (uint32_t) a3 : 0;  // a bad buffer gets nothing; the request still completes
         int io_result = g_io_requests[slot].result;
         if (io_result > 0) {
             uint32_t n = (uint32_t) io_result;
@@ -84,7 +89,15 @@ bool syscall_io_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uin
             *result = (uint64_t) -1;
             return true;
         }
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         char* path = (char*) a1;
+        if (!user_buf(a2, a3)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         uint8_t* payload = (uint8_t*) a2;
         uint32_t payload_len = (uint32_t) a3;
         int slot = alloc_io_write_request(path, payload, payload_len);

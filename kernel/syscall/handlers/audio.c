@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "../user_ptr.h"
 #include "../../sched/task.h"
 #include "../../audio/audio.h"
 #include "../../drivers/sound/hda.h"
@@ -78,7 +79,7 @@ bool syscall_audio(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t
     } else if (num == 165) {
         // audio_transfer(handle, buf, len): a stream queues from buf, a
         // recorder fills buf. Returns the byte count.
-        if (a2 == 0) {
+        if (!user_ptr(a2)) {
             return true;
         }
         int stream = resolve(caller, a1, OBJ_AUDIO_STREAM);
@@ -109,7 +110,7 @@ bool syscall_audio(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t
     } else if (num == 167) {
         // audio_info(out)
         audio_info_out* out = (audio_info_out*) a1;
-        if (out == NULL) {
+        if (!user_ptr(a1)) {
             return true;
         }
         out->present = audio_available();

@@ -1,4 +1,5 @@
 #include "process.h"
+#include "../user_ptr.h"
 #include "common.h"
 #include "../../sched/task.h"
 #include "../../../proc/process.h"
@@ -164,7 +165,7 @@ static uint64_t process_kill(uint32_t pid) {
 
 bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     if (num == 146) {
-        *result = process_info((int) a1, (process_info_out*) a2);
+        *result = user_ptr(a2) ? process_info((int) a1, (process_info_out*) a2) : (uint64_t) -1;
         return true;
     }
     if (num == 147) {
@@ -204,6 +205,10 @@ bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
         return true;
     }
     if (num == 6) {
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         char* path = (char*) a1;
         int proc_index = spawn_process_from_path(path, a2, a3, 1);
         if (proc_index < 0) {
@@ -281,6 +286,10 @@ bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
         return true;
     }
     if (num == 14) {
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         char* path = (char*) a1;
         int slot = -1;
         int i = 0;
@@ -402,12 +411,20 @@ bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
     if (num == 108) {
         // env_get(key, out_buf, out_len) -> value length, or -1
         int caller_process = g_tasks[g_current_task].process_index;
+        if (!user_ptr(a1) || !user_buf(a2, a3)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         *result = (uint64_t) (int64_t) env_get(caller_process, (const char*) a1, (char*) a2, (uint32_t) a3);
         return true;
     }
     if (num == 109) {
         // env_set(key, value) -> 0 / -1; value == 0 unsets key
         int caller_process = g_tasks[g_current_task].process_index;
+        if (!user_ptr(a1) || (a2 != 0 && !user_ptr(a2))) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         bool ok = env_set(caller_process, (const char*) a1, (const char*) a2);
         *result = ok ? 0 : (uint64_t) -1;
         return true;
@@ -415,6 +432,10 @@ bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
     if (num == 110) {
         // env_entry(index, out_buf, out_len) -> "KEY=VALUE" length, or -1 past the end
         int caller_process = g_tasks[g_current_task].process_index;
+        if (!user_buf(a2, a3)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         *result = (uint64_t) (int64_t) env_entry(caller_process, (int) a1, (char*) a2, (uint32_t) a3);
         return true;
     }

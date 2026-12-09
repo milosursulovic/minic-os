@@ -1,4 +1,5 @@
 #include "core.h"
+#include "../user_ptr.h"
 #include "../../drivers/io/io.h"
 #include "../../lib/strings.h"
 #include "../../sched/task.h"
@@ -15,6 +16,10 @@
 // own handle table).
 bool syscall_core(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     if (num == 1) {
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         char* s = (char*) a1;
         serial_print(s);
         vga_print(s);

@@ -14,6 +14,15 @@
 #define USER_SPACE_LOW 0x80000000ULL
 #define USER_SPACE_HIGH 0x0000800000000000ULL
 
+// Page-aligned [vaddr, vaddr + bytes) lies wholly in user space - required
+// before mapping anything at an address a process chose: below
+// USER_SPACE_LOW the page tables are the kernel's own, shared by every
+// address space (2MB identity pages a 4KB mapping would corrupt).
+static inline bool user_pages_ok(uint64_t vaddr, uint64_t bytes) {
+    return (vaddr & 0xFFF) == 0 && vaddr >= USER_SPACE_LOW && vaddr < USER_SPACE_HIGH
+        && bytes <= USER_SPACE_HIGH - vaddr;
+}
+
 extern uint64_t g_pml4_phys;
 
 void read_pml4(void);

@@ -1,4 +1,5 @@
 #include "system.h"
+#include "../user_ptr.h"
 #include "common.h"
 #include "../../isr/isr.h"
 #include "../../drivers/io/io.h"
@@ -181,7 +182,17 @@ bool syscall_system(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         return true;
     }
     if (num == 36) {
-        term_read_args* args = (term_read_args*) a1;
+        if (!user_ptr(a1)) {
+            *result = 0;
+            return true;
+        }
+        // Copied once: another thread can't swap the buffer after its check.
+        term_read_args args_copy = *(term_read_args*) a1;
+        term_read_args* args = &args_copy;
+        if (!user_buf((uint64_t) args->out_buf, args->max_len)) {
+            *result = 0;
+            return true;
+        }
         uint64_t since_pos = args->since_pos;
         // Caller fell behind further than the buffer holds - clamp to the
         // oldest byte still available. A caller that was already behind
@@ -203,7 +214,18 @@ bool syscall_system(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         return true;
     }
     if (num == 40) {
-        sys_info_args* args = (sys_info_args*) a1;
+        if (!user_ptr(a1)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
+        // Copied once: another thread can't swap a pointer after its check.
+        sys_info_args args_copy = *(sys_info_args*) a1;
+        sys_info_args* args = &args_copy;
+        if (!user_ptr((uint64_t) args->total_frames_out) || !user_ptr((uint64_t) args->free_frames_out)
+            || !user_ptr((uint64_t) args->disk_file_count_out)) {
+            *result = (uint64_t) -1;
+            return true;
+        }
         *args->total_frames_out = g_ram_frames;
         *args->free_frames_out = g_free_frame_count;
         uint32_t file_count;
