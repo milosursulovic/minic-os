@@ -21,6 +21,8 @@ extern uint8_t g_ustack_test_prog_start;
 extern uint8_t g_ustack_test_prog_end;
 extern uint8_t g_fpu_test_prog_start;
 extern uint8_t g_fpu_test_prog_end;
+extern uint8_t g_rng_test_prog_start;
+extern uint8_t g_rng_test_prog_end;
 #pragma GCC visibility pop
 
 void cmd_tasks(void) {
@@ -298,4 +300,8 @@ void cmd_ustacktest(const char* mode) {
 
 void cmd_fputest(const char* mode) {
     run_test_program(&g_fpu_test_prog_start, &g_fpu_test_prog_end, "fputest", "FPU_MODE", mode);
+}
+
+void cmd_rngtest(void) {
+    run_test_program(&g_rng_test_prog_start, &g_rng_test_prog_end, "rngtest", "RNG_MODE", "");
 }

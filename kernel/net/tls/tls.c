@@ -27,7 +27,7 @@
 #include "../../security/aes/aes.h"
 #include "../../security/x509/x509.h"
 #include "../../security/hash/hmac_sha256.h"
-#include "../../lib/rand.h"
+#include "../../security/random/random.h"
 #include "../../isr/isr.h"
 #include "../../sched/task.h"
 
@@ -67,25 +67,16 @@ static bool bytes_equal(const uint8_t* a, const uint8_t* b, int len) {
     return true;
 }
 
+// Kernel CSPRNG (kernel/security/random/) - TLS randoms, IVs, the
+// pre-master secret and PKCS#1 padding all need unpredictable bytes.
 static uint8_t random_byte(void) {
-    static uint32_t cache = 0;
-    static int cache_bytes_left = 0;
-    if (cache_bytes_left == 0) {
-        cache = rand_next();
-        cache_bytes_left = 4;
-    }
-    uint8_t b = (uint8_t) (cache & 0xFF);
-    cache = cache >> 8;
-    cache_bytes_left = cache_bytes_left - 1;
+    uint8_t b;
+    random_bytes(&b, 1);
     return b;
 }
 
 static void fill_random(uint8_t* out, int len) {
-    int i = 0;
-    while (i < len) {
-        out[i] = random_byte();
-        i = i + 1;
-    }
+    random_bytes(out, (uint64_t) len);
 }
 
 static void sha256_ctx_copy(sha256_ctx* dst, const sha256_ctx* src) {

@@ -23,7 +23,7 @@
 #include "../../security/hash/pbkdf2_sha1.h"
 #include "../../security/aes/aes.h"
 #include "../../security/aes/aes_keywrap.h"
-#include "../../lib/rand.h"
+#include "../../security/random/random.h"
 
 #define EAPOL_FIXED_LEN 99
 
@@ -229,15 +229,7 @@ wpa2_status rtw89_wpa2_handshake(const wifi_network* net, const uint8_t bssid[6]
     uint64_t replay1 = read_u64be(&buf[9]);
 
     uint8_t snonce[32];
-    uint32_t i = 0;
-    while (i < 32) {
-        uint32_t r = rand_next();
-        snonce[i] = (uint8_t) r;
-        snonce[i + 1] = (uint8_t) (r >> 8);
-        snonce[i + 2] = (uint8_t) (r >> 16);
-        snonce[i + 3] = (uint8_t) (r >> 24);
-        i = i + 4;
-    }
+    random_bytes(snonce, sizeof(snonce));
 
     uint8_t ptk[WPA2_PTK_LEN];
     wpa2_derive_ptk(passphrase, passphrase_len, net->ssid, net->ssid_len, bssid, our_mac, anonce,
@@ -266,7 +258,7 @@ wpa2_status rtw89_wpa2_handshake(const wifi_network* net, const uint8_t bssid[6]
     bytes_copy(received_mic, &buf[81], 16);
     uint8_t calc_mic[16];
     compute_mic(kck, buf, len, calc_mic);
-    i = 0;
+    uint32_t i = 0;
     while (i < 16) {
         if (received_mic[i] != calc_mic[i]) {
             return WPA2_HANDSHAKE_MIC_FAIL;

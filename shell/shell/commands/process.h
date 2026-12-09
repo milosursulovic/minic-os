@@ -15,5 +15,6 @@ void cmd_spawnm(void);
 void cmd_users(void);
 void cmd_ustacktest(const char* mode);
 void cmd_fputest(const char* mode);
+void cmd_rngtest(void);
 
 #pragma GCC visibility pop

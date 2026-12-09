@@ -163,3 +163,41 @@ void cmd_launch(const char* arg) {
     out_hex("launch: process=", (uint64_t) (int64_t) process);
     out("\n");
 }
+
+#include "../../../kernel/security/random/random.h"
+
+// `rngdump <kb>`: that many KB from the kernel CSPRNG, hex to the serial
+// port only (64 hex digits per "RNG " line) - for statistics on the host.
+// Also reports which hardware sources the CPU offers.
+void cmd_rngdump(const char* arg) {
+    uint32_t kb = 0;
+    while (*arg >= '0' && *arg <= '9') {
+        kb = kb * 10 + (uint32_t) (*arg - '0');
+        arg++;
+    }
+    if (kb == 0 || kb > 4096) {
+        out("usage: rngdump <kb, 1-4096>\n");
+        return;
+    }
+    out_hex("rngdump: rdrand=", random_has_rdrand());
+    out_hex(" rdseed=", random_has_rdseed());
+    out("\n");
+    static const char digits[] = "0123456789abcdef";
+    char line[4 + 64 + 2];
+    line[0] = 'R';
+    line[1] = 'N';
+    line[2] = 'G';
+    line[3] = ' ';
+    line[68] = '\n';
+    line[69] = '\0';
+    for (uint32_t n = 0; n < kb * 32; n++) {
+        uint8_t bytes[32];
+        random_bytes(bytes, sizeof(bytes));
+        for (int i = 0; i < 32; i++) {
+            line[4 + 2 * i] = digits[bytes[i] >> 4];
+            line[5 + 2 * i] = digits[bytes[i] & 15];
+        }
+        serial_print(line);
+    }
+    out("rngdump: done\n");
+}

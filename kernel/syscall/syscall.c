@@ -34,6 +34,7 @@
 #include "handlers/service_port.h"
 #include "handlers/audio.h"
 #include "handlers/pkg.h"
+#include "handlers/random.h"
 
 static uint64_t syscall_dispatch_locked(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3) {
     // Faza I point 14, item 17: a sandboxed process (holding an
@@ -71,6 +72,7 @@ static uint64_t syscall_dispatch_locked(uint64_t num, uint64_t a1, uint64_t a2, 
     if (syscall_service_port(num, a1, a2, a3, &result)) return result;
     if (syscall_audio(num, a1, a2, a3, &result)) return result;
     if (syscall_pkg(num, a1, a2, a3, &result)) return result;
+    if (syscall_random(num, a1, a2, a3, &result)) return result;
     return (uint64_t) -1;  // unknown syscall
 }
 

@@ -21,6 +21,7 @@
 #include "../smp/smp.h"
 #include "../smp/lapic.h"
 #include "../mm/ustack/ustack.h"
+#include "../security/random/random.h"
 
 uint64_t g_tick_count;
 // PIT ticks that found the big kernel lock busy and were only charged
@@ -617,6 +618,9 @@ void console_type_char(char c) {
 }
 
 void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
+    // Every interrupt's arrival time (and where it landed) feeds the
+    // CSPRNG's entropy pool - lock-free, safe before the kernel lock.
+    random_add_event((vector << 56) ^ saved_rip);
     cpu_state* c = &g_cpus[cpu_index()];
     if (c->halted) {
         // This interrupt woke cpu_idle_halt()'s hlt. A timer tick that

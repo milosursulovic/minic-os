@@ -20,6 +20,7 @@
 #include "gui_toolkit/device.h"
 #include "gui_toolkit/service.h"
 #include "gui_toolkit/thread.h"
+#include "gui_toolkit/random.h"
 #include "gui_toolkit/memory.h"
 #include "gui_toolkit/aio.h"
 #include "gui_toolkit/sync.h"

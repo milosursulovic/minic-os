@@ -10,6 +10,7 @@
 // routing, not ARP, decides the link-layer next hop.
 
 #include "tcp.h"
+#include "../../lib/rand.h"
 #include "../ip/ip.h"
 #include "../arp/arp.h"
 #include "../netdev/netdev.h"
@@ -260,8 +261,9 @@ static bool tcp_fetch_conn(uint16_t local_port, uint8_t* target_ip, uint16_t tar
         return false;
     }
 
-    // Tick-derived, not cryptographically random - fine, nothing here needs that.
-    uint32_t my_seq = 0x10000 + (uint32_t) g_tick_count;
+    // Unpredictable (RFC 6528's point): a guessable ISN lets an off-path
+    // host inject segments into the connection.
+    uint32_t my_seq = rand_next();
     uint32_t peer_seq = 0;
 
     uint8_t recv_buf[1500];
@@ -415,7 +417,7 @@ bool tcp_stream_open(uint8_t* ip, uint16_t port, tcp_conn_t* conn) {
     conn->pending_len = 0;
     conn->peer_finished = false;
 
-    uint32_t my_seq = 0x10000 + (uint32_t) g_tick_count;
+    uint32_t my_seq = rand_next();  // unpredictable, as above
     uint8_t recv_buf[1500];
     tcp_segment_info seg;
     if (!tcp_send_reliable(&conn->gateway_mac[0], &conn->target_ip[0], conn->target_port, conn->local_port,
@@ -699,7 +701,7 @@ int tcp_accept(int listener_slot, uint64_t timeout_ticks, uint8_t* remote_ip_out
             return -1;
         }
 
-        uint32_t my_seq = 0x20000 + (uint32_t) g_tick_count;
+        uint32_t my_seq = rand_next();  // unpredictable, as above
         uint32_t peer_seq = syn_info.seq + 1;
         if (!tcp_send_segment(&remote_mac[0], &remote_ip[0], remote_port, local_port, my_seq, peer_seq,
                                TCP_FLAG_SYN | TCP_FLAG_ACK, NULL, 0)) {

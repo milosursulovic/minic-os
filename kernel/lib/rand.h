@@ -6,15 +6,9 @@
 
 #pragma GCC visibility push(hidden)
 
-// A small, honestly-scoped PRNG - same tone as kernel/net/tcp/tcp.c's own
-// "tick-derived, not cryptographically random - fine, nothing here needs
-// that" precedent. Used for real ASLR (ADDR 4+): defeats a hardcoded-
-// load-address assumption, not a security-grade secrecy requirement.
-
-// xorshift32, lazily seeded once from live boot state (g_tick_count XOR
-// the real CMOS RTC time) so two closely-spaced boots don't reseed
-// identically just because the tick count resets to a similar small
-// value on its own.
+// 32 random bits from the kernel CSPRNG (kernel/security/random/) - used
+// to be a boot-seeded xorshift32, predictable from the boot time alone.
+// For byte buffers (keys, nonces) call random_bytes() directly.
 uint32_t rand_next(void);
 
 // base + a random page-aligned offset within ASLR_SLOTS pages - see
