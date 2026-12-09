@@ -25,8 +25,11 @@
 #define AUDIO_RECORDERS 4
 #define AUDIO_VOLUME_MAX 100
 
-// Called once at boot after the driver; then from the timer interrupt.
+// Called once at boot after the driver.
 void audio_init(void);
+// Keeps the card's ring fed. From the timer interrupt, and from anything
+// that holds interrupts off for long (disk I/O, a CPU spinning for the
+// big kernel lock): cheap when the ring is already full enough.
 void audio_tick(void);
 bool audio_available(void);
 

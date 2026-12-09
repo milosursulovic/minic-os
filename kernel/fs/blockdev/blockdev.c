@@ -18,6 +18,7 @@
 #include "../ata/ata.h"
 #include "../ahci/ahci.h"
 #include "../nvme/nvme.h"
+#include "../../audio/audio.h"
 #include "../../drivers/usb/usb_storage.h"
 #include "../../drivers/pci/pci.h"
 #include "../../drivers/device_manager/device_manager.h"
@@ -98,10 +99,14 @@ void blockdev_init(void) {
     }
 }
 
+// Disk access runs with interrupts off (syscalls enter that way, and the
+// filesystems keep them off), and a whole-file read takes up to a second
+// - far past the sound mixer's lead. Every sector feeds it on the way.
 bool blockdev_read_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
     if (dev >= BLOCKDEV_COUNT || g_backend[dev] == BACKEND_NONE) {
         return false;
     }
+    audio_tick();
     if (g_backend[dev] == BACKEND_NVME) {
         return nvme_read_sector((uint8_t) (dev + 1), lba, buffer);
     }
@@ -118,6 +123,7 @@ bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
     if (dev >= BLOCKDEV_COUNT || g_backend[dev] == BACKEND_NONE) {
         return false;
     }
+    audio_tick();
     if (g_backend[dev] == BACKEND_NVME) {
         return nvme_write_sector((uint8_t) (dev + 1), lba, buffer);
     }
