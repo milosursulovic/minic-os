@@ -20,6 +20,7 @@ void cmd_cryptotest(void);
 void cmd_tlstest(const char* args);
 void cmd_nettest(const char* args);
 void cmd_gfxtest_ring3(void);
+void cmd_apptest(void);
 void cmd_wptest(const char* mode);
 
 #pragma GCC visibility pop

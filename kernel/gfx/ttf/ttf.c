@@ -5,11 +5,26 @@
 #include "ttf.h"
 #include "../../mm/heap/heap.h"
 
-// One outline at a time: kernel text rendering runs from the compositor
-// and the shell, never two glyphs at once on one workspace.
+// One workspace and one glyph cache for the whole kernel - and kernel text
+// is drawn both from task context (the shell, syscalls) and from the
+// timer interrupt (compositor_redraw() paints window titles). So both
+// calls below run with interrupts off, the way the heap guards itself:
+// an interrupt can't start a second render on the workspace, or evict a
+// cache slot, in the middle of the first. One glyph is well under a
+// millisecond.
 static ttf_workspace g_workspace;
 
-bool ttf_render_glyph(const ttf_font* font, uint32_t glyph, uint32_t pixel_size, ttf_bitmap* out) {
+static uint64_t interrupts_off(void) {
+    uint64_t saved_flags;
+    __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
+    return saved_flags;
+}
+
+static void interrupts_restore(uint64_t saved_flags) {
+    __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
+}
+
+static bool render_glyph(const ttf_font* font, uint32_t glyph, uint32_t pixel_size, ttf_bitmap* out) {
     if (!ttf_outline_glyph(font, glyph, pixel_size, &g_workspace, out)) {
         return false;
     }
@@ -33,6 +48,13 @@ bool ttf_render_glyph(const ttf_font* font, uint32_t glyph, uint32_t pixel_size,
     return true;
 }
 
+bool ttf_render_glyph(const ttf_font* font, uint32_t glyph, uint32_t pixel_size, ttf_bitmap* out) {
+    uint64_t flags = interrupts_off();
+    bool ok = render_glyph(font, glyph, pixel_size, out);
+    interrupts_restore(flags);
+    return ok;
+}
+
 #pragma GCC visibility push(hidden)
 extern uint8_t g_font_ttf_start;
 extern uint8_t g_font_ttf_end;
@@ -48,9 +70,13 @@ const ttf_font* ttf_face(uint32_t face) {
         return NULL;
     }
     if (g_font_state[face] == 0) {
-        const uint8_t* start = face == TTF_FACE_MONO ? &g_font_mono_ttf_start : &g_font_ttf_start;
-        const uint8_t* end = face == TTF_FACE_MONO ? &g_font_mono_ttf_end : &g_font_ttf_end;
-        g_font_state[face] = ttf_init(&g_fonts[face], start, (uint32_t) (end - start)) ? 1 : -1;
+        uint64_t flags = interrupts_off();  // parsed once, never twice at the same time
+        if (g_font_state[face] == 0) {
+            const uint8_t* start = face == TTF_FACE_MONO ? &g_font_mono_ttf_start : &g_font_ttf_start;
+            const uint8_t* end = face == TTF_FACE_MONO ? &g_font_mono_ttf_end : &g_font_ttf_end;
+            g_font_state[face] = ttf_init(&g_fonts[face], start, (uint32_t) (end - start)) ? 1 : -1;
+        }
+        interrupts_restore(flags);
     }
     return g_font_state[face] == 1 ? &g_fonts[face] : NULL;
 }
@@ -81,7 +107,7 @@ typedef struct {
 static cache_entry g_cache[GLYPH_CACHE_SLOTS];
 static uint32_t g_cache_next;
 
-const ttf_bitmap* ttf_cached_glyph(uint32_t glyph, uint32_t pixel_size) {
+static const ttf_bitmap* cached_glyph(uint32_t glyph, uint32_t pixel_size) {
     const ttf_font* f = ttf_face(TTF_SIZE_FACE(pixel_size));
     if (f == NULL) {
         return NULL;
@@ -97,11 +123,18 @@ const ttf_bitmap* ttf_cached_glyph(uint32_t glyph, uint32_t pixel_size) {
         kfree(slot->bitmap.coverage);
     }
     slot->used = false;
-    if (!ttf_render_glyph(f, glyph, TTF_SIZE_PIXELS(pixel_size), &slot->bitmap)) {
+    if (!render_glyph(f, glyph, TTF_SIZE_PIXELS(pixel_size), &slot->bitmap)) {
         return NULL;
     }
     slot->glyph = glyph;
     slot->size = pixel_size;
     slot->used = true;
     return &slot->bitmap;
+}
+
+const ttf_bitmap* ttf_cached_glyph(uint32_t glyph, uint32_t pixel_size) {
+    uint64_t flags = interrupts_off();
+    const ttf_bitmap* bm = cached_glyph(glyph, pixel_size);
+    interrupts_restore(flags);
+    return bm;
 }

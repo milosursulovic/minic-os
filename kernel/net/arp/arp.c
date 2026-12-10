@@ -10,6 +10,7 @@
 #include "../core/net_core.h"
 #include "../e1000/e1000.h"  // e1000_init/e1000_init_rings - real e1000-specific bring-up, unrelated to netdev's send/receive/get_mac dispatch (rtw89_init() is WiFi's own, separate init path, kmain.c)
 #include "../ip/ip.h"
+#include "../rtw89/wifi_manager.h"
 #include "../../isr/isr.h"
 #include "../../sched/task.h"
 
@@ -32,8 +33,8 @@ static bool g_arp_nic_ready;
 
 // Lazily brings the NIC up exactly once.
 bool arp_init(void) {
-    if (g_arp_nic_ready) {
-        return true;
+    if (g_arp_nic_ready || g_wifi_state == WIFI_STATE_CONNECTED) {
+        return true;  // a link is up (WiFi needs no e1000)
     }
     if (!e1000_init()) {
         return false;

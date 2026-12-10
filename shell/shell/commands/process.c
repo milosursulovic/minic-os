@@ -32,6 +32,8 @@ extern uint8_t g_net_test_prog_start;
 extern uint8_t g_net_test_prog_end;
 extern uint8_t g_gfx_test_prog_start;
 extern uint8_t g_gfx_test_prog_end;
+extern uint8_t g_app_test_prog_start;
+extern uint8_t g_app_test_prog_end;
 extern uint8_t g_wp_test_prog_start;
 extern uint8_t g_wp_test_prog_end;
 #pragma GCC visibility pop
@@ -344,6 +346,12 @@ void cmd_tlstest(const char* args) {
 // Large downloads and parallel transfers: the longest wait of all.
 void cmd_nettest(const char* args) {
     run_test_program_for(&g_net_test_prog_start, &g_net_test_prog_end, "nettest", "NET_ARGS", args, NULL, 60000);
+}
+
+// The Image Viewer and Archive Manager driven over their ports (they
+// keep running afterwards, like any app opened from the File Manager).
+void cmd_apptest(void) {
+    run_test_program_for(&g_app_test_prog_start, &g_app_test_prog_end, "apptest", "APP_MODE", "", NULL, 6000);
 }
 
 void cmd_gfxtest_ring3(void) {

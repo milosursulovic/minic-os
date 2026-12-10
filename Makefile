@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/demo/net_test/*' -not -path './proc/demo/gfx_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/demo/net_test/*' -not -path './proc/demo/gfx_test/*' -not -path './proc/demo/app_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
 # Shared with ring3 (P8: one source, never a copy): the crypto and TLS
 # libraries (kernel/net/tls/ktls.c's https), inflate, PNG and TrueType
 # (kernel/gfx/png, kernel/gfx/ttf), built a second time through the kernel pipeline - at -O2, since
@@ -228,7 +228,7 @@ $(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
 INFLATE_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/inflate/inflate.o
 PNG_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/png/png_core.o $(INFLATE_LIB_OBJS)
 TTF_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/ttf/ttf.o
-USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test net_test gfx_test
+USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test net_test gfx_test app_test
 
 # The userland crypto library: proc/lib/crypto/ plus the two kernel
 # sources it shares (portable, also built into the host tools).
@@ -242,6 +242,7 @@ TLS_LIB_SRCS := $(wildcard proc/lib/tls/*.c)
 TLS_LIB_OBJS := $(addprefix $(BUILD_DIR)/user/,$(TLS_LIB_SRCS:.c=.o))
 tls_test_EXTRA_OBJS := $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS)
 net_test_EXTRA_OBJS := $(CRYPTO_LIB_OBJS) $(BUILD_DIR)/user/proc/lib/dns/dns.o
+app_test_EXTRA_OBJS := $(PNG_LIB_OBJS)
 gfx_test_EXTRA_OBJS := $(BUILD_DIR)/user/proc/demo/gfx_test/gfx_check.o $(PNG_LIB_OBJS) $(TTF_LIB_OBJS)
 
 define USER_DEMO_RULES
@@ -410,13 +411,14 @@ fat32.img:
 #   16MB, 1K blocks = 2 block groups; big.txt (25000 x 12-byte
 #   "line NNNNNN" lines = 300000 bytes) needs double-indirect blocks.
 #   pictures/ holds the repo's own PNG assets for the Image Viewer, fonts/
-#   the two built-in TrueType faces (ring3 programs render text with them).
+#   the two built-in TrueType faces (ring3 programs render text with them),
+#   test/ the archives `apptest` extracts (tools/app_test/make_samples.py).
 #   certs/roots.der is the TLS root store (Mozilla's web roots, made by
 #   tools/ca_roots/mkroots.py); certs/test-roots.der the test PKI's two
 #   roots (tools/tls_test/mkcerts.sh), loaded only by `tlstest ... test`.
 EXT2_SEED_DIR := $(BUILD_DIR)/ext2_seed
 
-ext2.img: $(wildcard assets/*.png) $(wildcard assets/fonts/*.ttf) $(BUILD_DIR)/repo/index.txt assets/certs/roots.der build/tls_test/roots.der
+ext2.img: $(wildcard assets/*.png) $(wildcard assets/fonts/*.ttf) build/app_samples/zipped.zip $(BUILD_DIR)/repo/index.txt assets/certs/roots.der build/tls_test/roots.der
 	rm -rf $(EXT2_SEED_DIR)
 	@mkdir -p $(EXT2_SEED_DIR)/docs
 	printf 'hello from a real ext2 volume, created by mke2fs' > $(EXT2_SEED_DIR)/hello.txt
@@ -427,6 +429,7 @@ ext2.img: $(wildcard assets/*.png) $(wildcard assets/fonts/*.ttf) $(BUILD_DIR)/r
 	cp assets/wallpaper.png assets/icon.png assets/cursor.png assets/linkedin_banner.png assets/facebook_banner.png $(EXT2_SEED_DIR)/pictures/
 	@mkdir -p $(EXT2_SEED_DIR)/fonts
 	cp assets/fonts/DejaVuSans.ttf assets/fonts/DejaVuSansMono.ttf $(EXT2_SEED_DIR)/fonts/
+	cp -r build/app_samples $(EXT2_SEED_DIR)/test
 	@mkdir -p $(EXT2_SEED_DIR)/repo
 	cp $(BUILD_DIR)/repo/* $(EXT2_SEED_DIR)/repo/
 	@mkdir -p $(EXT2_SEED_DIR)/certs
@@ -565,6 +568,11 @@ GFX_HOST_SRCS := tools/gfx_test/host.c proc/demo/gfx_test/gfx_check.c proc/lib/i
 build/tools/gfx_host_test: $(GFX_HOST_SRCS) proc/demo/gfx_test/gfx_check.h proc/demo/gfx_test/inflate_vectors.h
 	@mkdir -p build/tools
 	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(GFX_HOST_SRCS)
+
+# Python-made archives for `apptest` (the Archive Manager and Image Viewer
+# driven over their ports), carried on ext2 as /ext2/test.
+build/app_samples/zipped.zip: tools/app_test/make_samples.py
+	python3 tools/app_test/make_samples.py
 
 .PHONY: gfxtest-host
 gfxtest-host: build/tools/gfx_host_test

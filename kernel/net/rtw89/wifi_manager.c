@@ -4,6 +4,7 @@
 #include "rtw89.h"
 #include "../../lib/strings.h"
 #include "../core/net_core.h"
+#include "../ip/ip.h"
 
 wifi_state g_wifi_state;
 char g_wifi_connected_ssid[33];
@@ -37,7 +38,7 @@ static int find_cached_network(const char* ssid) {
     return -1;
 }
 
-wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, uint32_t passphrase_len) {
+static wifi_state connect_link(const char* ssid, const char* passphrase, uint32_t passphrase_len) {
     g_wifi_state = WIFI_STATE_CONNECTING;
 
     int idx = find_cached_network(ssid);
@@ -70,7 +71,6 @@ wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, uint32
         }
         g_wifi_connected_ssid[i] = 0;
         g_wifi_state = WIFI_STATE_CONNECTED;
-        net_link_changed();  // another link: every neighbor MAC is new
         return g_wifi_state;
     }
 
@@ -94,8 +94,21 @@ wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, uint32
     }
     g_wifi_connected_ssid[i] = 0;
     g_wifi_state = WIFI_STATE_CONNECTED;
-    net_link_changed();  // another link: every neighbor MAC is new
     return g_wifi_state;
+}
+
+// Traffic follows the link: once WiFi is up every frame goes through it,
+// and if a reconnect fails it falls back to Ethernet. Either way the
+// network on the other side is a different one - forget its neighbors
+// and ask that network's DHCP server for an address, gateway and DNS.
+wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, uint32_t passphrase_len) {
+    bool was_connected = g_wifi_state == WIFI_STATE_CONNECTED;
+    wifi_state state = connect_link(ssid, passphrase, passphrase_len);
+    if (state == WIFI_STATE_CONNECTED || was_connected) {
+        net_link_changed();
+        ip_renew();
+    }
+    return state;
 }
 
 // Real, standard 802.2 LLC/SNAP encapsulation - the fixed spec bytes

@@ -745,11 +745,53 @@ static void on_actual_size(gt_widget* w, void* ctx) {
     set_zoom(ZOOM_ONE);
 }
 
-// "open <path>" from another app; the reply is "ok" or "err".
+// "<width> <height> <FNV-1a 64 of the pixels, hex>" of the open image:
+// lets a test check what was decoded (pixels are 0xAARRGGBB, little-endian
+// in memory - the same bytes png_decode_into() wrote).
+static uint32_t check_reply(char* out, uint32_t cap) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    const uint8_t* p = (const uint8_t*) g_pixels;
+    uint64_t n = g_pixels != NULL ? (uint64_t) g_width * g_height * 4 : 0;
+    for (uint64_t i = 0; i < n; i++) {
+        h ^= p[i];
+        h *= 0x100000001b3ull;
+    }
+    char text[64];
+    uint32_t k = 0;
+    uint32_t dims[2] = {g_width, g_height};
+    for (int d = 0; d < 2; d++) {
+        char digits[12];
+        int nd = 0;
+        uint32_t v = dims[d];
+        do {
+            digits[nd++] = (char) ('0' + v % 10);
+            v /= 10;
+        } while (v != 0);
+        while (nd > 0) {
+            text[k++] = digits[--nd];
+        }
+        text[k++] = ' ';
+    }
+    for (int shift = 60; shift >= 0; shift -= 4) {
+        uint32_t nib = (uint32_t) (h >> shift) & 15;
+        text[k++] = (char) (nib < 10 ? '0' + nib : 'a' + nib - 10);
+    }
+    uint32_t len = k < cap ? k : cap;
+    for (uint32_t i = 0; i < len; i++) {
+        out[i] = text[i];
+    }
+    return len;
+}
+
+// "open <path>" from another app: "ok" or "err". "check": see check_reply.
 static void on_message(gt_app* app, const uint8_t* msg, uint32_t len, int sender_process, uint8_t* reply,
                        uint32_t* reply_len) {
     (void) app;
     (void) sender_process;
+    if (len == 5 && msg[0] == 'c' && msg[1] == 'h' && msg[2] == 'e' && msg[3] == 'c' && msg[4] == 'k') {
+        *reply_len = check_reply((char*) reply, *reply_len);
+        return;
+    }
     bool ok = false;
     if (len > 5 && msg[0] == 'o' && msg[1] == 'p' && msg[2] == 'e' && msg[3] == 'n' && msg[4] == ' ') {
         char path[PATH_MAX_LEN];
