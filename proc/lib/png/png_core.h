@@ -6,13 +6,12 @@
 #pragma GCC visibility push(hidden)
 
 // The allocation-free half of the hand-written PNG decoder: chunk
-// parsing, zlib unwrap (kernel/inflate), scanline defiltering and pixel
+// parsing, zlib unwrap (proc/lib/inflate), scanline defiltering and pixel
 // unpacking into caller-owned buffers. Shared by two very different
-// callers - the kernel (png.c wraps it with kalloc for the built-in
-// cursor/icons/wallpaper) and ring3 apps (proc/apps/image_viewer compiles
-// this file and inflate.c straight into its own image and hands it
-// gt_mem_map'd buffers) - so it assumes neither side's allocator and
-// includes nothing but inflate.h.
+// callers - the kernel (kernel/gfx/png/png.c wraps it with kalloc for the
+// built-in cursor/icons/wallpaper) and ring3 programs (image_viewer links
+// it and hands it gt_mem_map'd buffers) - so it assumes neither side's
+// allocator and includes nothing but inflate.h.
 //
 // Scope: every standard color type at every bit depth the spec allows
 // for it (grayscale 1/2/4/8/16, truecolor 8/16, palette 1/2/4/8,

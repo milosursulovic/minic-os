@@ -5,7 +5,7 @@
 // (gui_toolkit/app.h).
 //
 // The PNG decoder is the kernel's own allocation-free core
-// (kernel/gfx/png/png_core.c + kernel/inflate/inflate.c), compiled
+// (proc/lib/png + proc/lib/inflate), linked
 // straight into this app's image: an untrusted file is parsed here in
 // ring3, never by the kernel on the app's behalf. BMP (uncompressed
 // 24/32-bit) is simple enough to read inline below. Every big buffer -
@@ -22,8 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../../gui_toolkit.h"
-#include "../../../kernel/inflate/inflate.c"
-#include "../../../kernel/gfx/png/png_core.c"
+#include "../../lib/png/png_core.h"
 
 #define WINDOW_W 800
 #define WINDOW_H 580

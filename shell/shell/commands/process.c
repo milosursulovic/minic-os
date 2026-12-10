@@ -30,6 +30,8 @@ extern uint8_t g_tls_test_prog_start;
 extern uint8_t g_tls_test_prog_end;
 extern uint8_t g_net_test_prog_start;
 extern uint8_t g_net_test_prog_end;
+extern uint8_t g_gfx_test_prog_start;
+extern uint8_t g_gfx_test_prog_end;
 extern uint8_t g_wp_test_prog_start;
 extern uint8_t g_wp_test_prog_end;
 #pragma GCC visibility pop
@@ -342,6 +344,10 @@ void cmd_tlstest(const char* args) {
 // Large downloads and parallel transfers: the longest wait of all.
 void cmd_nettest(const char* args) {
     run_test_program_for(&g_net_test_prog_start, &g_net_test_prog_end, "nettest", "NET_ARGS", args, NULL, 60000);
+}
+
+void cmd_gfxtest_ring3(void) {
+    run_test_program_for(&g_gfx_test_prog_start, &g_gfx_test_prog_end, "gfxtest", "GFX_MODE", "", NULL, 6000);
 }
 
 void cmd_wptest(const char* mode) {

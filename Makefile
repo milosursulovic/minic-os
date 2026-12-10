@@ -63,14 +63,17 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/demo/net_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
-# Shared with ring3: the crypto and TLS libraries (kernel/net/tls/ktls.c's
-# https), built a second time through the kernel pipeline - at -O2, since
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/demo/net_test/*' -not -path './proc/demo/gfx_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
+# Shared with ring3 (P8: one source, never a copy): the crypto and TLS
+# libraries (kernel/net/tls/ktls.c's https), inflate, PNG and TrueType
+# (kernel/gfx/png, kernel/gfx/ttf), built a second time through the kernel pipeline - at -O2, since
 # they are pure integer code and -O0 makes a certificate chain check slow
 # - plus runtime.c's memcpy/memset, which gcc calls for their big struct
 # copies.
-KERNEL_SHARED_SRCS := $(wildcard proc/lib/crypto/*.c) $(wildcard proc/lib/tls/*.c)
-C_SRCS += $(KERNEL_SHARED_SRCS) proc/runtime/runtime.c
+KERNEL_SHARED_SRCS := $(wildcard proc/lib/crypto/*.c) $(wildcard proc/lib/tls/*.c) \
+                      $(wildcard proc/lib/inflate/*.c) $(wildcard proc/lib/png/*.c) $(wildcard proc/lib/ttf/*.c)
+# gfx_check.c is shared too: the kernel half of the P8 comparison (shell gfxtest).
+C_SRCS += $(KERNEL_SHARED_SRCS) proc/runtime/runtime.c proc/demo/gfx_test/gfx_check.c
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 $(addprefix $(BUILD_DIR)/,$(KERNEL_SHARED_SRCS:.c=.o)): CFLAGS += -O2
 
@@ -221,7 +224,11 @@ $(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
 # `nettest` (sockets, TCP throughput, parallel connections, DNS).
 # <name>_EXTRA_OBJS adds objects beyond the program's own .c file and the
 # runtime.
-USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test net_test
+# Shared libraries a program links (proc/lib/, the same sources the kernel builds).
+INFLATE_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/inflate/inflate.o
+PNG_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/png/png_core.o $(INFLATE_LIB_OBJS)
+TTF_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/ttf/ttf.o
+USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test net_test gfx_test
 
 # The userland crypto library: proc/lib/crypto/ plus the two kernel
 # sources it shares (portable, also built into the host tools).
@@ -235,6 +242,7 @@ TLS_LIB_SRCS := $(wildcard proc/lib/tls/*.c)
 TLS_LIB_OBJS := $(addprefix $(BUILD_DIR)/user/,$(TLS_LIB_SRCS:.c=.o))
 tls_test_EXTRA_OBJS := $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS)
 net_test_EXTRA_OBJS := $(CRYPTO_LIB_OBJS) $(BUILD_DIR)/user/proc/lib/dns/dns.o
+gfx_test_EXTRA_OBJS := $(BUILD_DIR)/user/proc/demo/gfx_test/gfx_check.o $(PNG_LIB_OBJS) $(TTF_LIB_OBJS)
 
 define USER_DEMO_RULES
 $(BUILD_DIR)/proc/demo/$(1)/$(1).bin: $(BUILD_DIR)/user/proc/demo/$(1)/$(1).o $$($(1)_EXTRA_OBJS) $(USER_RUNTIME_OBJ) proc/ring3.ld
@@ -254,10 +262,12 @@ USER_DEMO_BLOBS := $(foreach d,$(USER_DEMO_NAMES),$(BUILD_DIR)/proc/demo/$(d)/$(
 # desktop_shell is auto-spawned by kmain.c; every other one is launched
 # on demand via syscall 41 (kernel/syscall/handlers/system.c's
 # gui_app_bounds(), desktop_shell.c's MENU dropdown).
+image_viewer_EXTRA_OBJS := $(PNG_LIB_OBJS)
+archive_EXTRA_OBJS := $(INFLATE_LIB_OBJS)
 APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software media_player
 
 define APP_RULES
-$(1)_APP_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/$(1)/*.c))
+$(1)_APP_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/$(1)/*.c)) $$($(1)_EXTRA_OBJS)
 
 $(BUILD_DIR)/proc/apps/$(1)/$(1).bin: $$($(1)_APP_OBJS) $(USER_RUNTIME_OBJ) proc/ring3.ld
 	@mkdir -p $(BUILD_DIR)/proc/apps/$(1)
@@ -399,13 +409,14 @@ fat32.img:
 # and `e2fsck -fn ext2.img` afterwards checks what it wrote.
 #   16MB, 1K blocks = 2 block groups; big.txt (25000 x 12-byte
 #   "line NNNNNN" lines = 300000 bytes) needs double-indirect blocks.
-#   pictures/ holds the repo's own PNG assets for the Image Viewer.
+#   pictures/ holds the repo's own PNG assets for the Image Viewer, fonts/
+#   the two built-in TrueType faces (ring3 programs render text with them).
 #   certs/roots.der is the TLS root store (Mozilla's web roots, made by
 #   tools/ca_roots/mkroots.py); certs/test-roots.der the test PKI's two
 #   roots (tools/tls_test/mkcerts.sh), loaded only by `tlstest ... test`.
 EXT2_SEED_DIR := $(BUILD_DIR)/ext2_seed
 
-ext2.img: $(wildcard assets/*.png) $(BUILD_DIR)/repo/index.txt assets/certs/roots.der build/tls_test/roots.der
+ext2.img: $(wildcard assets/*.png) $(wildcard assets/fonts/*.ttf) $(BUILD_DIR)/repo/index.txt assets/certs/roots.der build/tls_test/roots.der
 	rm -rf $(EXT2_SEED_DIR)
 	@mkdir -p $(EXT2_SEED_DIR)/docs
 	printf 'hello from a real ext2 volume, created by mke2fs' > $(EXT2_SEED_DIR)/hello.txt
@@ -414,6 +425,8 @@ ext2.img: $(wildcard assets/*.png) $(BUILD_DIR)/repo/index.txt assets/certs/root
 	printf 'long name' > $(EXT2_SEED_DIR)/a-rather-long-file-name.txt
 	@mkdir -p $(EXT2_SEED_DIR)/pictures
 	cp assets/wallpaper.png assets/icon.png assets/cursor.png assets/linkedin_banner.png assets/facebook_banner.png $(EXT2_SEED_DIR)/pictures/
+	@mkdir -p $(EXT2_SEED_DIR)/fonts
+	cp assets/fonts/DejaVuSans.ttf assets/fonts/DejaVuSansMono.ttf $(EXT2_SEED_DIR)/fonts/
 	@mkdir -p $(EXT2_SEED_DIR)/repo
 	cp $(BUILD_DIR)/repo/* $(EXT2_SEED_DIR)/repo/
 	@mkdir -p $(EXT2_SEED_DIR)/certs
@@ -540,6 +553,22 @@ build/tools/net_host_test: $(NET_HOST_SRCS) $(wildcard kernel/net/*/*.h)
 .PHONY: nettest-host
 nettest-host: build/tools/net_host_test
 	build/tools/net_host_test
+
+# P8: the shared graphics libraries (proc/lib/inflate, png, ttf) give the
+# same results in the kernel, in ring3 and on the host. gfx_check.c is
+# the one check; `make gfxtest-host` runs it here (ASan/UBSan) and
+# tools/gfx_test/compare.sh diffs it against the kernel's `gfxtest` and
+# the ring3 `gfxtest ring3` in QEMU. The inflate vectors come from Python's
+# zlib (tools/gfx_test/vectors.py).
+GFX_HOST_SRCS := tools/gfx_test/host.c proc/demo/gfx_test/gfx_check.c proc/lib/inflate/inflate.c \
+                 proc/lib/png/png_core.c proc/lib/ttf/ttf.c
+build/tools/gfx_host_test: $(GFX_HOST_SRCS) proc/demo/gfx_test/gfx_check.h proc/demo/gfx_test/inflate_vectors.h
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(GFX_HOST_SRCS)
+
+.PHONY: gfxtest-host
+gfxtest-host: build/tools/gfx_host_test
+	build/tools/gfx_host_test
 
 .PHONY: dnstest-host
 dnstest-host: build/tools/dns_test

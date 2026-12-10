@@ -7,11 +7,10 @@
 #pragma GCC visibility push(hidden)
 
 // Hand-written DEFLATE (RFC 1951) decompressor - the only compression
-// primitive in this kernel. Genuinely generic (no PNG knowledge at all);
-// kernel/gfx/png/png_core.c is its only caller today (in the kernel
-// and, compiled into its own image, in proc/apps/image_viewer), but it lives at this
-// top level, alongside isr/sched/fs/gfx/net, because decompression isn't
-// a graphics concern.
+// primitive in this system. Genuinely generic (no PNG knowledge at all):
+// proc/lib/png/png_core.c uses it in the kernel and in image_viewer, the
+// archive app for zip entries. Shared kernel <-> ring3 source, like the
+// rest of proc/lib/.
 //
 // Decompresses src (src_len bytes of raw DEFLATE-compressed data, e.g. a
 // zlib stream with its 2-byte header/4-byte Adler32 trailer already

@@ -23,6 +23,7 @@
 #include "commands/pkg.h"
 #include "commands/platform.h"
 #include "commands/fonttest.h"
+#include "commands/gfxtest.h"
 #include "commands/hardware.h"
 #include "commands/service.h"
 #include "commands/gui.h"
@@ -156,7 +157,7 @@ bool split_two_args(char* args, char* first_out, char** second_out) {
 // kernel/gfx/cursor_image.h documents for g_cursor_image.pixels). Fixed
 // the same way: assign every pointer at runtime instead (real `lea`/`mov`
 // instructions, which -fPIC handles fine), lazily on first use.
-#define SHELL_COMMAND_COUNT 142
+#define SHELL_COMMAND_COUNT 143
 static const char* g_shell_commands[SHELL_COMMAND_COUNT];
 static bool g_shell_commands_initialized;
 
@@ -253,6 +254,7 @@ static void shell_commands_init(void) {
     g_shell_commands[139] = "tcpdrop";
     g_shell_commands[140] = "dhcplease";
     g_shell_commands[141] = "netstat";
+    g_shell_commands[142] = "gfxtest";
     g_shell_commands_initialized = true;
 }
 
@@ -546,6 +548,10 @@ void run_command(void) {
         cmd_dhcplease("");
     } else if (starts_with(g_line_buffer, "dhcplease ")) {
         cmd_dhcplease(g_line_buffer + 10);
+    } else if (streq(g_line_buffer, "gfxtest")) {
+        cmd_gfxtest("");
+    } else if (starts_with(g_line_buffer, "gfxtest ")) {
+        cmd_gfxtest(g_line_buffer + 8);
     } else if (streq(g_line_buffer, "netstat")) {
         cmd_netstat();
     } else if (streq(g_line_buffer, "disk")) {

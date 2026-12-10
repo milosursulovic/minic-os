@@ -2,7 +2,7 @@
 // buffers this file kalloc's - see png.h for the pixel conventions.
 
 #include "png.h"
-#include "png_core.h"
+#include "../../../proc/lib/png/png_core.h"
 #include "../../mm/heap/heap.h"
 
 // argb: keep the alpha channel (0xAARRGGBB, an opaque image all 0xFF)

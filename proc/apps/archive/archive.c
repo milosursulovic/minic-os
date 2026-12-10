@@ -4,7 +4,7 @@
 // the application framework (gui_toolkit/app.h).
 //
 // Everything is hand-written: reading uses the kernel's own DEFLATE
-// decoder (kernel/inflate/inflate.c, compiled into this app's image, the
+// decoder (proc/lib/inflate, linked into this app - the
 // same way the Image Viewer does), writing this app's compressor
 // (deflate.h - LZ77 plus the fixed Huffman codes; an entry that doesn't
 // shrink is stored instead). Every extracted file's CRC-32 is checked
@@ -26,7 +26,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../../gui_toolkit.h"
-#include "../../../kernel/inflate/inflate.c"
+#include "../../lib/inflate/inflate.h"
 #include "deflate.h"
 
 #define WINDOW_W 680

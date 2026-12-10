@@ -4,7 +4,7 @@
 // hand implemented here (not ported code).
 
 #include "png_core.h"
-#include "../../inflate/inflate.h"
+#include "../inflate/inflate.h"
 
 #define PNG_SIG_LEN 8
 static const uint8_t PNG_SIGNATURE[PNG_SIG_LEN] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};

@@ -6,7 +6,7 @@
 
 // Hand-written SHA-256 (FIPS 180-4) - the published, standard round
 // constants/algorithm, not someone else's code, same category as
-// kernel/inflate/inflate.c's RFC1951 tables or kernel/lib/rand.c's
+// proc/lib/inflate/inflate.c's RFC1951 tables or kernel/lib/rand.c's
 // xorshift32 constants. Streaming API (init/update/final) so a caller
 // never needs a second full copy of whatever it's hashing. Deliberately
 // portable (stdint.h only, no kernel globals/freestanding-only

@@ -5,7 +5,7 @@
 // Hand-written DEFLATE (RFC 1951) compressor for the Archive Manager's
 // ZIP writer: LZ77 over a 32KB window (hash chains on 3-byte prefixes,
 // lazy-free greedy matching) and the spec's fixed Huffman codes, one
-// block. The counterpart of kernel/inflate/inflate.c - every table here
+// block. The counterpart of proc/lib/inflate/inflate.c - every table here
 // (length/distance bases, the fixed code lengths) is an RFC constant.
 //
 // deflate_compress() writes at most dst_cap bytes and returns false if
