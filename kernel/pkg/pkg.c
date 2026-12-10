@@ -295,7 +295,7 @@ bool pkg_remove(const char* name, const char** why) {
 // Reads a whole file - from a repository URL or a VFS path - into a new
 // buffer (kfree it). NULL if it can't.
 static uint8_t* fetch(const char* location, uint32_t max, uint32_t* len_out) {
-    if (!starts_with(location, "http://")) {
+    if (!starts_with(location, "http://") && !starts_with(location, "https://")) {
         return vfs_read_whole(location, max, len_out, 0);
     }
     // Over HTTP the size isn't known up front: room for the biggest allowed.
@@ -449,7 +449,7 @@ bool pkg_available_at(int index, pkg_info* out) {
 
 bool pkg_install(const char* name_or_path, pkg_info* out, const char** why) {
     char location[PKG_FILE_MAX * 2];
-    if (name_or_path[0] == '/' || starts_with(name_or_path, "http://")) {
+    if (name_or_path[0] == '/' || starts_with(name_or_path, "http://") || starts_with(name_or_path, "https://")) {
         copy_text(location, name_or_path, sizeof(location));
     } else {
         if (pkg_refresh_available() < 0) {

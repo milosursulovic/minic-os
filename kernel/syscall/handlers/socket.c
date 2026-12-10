@@ -168,7 +168,7 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         *result = ip_renew() ? 0 : (uint64_t) -1;
         return true;
     }
-    bool ours = (num >= 59 && num <= 63) || (num >= 119 && num <= 124) || num == 177 || num == 178;
+    bool ours = (num >= 59 && num <= 63) || (num >= 119 && num <= 124) || (num >= 177 && num <= 179);
     if (!ours) {
         return false;
     }
@@ -258,6 +258,18 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         uint8_t ip[4];
         unpack_ip((uint32_t) (a2 >> 16), &ip[0]);
         *result = (uint64_t) (int64_t) socket_connect(slot, &ip[0], (uint16_t) (a2 & 0xFFFF));
+        return true;
+    }
+    if (num == 179) {  // connect6(handle, &{addr[16], port}): TCP over IPv6
+        if (!user_buf(a2, 18)) {
+            return true;
+        }
+        uint8_t target[18];
+        for (int i = 0; i < 18; i++) {
+            target[i] = ((const uint8_t*) a2)[i];  // copied once, then used
+        }
+        uint16_t port = (uint16_t) (target[16] | (target[17] << 8));
+        *result = (uint64_t) (int64_t) socket_connect6(slot, target, port);
         return true;
     }
     if (num == 178) {  // set_nonblocking(handle, on)

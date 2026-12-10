@@ -233,6 +233,44 @@ int socket_connect(int socket_slot, uint8_t* ip, uint16_t port) {
     return 0;
 }
 
+int socket_connect6(int socket_slot, const uint8_t* ip6, uint16_t port) {
+    if (!valid_slot(socket_slot) || port == 0) {
+        return -1;
+    }
+    socket_entry* s = &g_sockets[socket_slot];
+    if (s->type != SOCKET_TYPE_STREAM) {
+        return -1;  // UDP over IPv6 is not supported
+    }
+    if (s->state == SOCKET_STATE_CONNECTING) {
+        return socket_connect(socket_slot, NULL, port);  // progress report, same as IPv4
+    }
+    if (s->state != SOCKET_STATE_NEW && s->state != SOCKET_STATE_BOUND) {
+        return -1;
+    }
+    int conn = tcp_connect6(ip6, port);
+    if (conn < 0) {
+        return -1;
+    }
+    s->conn = conn;
+    for (int i = 0; i < 4; i++) {
+        s->peer_ip[i] = 0;
+    }
+    s->peer_port = port;
+    s->state = SOCKET_STATE_CONNECTING;
+    if (s->nonblocking) {
+        return SOCKET_WOULD_BLOCK;
+    }
+    wait_events(socket_slot, SOCKET_POLL_OUT, CONNECT_TIMEOUT);
+    settle_connect(s);
+    if (s->state != SOCKET_STATE_CONNECTED) {
+        tcp_abort(conn);
+        s->conn = -1;
+        s->state = SOCKET_STATE_NEW;
+        return -1;
+    }
+    return 0;
+}
+
 int socket_accept(int socket_slot, uint64_t timeout_ticks, uint8_t* remote_ip_out, uint16_t* remote_port_out) {
     if (!valid_slot(socket_slot) || g_sockets[socket_slot].state != SOCKET_STATE_LISTENING) {
         return -1;

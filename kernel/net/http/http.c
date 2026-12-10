@@ -6,7 +6,7 @@
 
 #include "http.h"
 #include "../tcp/tcp.h"
-#include "../tls/tls.h"
+#include "../tls/ktls.h"
 #include "../dns/dns.h"
 #include "../../lib/strings.h"
 #include "../../isr/isr.h"
@@ -47,7 +47,7 @@ int http_build_request(char* out, int out_capacity, const char* method, const ch
     ok = ok && append_str(out, &p, out_capacity, path);
     ok = ok && append_str(out, &p, out_capacity, " HTTP/1.1\r\nHost: ");
     ok = ok && append_str(out, &p, out_capacity, host);
-    ok = ok && append_str(out, &p, out_capacity, "\r\nConnection: close\r\n\r\n");
+    ok = ok && append_str(out, &p, out_capacity, "\r\nUser-Agent: MiniC-OS\r\nConnection: close\r\n\r\n");
     if (!ok) {
         return -1;
     }
@@ -224,6 +224,11 @@ static uint16_t chunk_room(uint32_t room) {
 }
 
 bool http_fetch(const char* url, uint8_t* response_buf, uint32_t max_len, http_response_t* out) {
+    return http_fetch_with_roots(url, response_buf, max_len, out, false);
+}
+
+bool http_fetch_with_roots(const char* url, uint8_t* response_buf, uint32_t max_len, http_response_t* out,
+                           bool test_roots) {
     bool use_tls;
     const char* rest;
     if (starts_with(url, "https://")) {
@@ -284,23 +289,10 @@ bool http_fetch(const char* url, uint8_t* response_buf, uint32_t max_len, http_r
     bool sent;
 
     if (use_tls) {
-        tls_conn_t conn;
-        if (!tls_connect(ip, port, &conn)) {
-            return false;
-        }
-        sent = tls_send(&conn, (const uint8_t*) request, (uint16_t) request_len);
-        if (sent) {
-            bool peer_open = true;
-            while (peer_open && total_received < max_len) {
-                uint16_t chunk_len;
-                if (!tls_receive(&conn, &response_buf[total_received], chunk_room(max_len - total_received), 3000, &chunk_len)) {
-                    peer_open = false;
-                } else {
-                    total_received = total_received + chunk_len;
-                }
-            }
-        }
-        tls_close(&conn);
+        int n = ktls_fetch(ip, port, host, (const uint8_t*) request, (uint32_t) request_len, response_buf, max_len,
+                           test_roots);
+        sent = n >= 0;
+        total_received = n > 0 ? (uint32_t) n : 0;
     } else {
         tcp_conn_t conn;
         if (!tcp_stream_open(ip, port, &conn)) {

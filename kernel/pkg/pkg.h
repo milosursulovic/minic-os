@@ -16,7 +16,8 @@
 // declares (proc/process.c's spawn_process_from_path()).
 //
 // Repositories: /system/mpkg.cfg lists them, one per line - a folder
-// ("/ext2/repo") or an http:// URL; without the file, /ext2/repo then
+// ("/ext2/repo") or an http:// or https:// URL (https: the certificate is
+// checked against /ext2/certs/roots.der); without the file, /ext2/repo then
 // http://10.0.2.2:8000 (the host, under QEMU's and VirtualBox's NAT). A
 // repository holds the .mapp files plus index.txt, one line each:
 //   <name> <version> <file.mapp> <title>

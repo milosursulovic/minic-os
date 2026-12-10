@@ -102,6 +102,18 @@ static __attribute__((unused)) int gt_socket_connect_start(int handle, uint32_t 
     return (int) (int64_t) gt_syscall(122, (uint64_t) handle, ((uint64_t) ip << 16) | (uint64_t) port, 0);
 }
 
+// TCP over IPv6 (syscall 179): addr is 16 bytes, network order. Same
+// results as gt_socket_connect_start (blocking sockets wait, then 0/-1).
+static __attribute__((unused)) int gt_socket_connect6(int handle, const uint8_t* addr, uint16_t port) {
+    uint8_t target[18];
+    for (int i = 0; i < 16; i++) {
+        target[i] = addr[i];
+    }
+    target[16] = (uint8_t) port;
+    target[17] = (uint8_t) (port >> 8);
+    return (int) (int64_t) gt_syscall(179, (uint64_t) handle, (uint64_t) target, 0);
+}
+
 // Entries ready (revents set), 0 on timeout, -1 on bad arguments. At most
 // 64 entries; timeout in ticks (0 = just check).
 static __attribute__((unused)) int gt_socket_poll(gt_poll_entry* entries, uint32_t count, uint64_t timeout_ticks) {

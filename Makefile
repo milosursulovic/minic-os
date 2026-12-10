@@ -64,7 +64,15 @@ ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s ker
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
 C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/demo/net_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
+# Shared with ring3: the crypto and TLS libraries (kernel/net/tls/ktls.c's
+# https), built a second time through the kernel pipeline - at -O2, since
+# they are pure integer code and -O0 makes a certificate chain check slow
+# - plus runtime.c's memcpy/memset, which gcc calls for their big struct
+# copies.
+KERNEL_SHARED_SRCS := $(wildcard proc/lib/crypto/*.c) $(wildcard proc/lib/tls/*.c)
+C_SRCS += $(KERNEL_SHARED_SRCS) proc/runtime/runtime.c
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
+$(addprefix $(BUILD_DIR)/,$(KERNEL_SHARED_SRCS:.c=.o)): CFLAGS += -O2
 
 .PHONY: all run iso disk clean sign_exec packages
 

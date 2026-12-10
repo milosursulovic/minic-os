@@ -6,6 +6,7 @@
 //                             ticks taken (throughput = bytes / ticks)
 //   par <ip>:<port>/<prefix>  <prefix>1.bin .. <prefix>8.bin at once over
 //                             non-blocking sockets and one poll() loop
+//   get6 <ip6|name> <port> <path>   the same over TCP/IPv6
 //   dns <name>                A and AAAA through the net service
 //   dnsfake <ip>:<port> <n>   proc/lib/dns against tools/dns_test/fake_dns.py
 //   clock                     ticks per 5 RTC seconds (calibrates the above)
@@ -350,6 +351,127 @@ static void cmd_par(const char* target) {
     print_line("par: ticks=0x", "", ticks);
 }
 
+static int hex_value(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// RFC 4291 2.2 text form, with at most one "::". Stops at end or ' '.
+static bool parse_ipv6(const char* s, uint8_t* out) {
+    uint16_t head[8], tail[8];
+    int nh = 0, nt = 0;
+    bool gap = false;
+    if (s[0] == ':' && s[1] == ':') {
+        gap = true;
+        s += 2;
+    }
+    while (*s && *s != ' ') {
+        uint32_t v = 0;
+        int digits = 0;
+        while (hex_value(*s) >= 0 && digits < 4) {
+            v = v * 16 + (uint32_t) hex_value(*s++);
+            digits++;
+        }
+        if (digits == 0 || nh + nt == 8) {
+            return false;
+        }
+        if (gap) {
+            tail[nt++] = (uint16_t) v;
+        } else {
+            head[nh++] = (uint16_t) v;
+        }
+        if (*s == ':') {
+            s++;
+            if (*s == ':') {
+                if (gap) {
+                    return false;
+                }
+                gap = true;
+                s++;
+            } else if (*s == 0 || *s == ' ') {
+                return false;
+            }
+        }
+    }
+    if ((!gap && nh != 8) || (gap && nh + nt > 7)) {
+        return false;
+    }
+    uint16_t words[8];
+    for (int i = 0; i < 8; i++) {
+        words[i] = 0;
+    }
+    for (int i = 0; i < nh; i++) {
+        words[i] = head[i];
+    }
+    for (int i = 0; i < nt; i++) {
+        words[8 - nt + i] = tail[i];
+    }
+    for (int i = 0; i < 8; i++) {
+        out[2 * i] = (uint8_t) (words[i] >> 8);
+        out[2 * i + 1] = (uint8_t) words[i];
+    }
+    return true;
+}
+
+// get6 <ipv6-or-name> <port> <path>: the same download as `get`, over
+// TCP/IPv6 (a name is resolved with AAAA).
+static void cmd_get6(const char* args) {
+    char host[64];
+    size_t i = 0;
+    while (args[i] && args[i] != ' ' && i + 1 < sizeof(host)) {
+        host[i] = args[i];
+        i++;
+    }
+    host[i] = 0;
+    const char* rest = args[i] == ' ' ? args + i + 1 : "";
+    uint32_t port = 0;
+    while (*rest >= '0' && *rest <= '9') {
+        port = port * 10 + (uint32_t) (*rest++ - '0');
+    }
+    const char* path = *rest == ' ' ? rest + 1 : "/";
+    uint8_t addr[16];
+    bool literal = false;
+    for (size_t k = 0; host[k]; k++) {
+        if (host[k] == ':') {
+            literal = true;
+        }
+    }
+    if (!(literal ? parse_ipv6(host, addr) : gt_dns_resolve6(host, addr)) || port == 0 || port > 65535) {
+        print_line("get6: bad address or port", "", 0);
+        return;
+    }
+    uint8_t* buf = (uint8_t*) gt_mem_map(RECV_CHUNK, GT_MEM_READ | GT_MEM_WRITE);
+    static http_progress h;
+    http_init(&h);
+    uint64_t start = gt_get_ticks();
+    int sock = gt_socket_create(GT_SOCKET_STREAM);
+    if (sock < 0 || gt_socket_connect6(sock, addr, (uint16_t) port) != 0) {
+        print_line("get6: connect failed", "", 0);
+        return;
+    }
+    char request[192];
+    join(request, sizeof(request), "GET ", path, " HTTP/1.0\r\nHost: ");
+    size_t n = str_len(request);
+    join(request + n, sizeof(request) - n, host, "\r\nUser-Agent: MiniC-OS nettest\r\n\r\n", NULL);
+    if (gt_socket_send(sock, (const uint8_t*) request, (uint16_t) str_len(request)) <= 0) {
+        print_line("get6: send failed", "", 0);
+        gt_socket_close(sock);
+        return;
+    }
+    for (;;) {
+        int r = gt_socket_receive(sock, buf, RECV_CHUNK);
+        if (r <= 0) {
+            break;
+        }
+        http_feed(&h, buf, (size_t) r);
+    }
+    uint64_t ticks = gt_get_ticks() - start;
+    gt_socket_close(sock);
+    http_report(&h, "get6", ticks);
+}
+
 static char hex_digit(uint8_t v) {
     return (char) (v < 10 ? '0' + v : 'a' + v - 10);
 }
@@ -468,6 +590,8 @@ __attribute__((section(".text.start"))) void _start(void) {
         cmd_dnsfake(args + 8);
     } else if (starts_with(args, "dns ")) {
         cmd_dns(args + 4);
+    } else if (starts_with(args, "get6 ")) {
+        cmd_get6(args + 5);
     } else if (starts_with(args, "par ")) {
         cmd_par(args + 4);
     } else if (starts_with(args, "get ")) {

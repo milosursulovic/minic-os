@@ -12,7 +12,7 @@
 #include "../../../kernel/net/ipv6/ipv6.h"
 #include "../../../kernel/net/ndp/ndp.h"
 #include "../../../kernel/net/icmp6/icmp6.h"
-#include "../../../kernel/net/tls/tls.h"
+#include "../../../kernel/net/tls/ktls.h"
 #include "../../../kernel/net/http/http.h"
 
 void print_mac(uint8_t* mac) {
@@ -80,6 +80,12 @@ void cmd_netconns(void) {
         print_both(" ");
         print_both(tcp_state_name(info.state));
         print_field(" local_port=0x", info.local_port);
+        if (info.family == 6) {
+            print_field(" ipv6 remote_port=0x", info.remote_port);
+            print_field(" rx=0x", info.rx_queued);
+            print_field(" tx=0x", info.tx_queued);
+            continue;
+        }
         print_field(" remote=0x", info.remote_ip[0]);
         print_field(".0x", info.remote_ip[1]);
         print_field(".0x", info.remote_ip[2]);
@@ -436,40 +442,39 @@ void cmd_tcp(void) {
     }
 }
 
-// Real HTTP-over-TLS fetch (kernel/net/http/http.c dispatches to
-// kernel/net/tls/tls.c for an "https://" URL). No argument defaults to a
-// local test server (10.0.2.2:8443 - QEMU SLIRP's own gateway address,
-// which reaches services on the HOST's own loopback, e.g. `openssl
-// s_server -accept 8443 -cipher AES128-SHA256 -tls1_2`) -
-// TLS_RSA_WITH_AES_128_CBC_SHA256 has been dropped by most real internet
-// hosts (no forward secrecy), so a real, independent local peer is this
-// item's own decisive interop proof, same spirit as the TCP server
-// milestone's own "verified with a real external client" precedent.
+// tlsfetch [url] [test]: an https:// GET from the kernel (kernel/net/tls/
+// ktls.h - the same TLS library ring3 uses, certificates validated against
+// /ext2/certs/roots.der). `test` also trusts the test PKI's roots, for a
+// local `openssl s_server` with tools/tls_test/mkcerts.sh's chains.
+static uint8_t g_tlsfetch_buf[65536];
+
 void cmd_tlsfetch(void) {
     char* arg = (g_line_buffer[8] == ' ') ? &g_line_buffer[9] : &g_line_buffer[8];
-    const char* url = (arg[0] != '\0') ? arg : "https://10.0.2.2:8443/";
+    char url[128];
+    int n = 0;
+    while (arg[n] != '\0' && arg[n] != ' ' && n < 127) {
+        url[n] = arg[n];
+        n = n + 1;
+    }
+    url[n] = '\0';
+    bool test_roots = arg[n] == ' ' && streq(&arg[n + 1], "test");
+    const char* target = n > 0 ? url : "https://example.com/";
 
-    uint8_t response[2048];
     http_response_t resp;
     uint64_t start_tick = g_tick_count;
-    bool ok = http_fetch(url, &response[0], (uint32_t) sizeof(response), &resp);
+    bool ok = http_fetch_with_roots(target, g_tlsfetch_buf, (uint32_t) sizeof(g_tlsfetch_buf), &resp, test_roots);
     uint64_t elapsed = g_tick_count - start_tick;
 
-    vga_print("http_fetch_ok=0x");
-    serial_print("http_fetch_ok=0x");
-    print_hex((uint64_t) ok);
-    vga_print(" elapsed_ticks=0x");
-    serial_print(" elapsed_ticks=0x");
-    print_hex(elapsed);
-
+    print_field("http_fetch_ok=0x", (uint64_t) ok);
+    print_field(" elapsed_ticks=0x", elapsed);
     if (ok) {
-        vga_print(" status_code=0x");
-        serial_print(" status_code=0x");
-        print_hex((uint64_t) resp.status_code);
-        vga_print(" body_len=0x");
-        serial_print(" body_len=0x");
-        print_hex((uint64_t) resp.body_len);
+        print_field(" status_code=0x", (uint64_t) resp.status_code);
+        print_field(" body_len=0x", (uint64_t) resp.body_len);
+    } else if (starts_with(target, "https://")) {
+        print_both(" tls: ");
+        print_both(ktls_last_error());
     }
+    print_both("\n");
 }
 
 // Real HTTP server (kernel/net/http.c's http_serve_request()) on top of

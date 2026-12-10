@@ -125,6 +125,7 @@ static void ndp_send_neighbor_solicitation(uint8_t* target_ip6) {
     frame[12] = 0x86;
     frame[13] = 0xDD;
     ipv6_build_header(&frame[14], &g_my_ipv6_link_local[0], &sn_multicast[0], IP_PROTOCOL_ICMPV6, 32);
+    frame[14 + 7] = 255;  // RFC 4861: every NDP message has hop limit 255
     i = 0;
     while (i < 32) {
         frame[54 + i] = icmp6_msg[i];
@@ -230,6 +231,7 @@ static void ndp_send_router_solicitation(void) {
     frame[12] = 0x86;
     frame[13] = 0xDD;
     ipv6_build_header(&frame[14], &g_my_ipv6_link_local[0], &all_routers[0], IP_PROTOCOL_ICMPV6, 16);
+    frame[14 + 7] = 255;  // RFC 4861: every NDP message has hop limit 255
     i = 0;
     while (i < 16) {
         frame[54 + i] = icmp6_msg[i];
@@ -327,4 +329,100 @@ bool ndp_do_slaac(void) {
         attempt = attempt + 1;
     }
     return false;
+}
+
+static bool our_ipv6_address(const uint8_t* ip6) {
+    return ipv6_equals(&g_my_ipv6_link_local[0], (uint8_t*) ip6) ||
+           (g_ipv6_global_valid && ipv6_equals(&g_my_ipv6_global[0], (uint8_t*) ip6));
+}
+
+// RFC 4861 7.2.4: a Neighbor Solicitation for one of our addresses gets a
+// solicited Neighbor Advertisement with our MAC. Without it a peer whose
+// neighbor entry for us expired (or never existed) can't deliver anything.
+bool ndp_answer_solicitation(const uint8_t* frame, uint16_t len) {
+    if (len < 14 + 40 + 24 || frame[12] != 0x86 || frame[13] != 0xDD || frame[14 + 6] != IP_PROTOCOL_ICMPV6) {
+        return false;
+    }
+    const uint8_t* ip = frame + 14;
+    const uint8_t* icmp = ip + 40;
+    uint16_t payload_len = (uint16_t) ((ip[4] << 8) | ip[5]);
+    if (icmp[0] != ICMPV6_TYPE_NS || ip[7] != 255 || payload_len < 24 || 14 + 40 + payload_len > len) {
+        return false;  // RFC 4861 7.1.1: hop limit must be 255
+    }
+    uint8_t target[16];
+    uint8_t source[16];
+    for (int i = 0; i < 16; i++) {
+        target[i] = icmp[8 + i];
+        source[i] = ip[8 + i];
+    }
+    if (!our_ipv6_address(target)) {
+        return false;
+    }
+    uint16_t check = ipv6_upper_layer_checksum(source, (uint8_t*) ip + 24, IP_PROTOCOL_ICMPV6, (uint8_t*) icmp,
+                                               payload_len);
+    if (check != 0) {
+        return true;  // ours, but corrupt: drop it
+    }
+    // From the unspecified address (duplicate address detection): answer
+    // all nodes, not solicited (RFC 4861 7.2.4).
+    bool from_unspecified = true;
+    for (int i = 0; i < 16; i++) {
+        if (source[i] != 0) {
+            from_unspecified = false;
+        }
+    }
+    uint8_t dst[16];
+    uint8_t dst_mac[6];
+    if (from_unspecified) {
+        for (int i = 0; i < 16; i++) {
+            dst[i] = 0;
+        }
+        dst[0] = 0xFF;
+        dst[1] = 0x02;
+        dst[15] = 0x01;
+        ipv6_multicast_mac(dst, dst_mac);
+    } else {
+        for (int i = 0; i < 16; i++) {
+            dst[i] = source[i];
+        }
+        for (int i = 0; i < 6; i++) {
+            dst_mac[i] = frame[6 + i];
+        }
+    }
+    uint8_t mac[6];
+    netdev_get_mac(&mac[0]);
+    uint8_t na[32];
+    na[0] = ICMPV6_TYPE_NA;
+    na[1] = 0;
+    na[2] = 0;
+    na[3] = 0;
+    na[4] = from_unspecified ? 0x20 : 0x60;  // Solicited (unless DAD) + Override
+    na[5] = 0;
+    na[6] = 0;
+    na[7] = 0;
+    for (int i = 0; i < 16; i++) {
+        na[8 + i] = target[i];
+    }
+    na[24] = ICMPV6_OPT_TARGET_LINK_ADDR;
+    na[25] = 1;
+    for (int i = 0; i < 6; i++) {
+        na[26 + i] = mac[i];
+    }
+    uint16_t csum = ipv6_upper_layer_checksum(target, dst, IP_PROTOCOL_ICMPV6, &na[0], 32);
+    na[2] = (uint8_t) (csum >> 8);
+    na[3] = (uint8_t) csum;
+    uint8_t out[14 + 40 + 32];
+    for (int i = 0; i < 6; i++) {
+        out[i] = dst_mac[i];
+        out[6 + i] = mac[i];
+    }
+    out[12] = 0x86;
+    out[13] = 0xDD;
+    ipv6_build_header(&out[14], target, dst, IP_PROTOCOL_ICMPV6, 32);
+    out[14 + 7] = 255;  // RFC 4861: every NDP message has hop limit 255
+    for (int i = 0; i < 32; i++) {
+        out[54 + i] = na[i];
+    }
+    netdev_send(&out[0], sizeof(out));
+    return true;
 }

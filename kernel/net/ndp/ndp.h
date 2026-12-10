@@ -26,5 +26,8 @@ bool ndp_resolve(uint8_t* target_ip6, uint8_t* mac_out);
 // fallback precedent - link-local addressing keeps working regardless.
 // Returns true only if a real global address was obtained.
 bool ndp_do_slaac(void);
+// net_core.c: answers a Neighbor Solicitation for one of our addresses.
+// True if the frame was one (and is consumed).
+bool ndp_answer_solicitation(const uint8_t* frame, uint16_t len);
 
 #pragma GCC visibility pop

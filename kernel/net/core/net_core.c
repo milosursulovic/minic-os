@@ -4,7 +4,10 @@
 #include "../netdev/netdev.h"
 #include "../ip/ip.h"
 #include "../tcp/tcp.h"
+#include "../ndp/ndp.h"
 #include "../../../proc/ipc/socket/socket.h"
+#include "../../sched/task.h"
+#include "../../isr/isr.h"
 
 #define NET_BACKLOG_FRAMES 32
 #define NET_POLL_BATCH 512   // frames per net_poll() before timers get a turn
@@ -20,6 +23,7 @@ static uint32_t g_backlog_head;   // oldest
 static uint32_t g_backlog_count;
 static uint8_t g_rx_frame[NET_FRAME_MAX];
 static bool g_polling;            // net_poll() is not reentrant
+static uint64_t g_last_poll_tick;
 
 static void backlog_push(const uint8_t* frame, uint16_t len) {
     if (g_backlog_count == NET_BACKLOG_FRAMES) {
@@ -61,11 +65,31 @@ static void dispatch(const uint8_t* frame, uint16_t len) {
     if (ipv4 && frame[14 + 9] == 17 && deliver_udp(frame, len)) {
         return;
     }
+    bool ipv6 = len >= 54 && frame[12] == 0x86 && frame[13] == 0xDD && (frame[14] >> 4) == 6;
+    if (ipv6 && frame[14 + 6] == 6) {
+        tcp_input6(frame, len);
+        return;
+    }
+    if (ipv6 && ndp_answer_solicitation(frame, len)) {
+        return;
+    }
     backlog_push(frame, len);
 }
 
+uint64_t net_lock(void) {
+    uint64_t saved_flags;
+    __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(saved_flags) : : "memory");
+    return saved_flags;
+}
+
+void net_unlock(uint64_t saved_flags) {
+    __asm__ volatile("push %0\n\tpopfq" : : "r"(saved_flags) : "memory", "cc");
+}
+
 void net_poll(void) {
+    uint64_t flags = net_lock();
     if (g_polling) {
+        net_unlock(flags);
         return;
     }
     g_polling = true;
@@ -77,7 +101,21 @@ void net_poll(void) {
         dispatch(g_rx_frame, len > NET_FRAME_MAX ? NET_FRAME_MAX : len);
     }
     tcp_after_poll();
+    g_last_poll_tick = g_tick_count;
     g_polling = false;
+    net_unlock(flags);
+}
+
+void net_task_entry(void) {
+    for (;;) {
+        // Only when nobody else is polling: a busy waiter already keeps
+        // every connection serviced, and competing with it for the kernel
+        // lock costs throughput.
+        if (tcp_needs_service() && g_tick_count - g_last_poll_tick >= 2) {
+            net_poll();
+        }
+        sleep_ticks(1);
+    }
 }
 
 uint16_t net_receive_unclaimed(uint8_t* buf, uint16_t max_len) {
@@ -85,16 +123,20 @@ uint16_t net_receive_unclaimed(uint8_t* buf, uint16_t max_len) {
         if (g_backlog_count == 0) {
             net_poll();
         }
+        uint64_t flags = net_lock();
         if (g_backlog_count > 0) {
             backlog_frame* f = &g_backlog[g_backlog_head];
             g_backlog_head = (g_backlog_head + 1) % NET_BACKLOG_FRAMES;
             g_backlog_count--;
-            uint16_t n = f->len < max_len ? f->len : max_len;
+            uint16_t len = f->len;
+            uint16_t n = len < max_len ? len : max_len;
             for (uint16_t i = 0; i < n; i++) {
                 buf[i] = f->data[i];
             }
-            return f->len;
+            net_unlock(flags);
+            return len;
         }
+        net_unlock(flags);
     }
     return 0;
 }

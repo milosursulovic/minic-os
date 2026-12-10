@@ -6,8 +6,8 @@
 #pragma GCC visibility push(hidden)
 
 // Real hand-written HTTP/1.1 request/response layer (RFC 7230) - built on
-// top of kernel/net/tcp/tcp.h's tcp_stream_*/kernel/net/tls/tls.h's tls_*
-// (both share an identical open/send/receive/close shape). Replaces the
+// top of kernel/net/tcp/tcp.h's tcp_stream_* and, for https://,
+// kernel/net/tls/ktls.h (proc/lib/tls with full certificate validation). Replaces the
 // old "hardcoded request string + first 4 response bytes == HTTP" checks
 // shell/shell/commands/net.c's cmd_tcp/cmd_tlsfetch used before this item.
 
@@ -28,7 +28,7 @@ typedef struct {
     int body_len;
 } http_response_t;
 
-// "METHOD path HTTP/1.1\r\nHost: host\r\nConnection: close\r\n\r\n" -
+// "METHOD path HTTP/1.1\r\nHost: host\r\nUser-Agent: MiniC-OS\r\nConnection: close\r\n\r\n" -
 // returns the byte length written, or -1 if out_capacity is too small.
 int http_build_request(char* out, int out_capacity, const char* method, const char* host, const char* path);
 
@@ -50,6 +50,9 @@ const http_header_t* http_find_header(const http_response_t* resp, const char* n
 // the caller-owned scratch buffer `out`'s pointers end up pointing into -
 // it must outlive `out`.
 bool http_fetch(const char* url, uint8_t* response_buf, uint32_t max_len, http_response_t* out);
+// Same; test_roots also trusts the test PKI (tlsfetch ... test) for https.
+bool http_fetch_with_roots(const char* url, uint8_t* response_buf, uint32_t max_len, http_response_t* out,
+                           bool test_roots);
 
 // --- Server side ---
 

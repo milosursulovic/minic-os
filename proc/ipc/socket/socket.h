@@ -69,6 +69,8 @@ void socket_set_nonblocking(int socket_slot, bool on);
 // connect is under way (poll for SOCKET_POLL_OUT), -1 on failure.
 // DGRAM: records the default peer (0).
 int socket_connect(int socket_slot, uint8_t* ip, uint16_t port);
+// The same over IPv6 (STREAM only): ip6 is 16 bytes.
+int socket_connect6(int socket_slot, const uint8_t* ip6, uint16_t port);
 // A NEW socket slot for an accepted connection, -1, or
 // SOCKET_WOULD_BLOCK (non-blocking, none waiting).
 int socket_accept(int socket_slot, uint64_t timeout_ticks, uint8_t* remote_ip_out, uint16_t* remote_port_out);

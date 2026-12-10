@@ -13,6 +13,7 @@
 #include "kernel/drivers/device_manager/device_manager.h"
 #include "kernel/drivers/usb/usbhc.h"
 #include "kernel/net/rtw89/rtw89.h"
+#include "kernel/net/core/net_core.h"
 #include "kernel/drivers/usb/usb_hid.h"
 #include "kernel/mm/frames/frames.h"
 #include "kernel/mm/paging/paging.h"
@@ -166,6 +167,7 @@ void _start(void) {
     create_task(&net_worker_entry);
     create_task(&wifi_worker_entry);
     create_task(&tcp_worker_entry);
+    create_task(&net_task_entry);  // TCP timers and ACKs for connections nobody is waiting on
     create_task(&service_manager_worker_entry);
     // Creation order fixes each channel's index (0, 1) - must stay in this order.
     g_channel_demo = create_channel();

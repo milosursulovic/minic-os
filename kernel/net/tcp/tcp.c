@@ -13,6 +13,8 @@
 #include "../ip/ip.h"
 #include "../arp/arp.h"
 #include "../netdev/netdev.h"
+#include "../ipv6/ipv6.h"
+#include "../ndp/ndp.h"
 #include "../../isr/isr.h"
 #include "../../sched/task.h"
 
@@ -24,7 +26,7 @@
 #define FLAG_PSH 0x08
 #define FLAG_ACK 0x10
 
-#define OUR_MSS 1460
+#define OUR_MSS 1460              // IPv4: 1500 - 20 - 20; IPv6 is 20 less
 #define DEFAULT_PEER_MSS 536
 #define MAX_WINDOW 65535          // no window scaling
 #define INITIAL_CWND_SEGMENTS 10  // RFC 6928
@@ -51,7 +53,9 @@ typedef struct {
     uint8_t error;
     uint32_t accept_order;
 
-    uint8_t remote_ip[4];
+    uint8_t family;         // 4 or 6
+    uint8_t remote_ip[16];  // 4 bytes used for IPv4
+    uint8_t local_ip[16];   // the address of ours this connection uses
     uint16_t remote_port;
     uint16_t local_port;
     uint8_t next_hop_mac[6];
@@ -162,10 +166,19 @@ static uint16_t csum_fold(uint32_t sum) {
     return (uint16_t) sum;
 }
 
-static uint32_t pseudo_sum(const uint8_t* src, const uint8_t* dst, uint32_t tcp_len) {
-    uint32_t sum = csum_add(0, src, 4);
-    sum = csum_add(sum, dst, 4);
-    return sum + IP_PROTOCOL_TCP + tcp_len;
+static uint32_t addr_len(uint8_t family) {
+    return family == 6 ? 16 : 4;
+}
+
+static uint16_t our_mss(uint8_t family) {
+    return family == 6 ? OUR_MSS - 20 : OUR_MSS;
+}
+
+// The pseudo-header sum: RFC 793 for IPv4, RFC 8200 8.1 for IPv6.
+static uint32_t pseudo_sum(uint8_t family, const uint8_t* src, const uint8_t* dst, uint32_t tcp_len) {
+    uint32_t sum = csum_add(0, src, addr_len(family));
+    sum = csum_add(sum, dst, addr_len(family));
+    return sum + IP_PROTOCOL_TCP + (tcp_len >> 16) + (tcp_len & 0xFFFF);
 }
 
 static uint32_t window_now(const tcb* t) {
@@ -181,19 +194,28 @@ static bool valid(int conn) {
 // Output.
 
 // One segment. The payload comes from `ring` (with wrap) or is absent.
-static void send_raw(const uint8_t* mac, const uint8_t* dst_ip, uint16_t src_port, uint16_t dst_port, uint32_t seq,
-                     uint32_t ack, uint8_t flags, uint16_t window, bool mss_option, const uint8_t* ring,
-                     uint32_t ring_size, uint32_t ring_pos, uint32_t len) {
-    uint8_t frame[14 + 20 + 24 + OUR_MSS];
+static void send_raw(const uint8_t* mac, uint8_t family, const uint8_t* src_ip, const uint8_t* dst_ip,
+                     uint16_t src_port, uint16_t dst_port, uint32_t seq, uint32_t ack, uint8_t flags, uint16_t window,
+                     bool mss_option, const uint8_t* ring, uint32_t ring_size, uint32_t ring_pos, uint32_t len) {
+    uint8_t frame[14 + 40 + 24 + OUR_MSS];
     for (int i = 0; i < 6; i++) {
         frame[i] = mac[i];
     }
     netdev_get_mac(&frame[6]);
-    frame[12] = 0x08;
-    frame[13] = 0x00;
     uint32_t header_len = mss_option ? 24 : 20;
-    ip_build_header(&frame[14], g_my_ip, (uint8_t*) dst_ip, IP_PROTOCOL_TCP, (uint16_t) (header_len + len));
-    uint8_t* seg = &frame[34];
+    uint32_t ip_len = family == 6 ? 40 : 20;
+    if (family == 6) {
+        frame[12] = 0x86;
+        frame[13] = 0xDD;
+        ipv6_build_header(&frame[14], (uint8_t*) src_ip, (uint8_t*) dst_ip, IP_PROTOCOL_TCP,
+                          (uint16_t) (header_len + len));
+    } else {
+        frame[12] = 0x08;
+        frame[13] = 0x00;
+        ip_build_header(&frame[14], (uint8_t*) src_ip, (uint8_t*) dst_ip, IP_PROTOCOL_TCP,
+                        (uint16_t) (header_len + len));
+    }
+    uint8_t* seg = &frame[14 + ip_len];
     put16(seg, src_port);
     put16(seg + 2, dst_port);
     put32(seg + 4, seq);
@@ -208,15 +230,15 @@ static void send_raw(const uint8_t* mac, const uint8_t* dst_ip, uint16_t src_por
     if (mss_option) {
         seg[20] = 2;
         seg[21] = 4;
-        put16(seg + 22, OUR_MSS);
+        put16(seg + 22, our_mss(family));
     }
     uint8_t* payload = seg + header_len;
     for (uint32_t i = 0; i < len; i++) {
         payload[i] = ring[(ring_pos + i) % ring_size];
     }
-    uint32_t sum = pseudo_sum(g_my_ip, dst_ip, header_len + len);
+    uint32_t sum = pseudo_sum(family, src_ip, dst_ip, header_len + len);
     put16(seg + 16, (uint16_t) ~csum_fold(csum_add(sum, seg, header_len + len)));
-    netdev_send(frame, 34 + header_len + len);
+    netdev_send(frame, 14 + ip_len + header_len + len);
     g_tcp_stats.segments_out++;
 }
 
@@ -231,7 +253,7 @@ static void send_segment(tcb* t, uint32_t seq, uint8_t flags, uint32_t ring_offs
         window = t->last_adv_wnd;
     }
     bool syn = (flags & FLAG_SYN) != 0;
-    send_raw(t->next_hop_mac, t->remote_ip, t->local_port, t->remote_port, seq, (flags & FLAG_ACK) ? t->rcv_nxt : 0,
+    send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, seq, (flags & FLAG_ACK) ? t->rcv_nxt : 0,
              flags, (uint16_t) window, syn, g_tx_ring[index], TCP_TX_BUFFER, (t->tx_start + ring_offset) % TCP_TX_BUFFER,
              len);
     if (flags & FLAG_ACK) {
@@ -338,7 +360,7 @@ static void fail(tcb* t, uint8_t error) {
 }
 
 static void send_reset(tcb* t) {
-    send_raw(t->next_hop_mac, t->remote_ip, t->local_port, t->remote_port, t->snd_nxt, 0, FLAG_RST, 0, false, NULL, 1, 0,
+    send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, t->snd_nxt, 0, FLAG_RST, 0, false, NULL, 1, 0,
              0);
     g_tcp_stats.resets_sent++;
 }
@@ -392,7 +414,8 @@ static tcb* alloc_tcb(void) {
 }
 
 static void set_peer_mss(tcb* t, uint16_t mss) {
-    t->mss = mss == 0 ? DEFAULT_PEER_MSS : (mss > OUR_MSS ? OUR_MSS : mss);
+    uint16_t ours = our_mss(t->family);
+    t->mss = mss == 0 ? DEFAULT_PEER_MSS : (mss > ours ? ours : mss);
     t->cwnd = (uint32_t) t->mss * INITIAL_CWND_SEGMENTS;
 }
 
@@ -408,12 +431,16 @@ int tcp_connect(const uint8_t* ip, uint16_t port) {
     if (!arp_resolve(on_link ? (uint8_t*) ip : g_gateway_ip, mac)) {
         return -1;
     }
+    uint64_t flags = net_lock();
     tcb* t = alloc_tcb();
     if (t == NULL) {
+        net_unlock(flags);
         return -1;
     }
+    t->family = 4;
     for (int i = 0; i < 4; i++) {
         t->remote_ip[i] = ip[i];
+        t->local_ip[i] = g_my_ip[i];
     }
     for (int i = 0; i < 6; i++) {
         t->next_hop_mac[i] = mac[i];
@@ -424,6 +451,66 @@ int tcp_connect(const uint8_t* ip, uint16_t port) {
     t->state = TCP_STATE_SYN_SENT;
     set_peer_mss(t, DEFAULT_PEER_MSS);
     output(t);
+    net_unlock(flags);
+    return (int) (t - g_tcb);
+}
+
+static bool is_link_local6(const uint8_t* ip6) {
+    return ip6[0] == 0xFE && (ip6[1] & 0xC0) == 0x80;
+}
+
+int tcp_connect6(const uint8_t* ip6, uint16_t port) {
+    if (!arp_init()) {
+        return -1;  // brings the NIC up
+    }
+    ipv6_init_link_local();
+    bool link_local = is_link_local6(ip6);
+    if (!link_local && !g_ipv6_global_valid) {
+        ndp_do_slaac();  // no global address yet: ask the router for a prefix
+        if (!g_ipv6_global_valid) {
+            return -1;
+        }
+    }
+    // On our /64 (or link-local): the host itself. Elsewhere: the router.
+    bool on_link = link_local;
+    if (!link_local) {
+        on_link = true;
+        for (int i = 0; i < 8; i++) {
+            if (ip6[i] != g_my_ipv6_global[i]) {
+                on_link = false;
+            }
+        }
+    }
+    uint8_t mac[6];
+    bool resolved = on_link && ndp_resolve((uint8_t*) ip6, mac);
+    if (!resolved && !link_local) {
+        resolved = ndp_resolve(g_ipv6_default_router, mac);
+    }
+    if (!resolved) {
+        return -1;
+    }
+    uint64_t flags = net_lock();
+    tcb* t = alloc_tcb();
+    if (t == NULL) {
+        net_unlock(flags);
+        return -1;
+    }
+    t->family = 6;
+    const uint8_t* src = link_local ? g_my_ipv6_link_local : g_my_ipv6_global;
+    for (int i = 0; i < 16; i++) {
+        t->remote_ip[i] = ip6[i];
+        t->local_ip[i] = src[i];
+    }
+    for (int i = 0; i < 6; i++) {
+        t->next_hop_mac[i] = mac[i];
+    }
+    t->remote_port = port;
+    t->local_port = ephemeral_port();
+    t->owned = true;
+    t->state = TCP_STATE_SYN_SENT;
+    set_peer_mss(t, DEFAULT_PEER_MSS);
+    output(t);
+    net_unlock(flags);
     return (int) (t - g_tcb);
 }
 
@@ -627,12 +714,20 @@ static int listener_queue_length(int l) {
     return n;
 }
 
-static tcb* find_tcb(const uint8_t* ip, uint16_t remote_port, uint16_t local_port) {
+static bool same_addr(uint8_t family, const uint8_t* a, const uint8_t* b) {
+    for (uint32_t i = 0; i < addr_len(family); i++) {
+        if (a[i] != b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static tcb* find_tcb(uint8_t family, const uint8_t* ip, uint16_t remote_port, uint16_t local_port) {
     for (int i = 0; i < TCP_MAX_CONNECTIONS; i++) {
         tcb* t = &g_tcb[i];
-        if (t->state != TCP_STATE_FREE && t->state != TCP_STATE_CLOSED && t->remote_port == remote_port &&
-            t->local_port == local_port && t->remote_ip[0] == ip[0] && t->remote_ip[1] == ip[1] &&
-            t->remote_ip[2] == ip[2] && t->remote_ip[3] == ip[3]) {
+        if (t->state != TCP_STATE_FREE && t->state != TCP_STATE_CLOSED && t->family == family &&
+            t->remote_port == remote_port && t->local_port == local_port && same_addr(family, t->remote_ip, ip)) {
             return t;
         }
     }
@@ -640,15 +735,17 @@ static tcb* find_tcb(const uint8_t* ip, uint16_t remote_port, uint16_t local_por
 }
 
 // RST for a segment no connection wants (RFC 793 "Reset Generation").
-static void reset_unknown(const uint8_t* mac, const uint8_t* ip, uint16_t remote_port, uint16_t local_port, uint32_t seq,
-                          uint32_t ack, uint8_t flags, uint32_t seg_len) {
+static void reset_unknown(const uint8_t* mac, uint8_t family, const uint8_t* local_ip, const uint8_t* ip,
+                          uint16_t remote_port, uint16_t local_port, uint32_t seq, uint32_t ack, uint8_t flags,
+                          uint32_t seg_len) {
     if (flags & FLAG_RST) {
         return;
     }
     if (flags & FLAG_ACK) {
-        send_raw(mac, ip, local_port, remote_port, ack, 0, FLAG_RST, 0, false, NULL, 1, 0, 0);
+        send_raw(mac, family, local_ip, ip, local_port, remote_port, ack, 0, FLAG_RST, 0, false, NULL, 1, 0, 0);
     } else {
-        send_raw(mac, ip, local_port, remote_port, 0, seq + seg_len, FLAG_RST | FLAG_ACK, 0, false, NULL, 1, 0, 0);
+        send_raw(mac, family, local_ip, ip, local_port, remote_port, 0, seq + seg_len, FLAG_RST | FLAG_ACK, 0, false,
+                 NULL, 1, 0, 0);
     }
     g_tcp_stats.resets_sent++;
 }
@@ -675,6 +772,9 @@ static uint16_t parse_mss(const uint8_t* options, uint32_t len) {
     return 0;
 }
 
+static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* src_ip, const uint8_t* dst_ip,
+                          const uint8_t* seg, uint32_t seg_len);
+
 void tcp_input(const uint8_t* frame, uint16_t len) {
     const uint8_t* ip = frame + 14;
     uint32_t ihl = (uint32_t) (ip[0] & 0x0F) * 4;
@@ -685,18 +785,32 @@ void tcp_input(const uint8_t* frame, uint16_t len) {
     if ((ip[6] & 0x20) != 0 || ((be16(ip + 6) & 0x1FFF) != 0)) {
         return;  // fragment: no reassembly
     }
-    const uint8_t* src_ip = ip + 12;
-    const uint8_t* dst_ip = ip + 16;
-    if (dst_ip[0] != g_my_ip[0] || dst_ip[1] != g_my_ip[1] || dst_ip[2] != g_my_ip[2] || dst_ip[3] != g_my_ip[3]) {
+    if (!same_addr(4, ip + 16, g_my_ip)) {
         return;
     }
-    const uint8_t* seg = ip + ihl;
-    uint32_t seg_len = ip_total - ihl;
+    segment_input(frame, 4, ip + 12, ip + 16, ip + ihl, ip_total - ihl);
+}
+
+void tcp_input6(const uint8_t* frame, uint16_t len) {
+    const uint8_t* ip = frame + 14;
+    uint32_t payload = be16(ip + 4);
+    if (len < 14 + 40 + 20 || ip[6] != IP_PROTOCOL_TCP || 14 + 40 + payload > len || payload < 20) {
+        return;  // no extension headers
+    }
+    const uint8_t* dst = ip + 24;
+    if (!same_addr(6, dst, g_my_ipv6_link_local) && !(g_ipv6_global_valid && same_addr(6, dst, g_my_ipv6_global))) {
+        return;
+    }
+    segment_input(frame, 6, ip + 8, dst, ip + 40, payload);
+}
+
+static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* src_ip, const uint8_t* dst_ip,
+                          const uint8_t* seg, uint32_t seg_len) {
     uint32_t data_offset = (uint32_t) (seg[12] >> 4) * 4;
     if (data_offset < 20 || data_offset > seg_len) {
         return;
     }
-    if (csum_fold(csum_add(pseudo_sum(src_ip, dst_ip, seg_len), seg, seg_len)) != 0xFFFF) {
+    if (csum_fold(csum_add(pseudo_sum(family, src_ip, dst_ip, seg_len), seg, seg_len)) != 0xFFFF) {
         g_tcp_stats.bad_checksum++;
         return;
     }
@@ -712,7 +826,7 @@ void tcp_input(const uint8_t* frame, uint16_t len) {
     bool syn = (flags & FLAG_SYN) != 0;
     bool fin = (flags & FLAG_FIN) != 0;
 
-    tcb* t = find_tcb(src_ip, remote_port, local_port);
+    tcb* t = find_tcb(family, src_ip, remote_port, local_port);
     if (t == NULL) {
         int l = find_listener(local_port);
         if (syn && !(flags & (FLAG_ACK | FLAG_RST)) && l >= 0 && listener_queue_length(l) < LISTEN_BACKLOG) {
@@ -720,8 +834,10 @@ void tcp_input(const uint8_t* frame, uint16_t len) {
             if (t == NULL) {
                 return;  // full: the client retries its SYN
             }
-            for (int i = 0; i < 4; i++) {
+            t->family = family;
+            for (uint32_t i = 0; i < addr_len(family); i++) {
                 t->remote_ip[i] = src_ip[i];
+                t->local_ip[i] = dst_ip[i];
             }
             for (int i = 0; i < 6; i++) {
                 t->next_hop_mac[i] = frame[6 + i];
@@ -738,7 +854,7 @@ void tcp_input(const uint8_t* frame, uint16_t len) {
             output(t);
             return;
         }
-        reset_unknown(frame + 6, src_ip, remote_port, local_port, seq, ack, flags,
+        reset_unknown(frame + 6, family, dst_ip, src_ip, remote_port, local_port, seq, ack, flags,
                       payload_len + (syn ? 1 : 0) + (fin ? 1 : 0));
         return;
     }
@@ -752,7 +868,7 @@ void tcp_input(const uint8_t* frame, uint16_t len) {
         bool ack_ok = (flags & FLAG_ACK) && ack == t->iss + 1;
         if ((flags & FLAG_ACK) && !ack_ok) {
             if (!(flags & FLAG_RST)) {
-                send_raw(t->next_hop_mac, t->remote_ip, t->local_port, t->remote_port, ack, 0, FLAG_RST, 0, false,
+                send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, ack, 0, FLAG_RST, 0, false,
                          NULL, 1, 0, 0);
             }
             return;
@@ -822,7 +938,7 @@ void tcp_input(const uint8_t* frame, uint16_t len) {
 
     if (t->state == TCP_STATE_SYN_RCVD) {
         if (ack != t->iss + 1) {
-            send_raw(t->next_hop_mac, t->remote_ip, t->local_port, t->remote_port, ack, 0, FLAG_RST, 0, false, NULL,
+            send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, ack, 0, FLAG_RST, 0, false, NULL,
                      1, 0, 0);
             return;
         }
@@ -959,7 +1075,7 @@ void tcp_after_poll(void) {
 // ---------------------------------------------------------------------
 // The caller-facing calls.
 
-int tcp_send(int conn, const uint8_t* data, uint32_t len) {
+static int send_locked(int conn, const uint8_t* data, uint32_t len) {
     if (!valid(conn)) {
         return -1;
     }
@@ -981,7 +1097,7 @@ int tcp_send(int conn, const uint8_t* data, uint32_t len) {
     return (int) n;
 }
 
-int tcp_recv(int conn, uint8_t* buf, uint32_t len) {
+static int recv_locked(int conn, uint8_t* buf, uint32_t len) {
     if (!valid(conn)) {
         return -1;
     }
@@ -1014,7 +1130,7 @@ int tcp_recv(int conn, uint8_t* buf, uint32_t len) {
     return (int) n;
 }
 
-uint32_t tcp_events(int conn) {
+static uint32_t events_locked(int conn) {
     if (!valid(conn)) {
         return TCP_EV_ERROR | TCP_EV_HUP;
     }
@@ -1053,14 +1169,24 @@ uint16_t tcp_local_port(int conn) {
     return valid(conn) ? g_tcb[conn].local_port : 0;
 }
 
+uint8_t tcp_family(int conn) {
+    return valid(conn) ? g_tcb[conn].family : 0;
+}
+
+void tcp_remote6(int conn, uint8_t* ip_out) {
+    for (int i = 0; i < 16; i++) {
+        ip_out[i] = valid(conn) && g_tcb[conn].family == 6 ? g_tcb[conn].remote_ip[i] : 0;
+    }
+}
+
 void tcp_remote(int conn, uint8_t* ip_out, uint16_t* port_out) {
     for (int i = 0; i < 4; i++) {
-        ip_out[i] = valid(conn) ? g_tcb[conn].remote_ip[i] : 0;
+        ip_out[i] = valid(conn) && g_tcb[conn].family == 4 ? g_tcb[conn].remote_ip[i] : 0;
     }
     *port_out = valid(conn) ? g_tcb[conn].remote_port : 0;
 }
 
-void tcp_abort(int conn) {
+static void abort_locked(int conn) {
     if (!valid(conn)) {
         return;
     }
@@ -1071,7 +1197,7 @@ void tcp_abort(int conn) {
     free_tcb(t);
 }
 
-void tcp_close(int conn) {
+static void close_locked(int conn) {
     if (!valid(conn)) {
         return;
     }
@@ -1099,20 +1225,23 @@ int tcp_listen(uint16_t port) {
         return -1;  // brings the NIC up: a server has nothing to resolve first
     }
     ensure_ip_configured();
-    if (port == 0 || port_used(port)) {
-        return -1;
-    }
-    for (int i = 0; i < TCP_MAX_LISTENERS; i++) {
-        if (!g_listeners[i].used) {
-            g_listeners[i].used = true;
-            g_listeners[i].port = port;
-            return i;
+    uint64_t flags = net_lock();
+    int result = -1;
+    if (port != 0 && !port_used(port)) {
+        for (int i = 0; i < TCP_MAX_LISTENERS; i++) {
+            if (!g_listeners[i].used) {
+                g_listeners[i].used = true;
+                g_listeners[i].port = port;
+                result = i;
+                break;
+            }
         }
     }
-    return -1;
+    net_unlock(flags);
+    return result;
 }
 
-void tcp_unlisten(int listener) {
+static void unlisten_locked(int listener) {
     if (listener < 0 || listener >= TCP_MAX_LISTENERS) {
         return;
     }
@@ -1136,12 +1265,12 @@ static int ready_in_queue(int listener) {
     return best;
 }
 
-bool tcp_listener_ready(int listener) {
+static bool listener_ready_locked(int listener) {
     return listener >= 0 && listener < TCP_MAX_LISTENERS && g_listeners[listener].used &&
            ready_in_queue(listener) >= 0;
 }
 
-int tcp_accept_ready(int listener) {
+static int accept_ready_locked(int listener) {
     if (listener < 0 || listener >= TCP_MAX_LISTENERS || !g_listeners[listener].used) {
         return -1;
     }
@@ -1168,12 +1297,13 @@ uint32_t tcp_wait(int conn, uint32_t events, uint64_t timeout_ticks) {
     }
 }
 
-bool tcp_connection_info(int conn, tcp_info* out) {
+static bool info_locked(int conn, tcp_info* out) {
     if (!valid(conn)) {
         return false;
     }
     tcb* t = &g_tcb[conn];
     out->state = t->state;
+    out->family = t->family;
     out->local_port = t->local_port;
     for (int i = 0; i < 4; i++) {
         out->remote_ip[i] = t->remote_ip[i];
@@ -1198,4 +1328,79 @@ const char* tcp_state_name(uint8_t state) {
         case TCP_STATE_CLOSED: return "CLOSED";
     }
     return "FREE";
+}
+
+int tcp_send(int conn, const uint8_t* data, uint32_t len) {
+    uint64_t flags = net_lock();
+    int result = send_locked(conn, data, len);
+    net_unlock(flags);
+    return result;
+}
+
+int tcp_recv(int conn, uint8_t* buf, uint32_t len) {
+    uint64_t flags = net_lock();
+    int result = recv_locked(conn, buf, len);
+    net_unlock(flags);
+    return result;
+}
+
+uint32_t tcp_events(int conn) {
+    uint64_t flags = net_lock();
+    uint32_t result = events_locked(conn);
+    net_unlock(flags);
+    return result;
+}
+
+void tcp_abort(int conn) {
+    uint64_t flags = net_lock();
+    abort_locked(conn);
+    net_unlock(flags);
+}
+
+void tcp_close(int conn) {
+    uint64_t flags = net_lock();
+    close_locked(conn);
+    net_unlock(flags);
+}
+
+void tcp_unlisten(int listener) {
+    uint64_t flags = net_lock();
+    unlisten_locked(listener);
+    net_unlock(flags);
+}
+
+bool tcp_listener_ready(int listener) {
+    uint64_t flags = net_lock();
+    bool result = listener_ready_locked(listener);
+    net_unlock(flags);
+    return result;
+}
+
+int tcp_accept_ready(int listener) {
+    uint64_t flags = net_lock();
+    int result = accept_ready_locked(listener);
+    net_unlock(flags);
+    return result;
+}
+
+bool tcp_connection_info(int conn, tcp_info* out) {
+    uint64_t flags = net_lock();
+    bool result = info_locked(conn, out);
+    net_unlock(flags);
+    return result;
+}
+
+// Something for the background task to do: a connection or a listener.
+bool tcp_needs_service(void) {
+    for (int i = 0; i < TCP_MAX_LISTENERS; i++) {
+        if (g_listeners[i].used) {
+            return true;
+        }
+    }
+    for (int i = 0; i < TCP_MAX_CONNECTIONS; i++) {
+        if (g_tcb[i].state != TCP_STATE_FREE) {
+            return true;
+        }
+    }
+    return false;
 }

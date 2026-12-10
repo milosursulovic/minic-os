@@ -39,6 +39,9 @@
 // Starts a connection (sends the SYN); the connection index, or -1 (no
 // free slot, no route to the next hop).
 int tcp_connect(const uint8_t* ip, uint16_t port);
+// Same over IPv6 (16-byte address): link-local, our /64 or through the
+// router; gets a global address by SLAAC first if there is none yet.
+int tcp_connect6(const uint8_t* ip6, uint16_t port);
 // Bytes copied into the send ring (0 = full), or -1 if the connection
 // can't send anymore.
 int tcp_send(int conn, const uint8_t* data, uint32_t len);
@@ -48,7 +51,10 @@ uint32_t tcp_events(int conn);
 int tcp_error(int conn);
 bool tcp_established(int conn);
 uint16_t tcp_local_port(int conn);
+// IPv4 peer address (zeros for an IPv6 connection) and port.
 void tcp_remote(int conn, uint8_t* ip_out, uint16_t* port_out);
+void tcp_remote6(int conn, uint8_t* ip_out);
+uint8_t tcp_family(int conn);  // 4 or 6
 // Orderly close: unsent data and our FIN still go out; the connection
 // slot is freed by tcp.c once the exchange ends. The index is invalid
 // for the caller afterwards. Unread received data turns it into a reset.
@@ -69,7 +75,10 @@ uint32_t tcp_wait(int conn, uint32_t events, uint64_t timeout_ticks);
 
 // net_core.c's hooks.
 void tcp_input(const uint8_t* frame, uint16_t len);
+void tcp_input6(const uint8_t* frame, uint16_t len);
 void tcp_after_poll(void);
+// net_task_entry(): whether any connection or listener exists.
+bool tcp_needs_service(void);
 
 typedef struct {
     uint64_t segments_in;
@@ -90,6 +99,7 @@ extern uint32_t g_tcp_debug_drop_every;
 
 typedef struct {
     uint8_t state;            // TCP_STATE_*
+    uint8_t family;           // 4 or 6 (remote_ip only for 4)
     uint16_t local_port;
     uint8_t remote_ip[4];
     uint16_t remote_port;
