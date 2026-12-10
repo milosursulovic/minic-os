@@ -87,16 +87,43 @@ static void tcp_build_header(uint8_t* out, uint16_t src_port, uint16_t dst_port,
 
 static const uint16_t TCP_WINDOW = 8192;
 
-static const uint16_t TCP_BASE_LOCAL_PORT = 43981;
+// Outgoing connections take a random port from the IANA dynamic range
+// (RFC 6056). A fixed port per slot made every reconnect to the same
+// server reuse the previous connection's 4-tuple, which the peer (or
+// QEMU's NAT) may still hold in TIME_WAIT - the new SYN then goes nowhere.
+#define TCP_EPHEMERAL_FIRST 49152
+#define TCP_EPHEMERAL_COUNT 16384
 
 tcp_connection g_tcp_connections[TCP_CONNECTION_SLOTS];
+
+static bool tcp_local_port_used(uint16_t port) {
+    for (int i = 0; i < TCP_CONNECTION_SLOTS; i++) {
+        if (g_tcp_connections[i].used && g_tcp_connections[i].local_port == port) {
+            return true;
+        }
+    }
+    for (int i = 0; i < TCP_LISTENER_SLOTS; i++) {
+        if (g_tcp_listeners[i].used && g_tcp_listeners[i].port == port) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint16_t tcp_ephemeral_port(void) {
+    uint16_t port;
+    do {
+        port = (uint16_t) (TCP_EPHEMERAL_FIRST + rand_next() % TCP_EPHEMERAL_COUNT);
+    } while (tcp_local_port_used(port));  // at most a handful of ports are ever taken
+    return port;
+}
 
 static int tcp_conn_open(uint8_t* remote_ip, uint16_t remote_port) {
     int i = 0;
     while (i < TCP_CONNECTION_SLOTS) {
         if (!g_tcp_connections[i].used) {
+            g_tcp_connections[i].local_port = tcp_ephemeral_port();
             g_tcp_connections[i].used = true;
-            g_tcp_connections[i].local_port = (uint16_t) (TCP_BASE_LOCAL_PORT + i);
             int j = 0;
             while (j < 4) {
                 g_tcp_connections[i].remote_ip[j] = remote_ip[j];

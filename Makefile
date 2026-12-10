@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 
 .PHONY: all run iso disk clean sign_exec packages
@@ -209,15 +209,22 @@ $(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
 # Shell test programs built like the apps (-O2, x87/SSE, runtime):
 # proc/demo/<name>/<name>.c, wrapped by <name>_blob.s - `fputest`
 # (userland FPU state), `rngtest` (the CSPRNG syscall), `wptest` (CR0.WP)
-# and `cryptotest` (proc/lib/crypto/). <name>_EXTRA_OBJS adds objects
-# beyond the program's own .c file and the runtime.
-USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test
+# `cryptotest` (proc/lib/crypto/) and `tlstest` (proc/lib/tls/).
+# <name>_EXTRA_OBJS adds objects beyond the program's own .c file and the
+# runtime.
+USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test
 
 # The userland crypto library: proc/lib/crypto/ plus the two kernel
 # sources it shares (portable, also built into the host tools).
 CRYPTO_LIB_SRCS := $(wildcard proc/lib/crypto/*.c) kernel/security/hash/sha256.c kernel/security/chacha20/chacha20.c
 CRYPTO_LIB_OBJS := $(addprefix $(BUILD_DIR)/user/,$(CRYPTO_LIB_SRCS:.c=.o))
 crypto_test_EXTRA_OBJS := $(BUILD_DIR)/user/proc/demo/crypto_test/runner.o $(CRYPTO_LIB_OBJS)
+
+# The TLS client: DER/X.509, path validation, TLS 1.3 + 1.2 (on top of
+# the crypto library). Portable like it - also built into the host tools.
+TLS_LIB_SRCS := $(wildcard proc/lib/tls/*.c)
+TLS_LIB_OBJS := $(addprefix $(BUILD_DIR)/user/,$(TLS_LIB_SRCS:.c=.o))
+tls_test_EXTRA_OBJS := $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS)
 
 define USER_DEMO_RULES
 $(BUILD_DIR)/proc/demo/$(1)/$(1).bin: $(BUILD_DIR)/user/proc/demo/$(1)/$(1).o $$($(1)_EXTRA_OBJS) $(USER_RUNTIME_OBJ) proc/ring3.ld
@@ -380,9 +387,12 @@ fat32.img:
 #   16MB, 1K blocks = 2 block groups; big.txt (25000 x 12-byte
 #   "line NNNNNN" lines = 300000 bytes) needs double-indirect blocks.
 #   pictures/ holds the repo's own PNG assets for the Image Viewer.
+#   certs/roots.der is the TLS root store (Mozilla's web roots, made by
+#   tools/ca_roots/mkroots.py); certs/test-roots.der the test PKI's two
+#   roots (tools/tls_test/mkcerts.sh), loaded only by `tlstest ... test`.
 EXT2_SEED_DIR := $(BUILD_DIR)/ext2_seed
 
-ext2.img: $(wildcard assets/*.png) $(BUILD_DIR)/repo/index.txt
+ext2.img: $(wildcard assets/*.png) $(BUILD_DIR)/repo/index.txt assets/certs/roots.der build/tls_test/roots.der
 	rm -rf $(EXT2_SEED_DIR)
 	@mkdir -p $(EXT2_SEED_DIR)/docs
 	printf 'hello from a real ext2 volume, created by mke2fs' > $(EXT2_SEED_DIR)/hello.txt
@@ -393,6 +403,9 @@ ext2.img: $(wildcard assets/*.png) $(BUILD_DIR)/repo/index.txt
 	cp assets/wallpaper.png assets/icon.png assets/cursor.png assets/linkedin_banner.png assets/facebook_banner.png $(EXT2_SEED_DIR)/pictures/
 	@mkdir -p $(EXT2_SEED_DIR)/repo
 	cp $(BUILD_DIR)/repo/* $(EXT2_SEED_DIR)/repo/
+	@mkdir -p $(EXT2_SEED_DIR)/certs
+	cp assets/certs/roots.der $(EXT2_SEED_DIR)/certs/roots.der
+	cp build/tls_test/roots.der $(EXT2_SEED_DIR)/certs/test-roots.der
 	rm -f ext2.img
 	mke2fs -q -t ext2 -b 1024 -L MINICEXT2 -E root_owner=0:0 -d $(EXT2_SEED_DIR) ext2.img 16M
 
@@ -473,6 +486,30 @@ build/vectors/all.txt: tools/crypto_test/vectors.py
 .PHONY: cryptotest-host
 cryptotest-host: build/tools/crypto_host_test build/vectors/all.txt
 	build/tools/crypto_host_test build/vectors/all.txt
+
+# proc/lib/tls/ on the host (tools/tls_test/): mkcerts.sh builds a test
+# PKI with openssl (good chains plus every way a chain can be wrong),
+# cert_test checks each one comes out with exactly the expected verdict,
+# and interop.sh runs the client against `openssl s_server` in every
+# version/suite/group/signature combination and the bad-certificate cases
+# (`make tlstest-host REAL=1` adds real sites). All under ASan/UBSan.
+TLS_HOST_LIB := $(TLS_LIB_SRCS) $(CRYPTO_LIB_SRCS)
+TLS_HOST_HDRS := $(wildcard proc/lib/tls/*.h) $(wildcard proc/lib/crypto/*.h)
+build/tls_test/roots.der: tools/tls_test/mkcerts.sh
+	bash tools/tls_test/mkcerts.sh
+
+build/tools/cert_test: tools/tls_test/cert_test.c $(TLS_HOST_LIB) $(TLS_HOST_HDRS)
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -I. -o $@ tools/tls_test/cert_test.c $(TLS_HOST_LIB)
+
+build/tools/tls_client: tools/tls_test/tls_client.c $(TLS_HOST_LIB) $(TLS_HOST_HDRS)
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -I. -o $@ tools/tls_test/tls_client.c $(TLS_HOST_LIB)
+
+.PHONY: tlstest-host
+tlstest-host: build/tools/cert_test build/tools/tls_client build/tls_test/roots.der
+	build/tools/cert_test
+	ASAN_OPTIONS=detect_leaks=0 bash tools/tls_test/interop.sh $(if $(REAL),--real)
 
 # Packages (proc/packages/<name>/): apps that are NOT compiled into the
 # kernel - built like the GUI apps above, signed with their manifest.txt

@@ -26,6 +26,8 @@ extern uint8_t g_rng_test_prog_start;
 extern uint8_t g_rng_test_prog_end;
 extern uint8_t g_crypto_test_prog_start;
 extern uint8_t g_crypto_test_prog_end;
+extern uint8_t g_tls_test_prog_start;
+extern uint8_t g_tls_test_prog_end;
 extern uint8_t g_wp_test_prog_start;
 extern uint8_t g_wp_test_prog_end;
 #pragma GCC visibility pop
@@ -262,13 +264,13 @@ void cmd_spawnm(void) {
 // the free frame count before the spawn and after the exit, which must
 // match: its stacks went with its address space.
 // Runs a test program built into the kernel with a growable main stack
-// and env_key=mode, waits for it to exit (up to 3000 ticks) and reports
+// and env_key=mode, waits for it to exit (up to max_ticks) and reports
 // that plus the free frame count before/after - its own checks are the
 // lines it prints itself.
 // manifest: NULL for an unrestricted test program, else it runs sandboxed
 // to exactly what the manifest grants.
-static void run_test_program(uint8_t* start, uint8_t* end, const char* name, const char* env_key, const char* mode,
-                             const app_manifest* manifest) {
+static void run_test_program_for(uint8_t* start, uint8_t* end, const char* name, const char* env_key, const char* mode,
+                                 const app_manifest* manifest, uint64_t max_ticks) {
     uint32_t frames_before = g_free_frame_count;
     uint64_t heap_before = heap_free_bytes();
     int index = spawn_process_with_stack(start, end, randomize_load_vaddr(0x80000000), SPAWN_STACK_GROWABLE, 0,
@@ -285,7 +287,7 @@ static void run_test_program(uint8_t* start, uint8_t* end, const char* name, con
     // shell holds until it yields below.
     env_set(index, env_key, mode);
     uint64_t begin = g_tick_count;
-    while (g_processes[index].used && g_tick_count - begin < 3000) {
+    while (g_processes[index].used && g_tick_count - begin < max_ticks) {
         yield();
     }
     vga_print(name);
@@ -309,6 +311,11 @@ static void run_test_program(uint8_t* start, uint8_t* end, const char* name, con
     serial_print("\n");
 }
 
+static void run_test_program(uint8_t* start, uint8_t* end, const char* name, const char* env_key, const char* mode,
+                             const app_manifest* manifest) {
+    run_test_program_for(start, end, name, env_key, mode, manifest, 3000);
+}
+
 void cmd_ustacktest(const char* mode) {
     run_test_program(&g_ustack_test_prog_start, &g_ustack_test_prog_end, "ustacktest", "USTACK_MODE", mode, NULL);
 }
@@ -323,6 +330,11 @@ void cmd_rngtest(void) {
 
 void cmd_cryptotest(void) {
     run_test_program(&g_crypto_test_prog_start, &g_crypto_test_prog_end, "cryptotest", "CRYPTO_MODE", "", NULL);
+}
+
+// A network round trip plus a full handshake: more time than the others.
+void cmd_tlstest(const char* args) {
+    run_test_program_for(&g_tls_test_prog_start, &g_tls_test_prog_end, "tlstest", "TLS_ARGS", args, NULL, 12000);
 }
 
 void cmd_wptest(const char* mode) {
