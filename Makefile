@@ -527,6 +527,20 @@ build/tools/dns_test: tools/dns_test/dns_test.c proc/lib/dns/dns.c proc/lib/dns/
 	@mkdir -p build/tools
 	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ tools/dns_test/dns_test.c proc/lib/dns/dns.c
 
+# The kernel's receive path on the host (tools/net_test/net_host_test.c):
+# the real net_core/tcp/arp/ip sources with the NIC, clock and scheduler
+# stubbed - ARP responder and cache, backlog matching, IPv4 reassembly,
+# ICMP unreachable - under ASan/UBSan.
+NET_HOST_SRCS := tools/net_test/net_host_test.c kernel/net/core/net_core.c kernel/net/tcp/tcp.c \
+                 kernel/net/arp/arp.c kernel/net/ip/ip.c kernel/net/ipv6/ipv6.c
+build/tools/net_host_test: $(NET_HOST_SRCS) $(wildcard kernel/net/*/*.h)
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -DNET_HOST_TEST -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(NET_HOST_SRCS)
+
+.PHONY: nettest-host
+nettest-host: build/tools/net_host_test
+	build/tools/net_host_test
+
 .PHONY: dnstest-host
 dnstest-host: build/tools/dns_test
 	build/tools/dns_test

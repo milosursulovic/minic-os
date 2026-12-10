@@ -13,6 +13,7 @@
 #include "../ip/ip.h"
 #include "../../isr/isr.h"
 #include "../../lib/rand.h"
+#include "../../../proc/ipc/socket/socket.h"
 
 #define DNS_PORT 53
 #define DNS_EPHEMERAL_FIRST 49152
@@ -104,7 +105,10 @@ static uint16_t dns_exchange(const char* hostname, uint8_t* reply, uint16_t* que
 
     uint8_t query[DNS_QUERY_MAX];
     uint16_t id = (uint16_t) rand_next();
-    uint16_t src_port = (uint16_t) (DNS_EPHEMERAL_FIRST + rand_next() % DNS_EPHEMERAL_COUNT);
+    uint16_t src_port;
+    do {
+        src_port = (uint16_t) (DNS_EPHEMERAL_FIRST + rand_next() % DNS_EPHEMERAL_COUNT);
+    } while (socket_udp_port_bound(src_port));  // a socket's port would get our reply
     uint16_t query_len = dns_build_query(&query[0], id, hostname);
     if (query_len == 0) {
         return 0;

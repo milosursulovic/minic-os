@@ -19,4 +19,9 @@
 // falling back to ip_init()'s hardcoded defaults on false.
 bool dhcp_client(void);
 
+// The lease the last successful exchange got: its length (0 = none given,
+// 0xFFFFFFFF = infinite) and the tick it started. ip.c renews it.
+extern uint32_t g_dhcp_lease_seconds;
+extern uint64_t g_dhcp_lease_tick;
+
 #pragma GCC visibility pop

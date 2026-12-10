@@ -564,6 +564,106 @@ static void cmd_dnsfake(const char* args) {
     }
 }
 
+// sockquota: open stream sockets until the kernel refuses - the
+// per-process limit - then close them all.
+static void cmd_sockquota(void) {
+    int handles[40];
+    int n = 0;
+    while (n < 40) {
+        int h = gt_socket_create(GT_SOCKET_STREAM);
+        if (h < 0) {
+            break;
+        }
+        handles[n++] = h;
+    }
+    print_line("sockquota: sockets opened before refusal=0x", "", (uint64_t) n);
+    for (int i = 0; i < n; i++) {
+        gt_socket_close(handles[i]);
+    }
+    int again = gt_socket_create(GT_SOCKET_STREAM);
+    print_line("sockquota: one more after closing ok=0x", "", again >= 0);
+    gt_socket_close(again);
+}
+
+// udpbig <ip>:<port>: asks a test server (tools/net_test/udp_big.py) for
+// one 4000-byte datagram - more than a frame, so it arrives in IPv4
+// fragments and must come back reassembled, byte i == (i * 13) & 0xFF.
+static void cmd_udpbig(const char* args) {
+    char target[40];
+    size_t i = 0;
+    while (args[i] && args[i] != ' ' && i + 2 < sizeof(target)) {
+        target[i] = args[i];
+        i++;
+    }
+    target[i] = '/';
+    target[i + 1] = 0;
+    uint32_t ip;
+    uint16_t port;
+    const char* rest;
+    if (!parse_target(target, &ip, &port, &rest)) {
+        print_line("bad target", "", 0);
+        return;
+    }
+    int sock = gt_socket_create(GT_SOCKET_DGRAM);
+    if (sock < 0 || !gt_socket_connect(sock, ip, port)) {
+        print_line("udpbig: socket failed", "", 0);
+        return;
+    }
+    static uint8_t buf[8192];
+    gt_socket_send(sock, (const uint8_t*) "big", 3);
+    int n = gt_socket_receive(sock, buf, sizeof(buf));
+    gt_socket_close(sock);
+    bool pattern = n == 4000;
+    for (int k = 0; pattern && k < n; k++) {
+        pattern = buf[k] == (uint8_t) (k * 13);
+    }
+    print_line("udpbig: bytes=0x", "", (uint64_t) (int64_t) n);
+    print_line("udpbig: pattern ok=0x", "", pattern);
+}
+
+// connect <ip>:<port> | connect6 <ip6> <port>: one blocking connect,
+// its result and how long it took (an ICMP unreachable ends it at once).
+static void cmd_connect(const char* args, bool six) {
+    int sock = gt_socket_create(GT_SOCKET_STREAM);
+    uint64_t start = gt_get_ticks();
+    int r = -1;
+    if (six) {
+        uint8_t addr[16];
+        char host[64];
+        size_t i = 0;
+        while (args[i] && args[i] != ' ' && i + 1 < sizeof(host)) {
+            host[i] = args[i];
+            i++;
+        }
+        host[i] = 0;
+        uint32_t port = 0;
+        for (const char* p = args + i + (args[i] == ' '); *p >= '0' && *p <= '9'; p++) {
+            port = port * 10 + (uint32_t) (*p - '0');
+        }
+        if (parse_ipv6(host, addr)) {
+            r = gt_socket_connect6(sock, addr, (uint16_t) port);
+        }
+    } else {
+        char target[40];
+        size_t i = 0;
+        while (args[i] && i + 2 < sizeof(target)) {
+            target[i] = args[i];
+            i++;
+        }
+        target[i] = '/';
+        target[i + 1] = 0;
+        uint32_t ip;
+        uint16_t port;
+        const char* rest;
+        if (parse_target(target, &ip, &port, &rest)) {
+            r = gt_socket_connect(sock, ip, port) ? 0 : -1;
+        }
+    }
+    print_line("connect: result=0x", "", (uint64_t) (int64_t) r);
+    print_line("connect: ticks=0x", "", gt_get_ticks() - start);
+    gt_socket_close(sock);
+}
+
 // Ticks per 5 RTC seconds, so tick counts above convert to real time.
 static void cmd_clock(void) {
     uint8_t h = 0, m = 0, s0 = 0, s = 0;
@@ -590,6 +690,14 @@ __attribute__((section(".text.start"))) void _start(void) {
         cmd_dnsfake(args + 8);
     } else if (starts_with(args, "dns ")) {
         cmd_dns(args + 4);
+    } else if (starts_with(args, "connect6 ")) {
+        cmd_connect(args + 9, true);
+    } else if (starts_with(args, "connect ")) {
+        cmd_connect(args + 8, false);
+    } else if (starts_with(args, "sockquota")) {
+        cmd_sockquota();
+    } else if (starts_with(args, "udpbig ")) {
+        cmd_udpbig(args + 7);
     } else if (starts_with(args, "get6 ")) {
         cmd_get6(args + 5);
     } else if (starts_with(args, "par ")) {

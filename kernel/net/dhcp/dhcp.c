@@ -47,6 +47,7 @@ static const uint8_t DHCP_OPT_SUBNET_MASK = 1;
 static const uint8_t DHCP_OPT_ROUTER = 3;
 static const uint8_t DHCP_OPT_DNS = 6;
 static const uint8_t DHCP_OPT_REQUESTED_IP = 50;
+static const uint8_t DHCP_OPT_LEASE_TIME = 51;
 static const uint8_t DHCP_OPT_MSG_TYPE = 53;
 static const uint8_t DHCP_OPT_SERVER_ID = 54;
 static const uint8_t DHCP_OPT_PARAM_REQUEST_LIST = 55;
@@ -65,7 +66,11 @@ typedef struct {
     bool has_router;
     bool has_dns;
     bool has_server_id;
+    uint32_t lease_seconds;  // 0xFFFFFFFF = infinite; 0 = not given
 } dhcp_reply_info;
+
+uint32_t g_dhcp_lease_seconds;
+uint64_t g_dhcp_lease_tick;
 
 // Builds the fixed 236-byte BOOTP header + 4-byte magic cookie at out[0..239].
 static void dhcp_build_fixed_header(uint8_t* out, uint32_t xid, uint8_t* client_mac) {
@@ -184,12 +189,24 @@ static bool dhcp_send(uint32_t xid, uint8_t* client_mac, uint8_t msg_type, uint8
 // capability neither kernel/net/udp/udp.c's udp_receive() nor
 // kernel/net/tcp/tcp.c's tcp_wait_segment() have: the DHCP server's own IP
 // isn't known until this exact reply tells us).
+// A BOOTREPLY to our client port carrying our xid (ctx).
+static bool dhcp_reply_match(const uint8_t* f, uint16_t len, const void* ctx) {
+    uint32_t xid = *(const uint32_t*) ctx;
+    if (len < 42 + 240 || f[12] != 0x08 || f[13] != 0x00 || f[14] != 0x45 || f[14 + 9] != IP_PROTOCOL_UDP) {
+        return false;
+    }
+    uint16_t dst_port = (uint16_t) ((f[36] << 8) | f[37]);
+    const uint8_t* d = f + 42;
+    uint32_t reply_xid = ((uint32_t) d[4] << 24) | ((uint32_t) d[5] << 16) | ((uint32_t) d[6] << 8) | d[7];
+    return dst_port == DHCP_CLIENT_PORT && d[0] == DHCP_OP_BOOTREPLY && reply_xid == xid;
+}
+
 static bool dhcp_wait_reply(uint32_t xid, uint8_t expected_msg_type, uint64_t timeout_ticks, dhcp_reply_info* info_out) {
     uint8_t buf[600];
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < timeout_ticks) {
         yield();
-        uint16_t len = net_receive_unclaimed(&buf[0], 600);
+        uint16_t len = net_receive_matching(&buf[0], 600, dhcp_reply_match, &xid);
         if (len == 0) {
             continue;
         }
@@ -229,6 +246,7 @@ static bool dhcp_wait_reply(uint32_t xid, uint8_t expected_msg_type, uint64_t ti
         info_out->has_router = false;
         info_out->has_dns = false;
         info_out->has_server_id = false;
+        info_out->lease_seconds = 0;
         uint32_t max_o = (uint32_t) len - dhcp_offset;
         uint32_t o = 240;
         while (o < max_o) {
@@ -261,6 +279,9 @@ static bool dhcp_wait_reply(uint32_t xid, uint8_t expected_msg_type, uint64_t ti
                 info_out->dns_server[2] = dhcp[o + 4];
                 info_out->dns_server[3] = dhcp[o + 5];
                 info_out->has_dns = true;
+            } else if (opt_type == DHCP_OPT_LEASE_TIME && opt_len == 4) {
+                info_out->lease_seconds = ((uint32_t) dhcp[o + 2] << 24) | ((uint32_t) dhcp[o + 3] << 16) |
+                                          ((uint32_t) dhcp[o + 4] << 8) | dhcp[o + 5];
             } else if (opt_type == DHCP_OPT_SERVER_ID && opt_len == 4) {
                 info_out->server_id[0] = dhcp[o + 2];
                 info_out->server_id[1] = dhcp[o + 3];
@@ -341,6 +362,9 @@ bool dhcp_client(void) {
     g_my_ip[1] = ack.yiaddr[1];
     g_my_ip[2] = ack.yiaddr[2];
     g_my_ip[3] = ack.yiaddr[3];
+    g_dhcp_lease_seconds = ack.lease_seconds;
+    g_dhcp_lease_tick = g_tick_count;
+    net_link_changed();  // possibly another network: relearn every neighbor
     if (ack.has_router) {
         g_gateway_ip[0] = ack.router[0];
         g_gateway_ip[1] = ack.router[1];
@@ -368,6 +392,8 @@ bool dhcp_client(void) {
     serial_print_hex((uint64_t) ip_to_u32(&g_subnet_mask[0]));
     serial_print(" dns=0x");
     serial_print_hex((uint64_t) ip_to_u32(&g_dns_server_ip[0]));
+    serial_print(" lease_seconds=0x");
+    serial_print_hex((uint64_t) g_dhcp_lease_seconds);
     serial_print("\n");
     return true;
 }

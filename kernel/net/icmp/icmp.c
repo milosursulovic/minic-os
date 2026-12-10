@@ -14,6 +14,19 @@ static const uint8_t IP_PROTOCOL_ICMP = 1;
 
 // Resolves target_ip's MAC, sends an echo request, and polls (tick-bounded)
 // for a reply matching EtherType/protocol/source IP/type/identifier/sequence.
+typedef struct {
+    const uint8_t* from;
+    uint16_t identifier;
+    uint16_t sequence;
+} echo_wanted;
+
+static bool echo_reply_match(const uint8_t* f, uint16_t len, const void* ctx) {
+    const echo_wanted* w = (const echo_wanted*) ctx;
+    return len >= 42 && f[12] == 0x08 && f[13] == 0x00 && f[14] == 0x45 && f[14 + 9] == IP_PROTOCOL_ICMP &&
+           f[34] == ICMP_ECHO_REPLY && f[26] == w->from[0] && f[27] == w->from[1] && f[28] == w->from[2] &&
+           f[29] == w->from[3] && ((f[38] << 8) | f[39]) == w->identifier && ((f[40] << 8) | f[41]) == w->sequence;
+}
+
 bool icmp_ping(uint8_t* target_ip, uint16_t identifier, uint16_t sequence) {
     ensure_ip_configured();  // real DHCP now - must run before reading g_gateway_ip below, not after
 
@@ -84,9 +97,10 @@ bool icmp_ping(uint8_t* target_ip, uint16_t identifier, uint16_t sequence) {
     }
 
     uint8_t reply[128];
+    echo_wanted wanted = {target_ip, identifier, sequence};
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < 2000) {
-        uint16_t len = net_receive_unclaimed(&reply[0], 128);
+        uint16_t len = net_receive_matching(&reply[0], 128, echo_reply_match, &wanted);
         if (len > 0) {
             bool is_ip = reply[12] == 0x08 && reply[13] == 0x00;
             if (is_ip) {

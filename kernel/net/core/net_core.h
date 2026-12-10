@@ -18,8 +18,11 @@
 //   everything else (ARP, ICMP, DHCP, the kernel resolver, IPv6) into a
 //   small backlog. Then it flushes delayed ACKs and runs TCP's timers.
 //
-//   net_receive_unclaimed() is what those remaining protocol pollers call
-//   instead of netdev_receive(): the oldest backlog frame, polling first.
+//   net_receive_matching() is what those remaining protocol pollers call
+//   instead of netdev_receive(): the oldest backlog frame their match
+//   function accepts - everything else stays for the other pollers (two
+//   pollers waiting at once never eat each other's replies). ARP
+//   requests for our address are answered right in the dispatch.
 //
 // Nothing runs from interrupts: whoever waits on the network (a blocking
 // socket call, poll(), a kernel fetch) calls net_poll() in its wait loop,
@@ -33,14 +36,30 @@
 
 #define NET_FRAME_MAX 1518
 
+typedef struct {
+    uint64_t fragments;              // IPv4 fragments received
+    uint64_t reassembled;            // datagrams put back together
+    uint64_t fragments_overlapping;  // datagrams dropped for overlapping fragments
+    uint64_t fragments_timed_out;    // datagrams never completed
+} net_stats_t;
+
+extern net_stats_t g_net_stats;
+
 void net_poll(void);
 void net_task_entry(void);
 
 uint64_t net_lock(void);
 void net_unlock(uint64_t saved_flags);
 
-// Next frame nobody claimed, oldest first; waits briefly like the old
+// True if the frame is the one the caller waits for (ctx: its criteria).
+typedef bool (*net_frame_match)(const uint8_t* frame, uint16_t len, const void* ctx);
+
+// The oldest unclaimed frame `match` accepts; waits briefly like the old
 // netdev_receive() did. 0 if none arrived.
-uint16_t net_receive_unclaimed(uint8_t* buf, uint16_t max_len);
+uint16_t net_receive_matching(uint8_t* buf, uint16_t max_len, net_frame_match match, const void* ctx);
+
+// The link or our addresses changed (new DHCP lease, WiFi up/down):
+// forget every learned neighbor MAC.
+void net_link_changed(void);
 
 #pragma GCC visibility pop

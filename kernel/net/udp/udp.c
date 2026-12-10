@@ -117,6 +117,25 @@ bool udp_send(uint8_t* target_ip, uint16_t dst_port, uint16_t src_port, uint8_t*
     return netdev_send(&frame[0], frame_len);
 }
 
+typedef struct {
+    uint16_t dst_port;
+    const uint8_t* filter_ip;
+    uint16_t filter_port;
+} udp_wanted;
+
+static bool udp_match(const uint8_t* f, uint16_t len, const void* ctx) {
+    const udp_wanted* w = (const udp_wanted*) ctx;
+    if (len < 42 || f[12] != 0x08 || f[13] != 0x00 || f[14] != 0x45 || f[14 + 9] != IP_PROTOCOL_UDP) {
+        return false;
+    }
+    const uint8_t* src_ip = f + 14 + 12;
+    uint16_t src_port = (uint16_t) ((f[34] << 8) | f[35]);
+    uint16_t port = (uint16_t) ((f[36] << 8) | f[37]);
+    bool ip_ok = w->filter_ip == NULL || (src_ip[0] == w->filter_ip[0] && src_ip[1] == w->filter_ip[1] &&
+                                          src_ip[2] == w->filter_ip[2] && src_ip[3] == w->filter_ip[3]);
+    return port == w->dst_port && ip_ok && (w->filter_port == 0 || src_port == w->filter_port);
+}
+
 uint16_t udp_receive_from(uint16_t dst_port, uint8_t* filter_ip, uint16_t filter_port, uint8_t* out, uint16_t max_len,
                      uint64_t timeout_ticks, uint8_t* src_ip_out, uint16_t* src_port_out) {
     // Real bug fixed 2026-12-05: this used to receive into a 160-byte
@@ -124,9 +143,10 @@ uint16_t udp_receive_from(uint16_t dst_port, uint8_t* filter_ip, uint16_t filter
     // 256, so a large enough reply read past the end of the stack buffer.
     // A full frame now, and the copy is bounded by what actually arrived.
     uint8_t reply[42 + UDP_MAX_PAYLOAD];
+    udp_wanted wanted = {dst_port, filter_ip, filter_port};
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < timeout_ticks) {
-        uint16_t len = net_receive_unclaimed(&reply[0], (uint16_t) sizeof(reply));
+        uint16_t len = net_receive_matching(&reply[0], (uint16_t) sizeof(reply), udp_match, &wanted);
         if (len >= 42 && reply[12] == 0x08 && reply[13] == 0x00 && reply[14 + 9] == IP_PROTOCOL_UDP) {
             uint8_t* src_ip = &reply[14 + 12];
             uint16_t src_port = (((uint16_t) reply[34]) << 8) | ((uint16_t) reply[35]);

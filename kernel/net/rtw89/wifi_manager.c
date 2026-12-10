@@ -3,6 +3,7 @@
 #include "wifi_manager.h"
 #include "rtw89.h"
 #include "../../lib/strings.h"
+#include "../core/net_core.h"
 
 wifi_state g_wifi_state;
 char g_wifi_connected_ssid[33];
@@ -69,6 +70,7 @@ wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, uint32
         }
         g_wifi_connected_ssid[i] = 0;
         g_wifi_state = WIFI_STATE_CONNECTED;
+        net_link_changed();  // another link: every neighbor MAC is new
         return g_wifi_state;
     }
 
@@ -92,6 +94,7 @@ wifi_state wifi_manager_connect(const char* ssid, const char* passphrase, uint32
     }
     g_wifi_connected_ssid[i] = 0;
     g_wifi_state = WIFI_STATE_CONNECTED;
+    net_link_changed();  // another link: every neighbor MAC is new
     return g_wifi_state;
 }
 

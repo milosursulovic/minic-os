@@ -13,6 +13,8 @@
 #include "../../../kernel/net/ndp/ndp.h"
 #include "../../../kernel/net/icmp6/icmp6.h"
 #include "../../../kernel/net/tls/ktls.h"
+#include "../../../kernel/net/dhcp/dhcp.h"
+#include "../../../kernel/net/core/net_core.h"
 #include "../../../kernel/net/http/http.h"
 
 void print_mac(uint8_t* mac) {
@@ -107,6 +109,27 @@ void cmd_tcpstat(void) {
     print_field(" fast_retransmits=0x", g_tcp_stats.fast_retransmits);
     print_field(" resets_sent=0x", g_tcp_stats.resets_sent);
     print_field(" debug_dropped=0x", g_tcp_stats.debug_dropped);
+    print_field(" icmp_aborts=0x", g_tcp_stats.icmp_aborts);
+    print_both("\n");
+}
+
+// dhcplease [t1]: the DHCP lease's length and age; `t1` moves its start
+// back so half of it has passed - the background task renews it next.
+void cmd_dhcplease(const char* arg) {
+    if (streq(arg, "t1") && g_dhcp_lease_seconds != 0 && g_dhcp_lease_seconds != 0xFFFFFFFF) {
+        g_dhcp_lease_tick = g_tick_count - (uint64_t) g_dhcp_lease_seconds * 100 / 2;
+    }
+    print_field("dhcp: lease_seconds=0x", g_dhcp_lease_seconds);
+    print_field(" age_ticks=0x", g_tick_count - g_dhcp_lease_tick);
+    print_both("\n");
+}
+
+// netstat-style counters for the receive path (net_core.h).
+void cmd_netstat(void) {
+    print_field("net: fragments=0x", g_net_stats.fragments);
+    print_field(" reassembled=0x", g_net_stats.reassembled);
+    print_field(" overlapping=0x", g_net_stats.fragments_overlapping);
+    print_field(" timed_out=0x", g_net_stats.fragments_timed_out);
     print_both("\n");
 }
 

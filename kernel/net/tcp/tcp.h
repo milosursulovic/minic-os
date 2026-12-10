@@ -16,7 +16,7 @@
 // The calls below never block. A caller that wants to wait loops on
 // net_poll() + tcp_events() (tcp_wait() does exactly that).
 
-#define TCP_MAX_CONNECTIONS 32
+#define TCP_MAX_CONNECTIONS 48
 #define TCP_MAX_LISTENERS 8
 #define TCP_RX_BUFFER 65536
 #define TCP_TX_BUFFER 16384
@@ -76,6 +76,8 @@ uint32_t tcp_wait(int conn, uint32_t events, uint64_t timeout_ticks);
 // net_core.c's hooks.
 void tcp_input(const uint8_t* frame, uint16_t len);
 void tcp_input6(const uint8_t* frame, uint16_t len);
+// net_core.c: an ICMP(v6) Destination Unreachable quoting our segment.
+void tcp_icmp_unreachable(uint8_t family, const uint8_t* inner, uint32_t inner_len, bool hard);
 void tcp_after_poll(void);
 // net_task_entry(): whether any connection or listener exists.
 bool tcp_needs_service(void);
@@ -89,6 +91,7 @@ typedef struct {
     uint64_t fast_retransmits; // three duplicate ACKs
     uint64_t resets_sent;
     uint64_t debug_dropped;
+    uint64_t icmp_aborts;      // connections ended by ICMP unreachable
 } tcp_stats_t;
 
 extern tcp_stats_t g_tcp_stats;

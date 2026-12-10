@@ -25,45 +25,86 @@ typedef struct {
     bool used;
     uint8_t ip6[16];
     uint8_t mac[6];
+    uint64_t tick;  // when the mapping was learned
 } ndp_entry;
 
-#define NDP_CACHE_SIZE 8
+// Same policy as kernel/net/arp/arp.c: entries expire (the next lookup
+// solicits again) and a full cache replaces its oldest entry.
+#define NDP_CACHE_SIZE 16
+#define NDP_TTL_TICKS 6000
 static ndp_entry g_ndp_cache[NDP_CACHE_SIZE];
-static uint32_t g_ndp_cache_count;
+
+static ndp_entry* ndp_cache_find(uint8_t* ip6) {
+    for (int i = 0; i < NDP_CACHE_SIZE; i++) {
+        if (g_ndp_cache[i].used && ipv6_equals(&g_ndp_cache[i].ip6[0], ip6)) {
+            return &g_ndp_cache[i];
+        }
+    }
+    return NULL;
+}
 
 static bool ndp_cache_lookup(uint8_t* ip6, uint8_t* mac_out) {
-    uint32_t i = 0;
-    while (i < g_ndp_cache_count) {
-        if (g_ndp_cache[i].used && ipv6_equals(&g_ndp_cache[i].ip6[0], ip6)) {
-            uint32_t j = 0;
-            while (j < 6) {
-                mac_out[j] = g_ndp_cache[i].mac[j];
-                j = j + 1;
-            }
-            return true;
+    uint64_t flags = net_lock();
+    ndp_entry* e = ndp_cache_find(ip6);
+    bool fresh = e != NULL && g_tick_count - e->tick < NDP_TTL_TICKS;
+    if (fresh) {
+        for (int j = 0; j < 6; j++) {
+            mac_out[j] = e->mac[j];
         }
-        i = i + 1;
     }
-    return false;
+    net_unlock(flags);
+    return fresh;
 }
 
 static void ndp_cache_insert(uint8_t* ip6, uint8_t* mac) {
-    if (g_ndp_cache_count >= NDP_CACHE_SIZE) {
-        return;
+    uint64_t flags = net_lock();
+    ndp_entry* e = ndp_cache_find(ip6);
+    if (e == NULL) {
+        e = &g_ndp_cache[0];
+        for (int i = 0; i < NDP_CACHE_SIZE; i++) {
+            if (!g_ndp_cache[i].used) {
+                e = &g_ndp_cache[i];
+                break;
+            }
+            if (g_ndp_cache[i].tick < e->tick) {
+                e = &g_ndp_cache[i];
+            }
+        }
     }
-    uint32_t slot = g_ndp_cache_count;
-    g_ndp_cache[slot].used = true;
-    uint32_t j = 0;
-    while (j < 16) {
-        g_ndp_cache[slot].ip6[j] = ip6[j];
-        j = j + 1;
+    for (int j = 0; j < 16; j++) {
+        e->ip6[j] = ip6[j];
     }
-    j = 0;
-    while (j < 6) {
-        g_ndp_cache[slot].mac[j] = mac[j];
-        j = j + 1;
+    for (int j = 0; j < 6; j++) {
+        e->mac[j] = mac[j];
     }
-    g_ndp_cache_count = g_ndp_cache_count + 1;
+    e->tick = g_tick_count;
+    e->used = true;
+    net_unlock(flags);
+}
+
+void ndp_cache_flush(void) {
+    uint64_t flags = net_lock();
+    for (int i = 0; i < NDP_CACHE_SIZE; i++) {
+        g_ndp_cache[i].used = false;
+    }
+    net_unlock(flags);
+}
+
+static bool icmp6_of_type(const uint8_t* frame, uint16_t len, uint8_t type) {
+    return len >= 14 + 40 + 4 && frame[12] == 0x86 && frame[13] == 0xDD && frame[14 + 6] == IP_PROTOCOL_ICMPV6 &&
+           frame[14 + 40] == type;
+}
+
+// A Neighbor Advertisement for ctx (the target address) with its MAC.
+static bool na_for(const uint8_t* frame, uint16_t len, const void* ctx) {
+    return icmp6_of_type(frame, len, ICMPV6_TYPE_NA) && len >= 14 + 40 + 8 + 16 + 8 &&
+           ipv6_equals((uint8_t*) frame + 14 + 40 + 8, (uint8_t*) ctx) &&
+           frame[14 + 40 + 8 + 16] == ICMPV6_OPT_TARGET_LINK_ADDR;
+}
+
+static bool any_ra(const uint8_t* frame, uint16_t len, const void* ctx) {
+    (void) ctx;
+    return icmp6_of_type(frame, len, ICMPV6_TYPE_RA);
 }
 
 static void all_routers_multicast(uint8_t* out) {
@@ -141,7 +182,7 @@ static bool ndp_wait_neighbor_advertisement(uint8_t* target_ip6, uint64_t timeou
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < timeout_ticks) {
         yield();
-        uint16_t len = net_receive_unclaimed(&buf[0], 128);
+        uint16_t len = net_receive_matching(&buf[0], 128, na_for, target_ip6);
         if (len == 0) {
             continue;
         }
@@ -248,7 +289,7 @@ static bool ndp_wait_router_advertisement(uint64_t timeout_ticks, uint8_t* prefi
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < timeout_ticks) {
         yield();
-        uint16_t len = net_receive_unclaimed(&buf[0], 300);
+        uint16_t len = net_receive_matching(&buf[0], 300, any_ra, NULL);
         if (len == 0) {
             continue;
         }

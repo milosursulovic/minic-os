@@ -1404,3 +1404,46 @@ bool tcp_needs_service(void) {
     }
     return false;
 }
+
+// ICMP / ICMPv6 Destination Unreachable about a segment we sent. `inner`
+// is the original IP header plus at least 8 bytes of our TCP header. A
+// connect fails at once instead of waiting out its SYN retries; on an
+// established connection only a hard error (protocol or port
+// unreachable) ends it, as RFC 1122 4.2.3.9 and RFC 5461 say. The
+// sequence number must be one we have in flight (RFC 5927), so an
+// off-path attacker can't reset connections with forged ICMP.
+void tcp_icmp_unreachable(uint8_t family, const uint8_t* inner, uint32_t inner_len, bool hard) {
+    uint32_t ip_len;
+    const uint8_t* dst;
+    if (family == 4) {
+        if (inner_len < 20 || (inner[0] >> 4) != 4 || inner[9] != IP_PROTOCOL_TCP) {
+            return;
+        }
+        ip_len = (uint32_t) (inner[0] & 0x0F) * 4;
+        dst = inner + 16;
+    } else {
+        if (inner_len < 40 || (inner[0] >> 4) != 6 || inner[6] != IP_PROTOCOL_TCP) {
+            return;
+        }
+        ip_len = 40;
+        dst = inner + 24;
+    }
+    if (inner_len < ip_len + 8) {
+        return;
+    }
+    const uint8_t* seg = inner + ip_len;
+    uint16_t local_port = be16(seg);
+    uint16_t remote_port = be16(seg + 2);
+    uint32_t seq = be32(seg + 4);
+    tcb* t = find_tcb(family, dst, remote_port, local_port);
+    if (t == NULL || seq_diff(seq, t->snd_una) < 0 || seq_diff(seq, t->snd_max) >= 0) {
+        return;
+    }
+    if (t->state == TCP_STATE_SYN_SENT) {
+        fail(t, hard ? TCP_ERR_REFUSED : TCP_ERR_NO_ROUTE);
+        g_tcp_stats.icmp_aborts++;
+    } else if (hard) {
+        fail(t, TCP_ERR_RESET);
+        g_tcp_stats.icmp_aborts++;
+    }
+}

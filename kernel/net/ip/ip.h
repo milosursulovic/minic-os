@@ -31,6 +31,9 @@ extern bool g_ip_from_dhcp;
 // Runs a fresh DHCP exchange (Network Manager's Renew); false = no lease,
 // and the addresses in use stay as they were.
 bool ip_renew(void);
+// Renews the DHCP lease once half of it has passed (net_task_entry()
+// calls this every tick).
+void ip_lease_check(void);
 // Faza I point 10, networking-completion arc item 2: runs a real DHCP
 // DISCOVER/OFFER/REQUEST/ACK exchange (kernel/net/dhcp/dhcp.h) exactly
 // once (a done-latch, same shape as kernel/net/arp/arp.c's own

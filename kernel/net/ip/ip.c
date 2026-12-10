@@ -6,6 +6,8 @@
 
 #include "ip.h"
 #include "../dhcp/dhcp.h"
+#include "../../isr/isr.h"
+#include "../../drivers/io/io.h"
 
 uint8_t g_my_ip[4];
 uint8_t g_gateway_ip[4];
@@ -45,6 +47,28 @@ void ensure_ip_configured(void) {
     g_ip_from_dhcp = dhcp_client();
     if (!g_ip_from_dhcp) {
         ip_init();  // DHCP genuinely failed (no NIC/no server/timeout) - static fallback
+    }
+}
+
+// RFC 2131 4.4.5: renew at T1 = half the lease. A failed attempt is
+// retried every minute; the address stays in use meanwhile (dropping it
+// would cut every connection, and the server usually just was away).
+#define LEASE_RETRY_TICKS 6000
+static uint64_t g_next_lease_attempt;
+
+void ip_lease_check(void) {
+    if (!g_ip_from_dhcp || g_dhcp_lease_seconds == 0 || g_dhcp_lease_seconds == 0xFFFFFFFF) {
+        return;
+    }
+    uint64_t t1 = g_dhcp_lease_tick + (uint64_t) g_dhcp_lease_seconds * 100 / 2;
+    if (g_tick_count < t1 || g_tick_count < g_next_lease_attempt) {
+        return;
+    }
+    if (ip_renew()) {
+        serial_print("DHCP: lease renewed\n");
+    } else {
+        serial_print("DHCP: renewal failed, retrying in a minute\n");
+        g_next_lease_attempt = g_tick_count + LEASE_RETRY_TICKS;
     }
 }
 

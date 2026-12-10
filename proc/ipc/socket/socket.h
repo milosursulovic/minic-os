@@ -15,7 +15,8 @@
 // A socket blocks by default (bounded by the caller's timeout); in
 // non-blocking mode every call returns at once with SOCKET_WOULD_BLOCK
 // when it would have to wait, and poll() says when to try again.
-#define SOCKET_SLOTS 32
+#define SOCKET_SLOTS 64
+#define SOCKET_PER_PROCESS 16
 
 #define SOCKET_TYPE_STREAM 1  // TCP
 #define SOCKET_TYPE_DGRAM 2   // UDP
@@ -48,6 +49,7 @@ typedef struct {
     uint8_t type;
     uint8_t state;
     bool nonblocking;
+    int owner;       // process index (-1: the kernel's own, no quota)
     int conn;        // CONNECTING/CONNECTED: tcp.c connection
     int listener;    // LISTENING: tcp.c listener
     uint16_t local_port;  // bound/listening port (STREAM), local port (DGRAM, 0 = not yet)
@@ -58,9 +60,10 @@ typedef struct {
 
 extern socket_entry g_sockets[SOCKET_SLOTS];
 
-int socket_create(uint8_t type);
+// owner: the creating process (counted against SOCKET_PER_PROCESS), or -1.
+int socket_create(uint8_t type, int owner);
 // Original one-call listener (syscall 59): create + bind + listen.
-int socket_create_listener(uint16_t port);
+int socket_create_listener(uint16_t port, int owner);
 // port 0 on a DGRAM socket picks a random free port.
 bool socket_bind(int socket_slot, uint16_t port);
 bool socket_listen(int socket_slot);
@@ -88,6 +91,9 @@ void socket_close(int socket_slot);
 // Teardown with a reset instead of the FIN exchange.
 void socket_abort(int socket_slot);
 
+// Whether a datagram socket holds `port` (the kernel resolver avoids it:
+// replies to a socket's port are delivered to the socket).
+bool socket_udp_port_bound(uint16_t port);
 // net_core.c: a UDP datagram for `port`. True if a socket took it.
 bool socket_udp_deliver(uint16_t port, const uint8_t* src_ip, uint16_t src_port, const uint8_t* data, uint16_t len);
 

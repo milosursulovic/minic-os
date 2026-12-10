@@ -18,6 +18,19 @@ static bool is_link_local(uint8_t* ip6) {
 
 // Resolves target_ip6's MAC, sends an echo request, and polls (tick-bounded)
 // for a reply matching EtherType/next-header/source address/type/identifier/sequence.
+typedef struct {
+    uint8_t* from;
+    uint16_t identifier;
+    uint16_t sequence;
+} echo6_wanted;
+
+static bool echo6_reply_match(const uint8_t* f, uint16_t len, const void* ctx) {
+    const echo6_wanted* w = (const echo6_wanted*) ctx;
+    return len >= 14 + 40 + 8 && f[12] == 0x86 && f[13] == 0xDD && f[14 + 6] == IP_PROTOCOL_ICMPV6 &&
+           f[14 + 40] == ICMPV6_ECHO_REPLY && ipv6_equals((uint8_t*) f + 14 + 8, w->from) &&
+           ((f[14 + 44] << 8) | f[14 + 45]) == w->identifier && ((f[14 + 46] << 8) | f[14 + 47]) == w->sequence;
+}
+
 bool icmp6_ping(uint8_t* target_ip6, uint16_t identifier, uint16_t sequence) {
     ipv6_init_link_local();
 
@@ -90,9 +103,10 @@ bool icmp6_ping(uint8_t* target_ip6, uint16_t identifier, uint16_t sequence) {
     }
 
     uint8_t reply[128];
+    echo6_wanted wanted = {target_ip6, identifier, sequence};
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < 2000) {
-        uint16_t len = net_receive_unclaimed(&reply[0], 128);
+        uint16_t len = net_receive_matching(&reply[0], 128, echo6_reply_match, &wanted);
         if (len > 0) {
             bool is_ipv6 = reply[12] == 0x86 && reply[13] == 0xDD;
             if (is_ipv6) {

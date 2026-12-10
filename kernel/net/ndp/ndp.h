@@ -29,5 +29,6 @@ bool ndp_do_slaac(void);
 // net_core.c: answers a Neighbor Solicitation for one of our addresses.
 // True if the frame was one (and is consumed).
 bool ndp_answer_solicitation(const uint8_t* frame, uint16_t len);
+void ndp_cache_flush(void);
 
 #pragma GCC visibility pop

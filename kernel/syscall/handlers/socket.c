@@ -180,14 +180,14 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
 
     // Constructors - no handle argument yet.
     if (num == 59) {  // listen(port): create + bind + listen in one call
-        int slot = socket_create_listener((uint16_t) a1);
+        int slot = socket_create_listener((uint16_t) a1, caller_process);
         if (slot >= 0) {
             *result = (uint64_t) (int64_t) grant_socket(caller_process, slot);
         }
         return true;
     }
     if (num == 119) {  // socket(type)
-        int slot = socket_create((uint8_t) a1);
+        int slot = socket_create((uint8_t) a1, caller_process);
         if (slot >= 0) {
             *result = (uint64_t) (int64_t) grant_socket(caller_process, slot);
         }

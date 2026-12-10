@@ -16,12 +16,16 @@ socket_entry g_sockets[SOCKET_SLOTS];
 
 #define CONNECT_TIMEOUT 1600   // the SYN's own retries end it first
 #define UDP_QUEUE_LEN 4        // datagrams waiting per socket; more are dropped
+// Received datagrams up to 4096 bytes (EDNS's usual size): bigger than one
+// frame, since net_core reassembles IPv4 fragments. Sending stays within
+// one frame (UDP_MAX_PAYLOAD).
+#define UDP_RECEIVE_MAX 4096
 
 typedef struct {
     uint16_t len;
     uint8_t src_ip[4];
     uint16_t src_port;
-    uint8_t data[UDP_MAX_PAYLOAD];
+    uint8_t data[UDP_RECEIVE_MAX];
 } queued_datagram;
 
 static queued_datagram g_udp_queue[SOCKET_SLOTS][UDP_QUEUE_LEN];
@@ -52,8 +56,22 @@ static bool port_in_use(uint8_t type, uint16_t port) {
 }
 
 // Interrupts off: two tasks allocating at once must not get the same slot.
-static int alloc_slot(uint8_t type, uint8_t state) {
+// A process holds at most SOCKET_PER_PROCESS of them, so one program can't
+// take every socket (and TCP connection) from the rest of the system.
+static int alloc_slot(uint8_t type, uint8_t state, int owner) {
     uint64_t flags = disable_interrupts();
+    if (owner >= 0) {
+        int held = 0;
+        for (int i = 0; i < SOCKET_SLOTS; i++) {
+            if (g_sockets[i].used && g_sockets[i].owner == owner) {
+                held++;
+            }
+        }
+        if (held >= SOCKET_PER_PROCESS) {
+            restore_interrupts(flags);
+            return -1;
+        }
+    }
     for (int i = 0; i < SOCKET_SLOTS; i++) {
         if (!g_sockets[i].used) {
             socket_entry* s = &g_sockets[i];
@@ -61,6 +79,7 @@ static int alloc_slot(uint8_t type, uint8_t state) {
             s->type = type;
             s->state = state;
             s->nonblocking = false;
+            s->owner = owner;
             s->conn = -1;
             s->listener = -1;
             s->local_port = 0;
@@ -99,11 +118,11 @@ static uint32_t wait_events(int socket_slot, uint32_t events, uint64_t timeout_t
     }
 }
 
-int socket_create(uint8_t type) {
+int socket_create(uint8_t type, int owner) {
     if (type != SOCKET_TYPE_STREAM && type != SOCKET_TYPE_DGRAM) {
         return -1;
     }
-    return alloc_slot(type, SOCKET_STATE_NEW);
+    return alloc_slot(type, SOCKET_STATE_NEW, owner);
 }
 
 bool socket_bind(int socket_slot, uint16_t port) {
@@ -149,8 +168,8 @@ bool socket_listen(int socket_slot) {
     return true;
 }
 
-int socket_create_listener(uint16_t port) {
-    int slot = socket_create(SOCKET_TYPE_STREAM);
+int socket_create_listener(uint16_t port, int owner) {
+    int slot = socket_create(SOCKET_TYPE_STREAM, owner);
     if (slot < 0) {
         return -1;
     }
@@ -285,7 +304,7 @@ int socket_accept(int socket_slot, uint64_t timeout_ticks, uint8_t* remote_ip_ou
             return -1;
         }
     }
-    int slot = alloc_slot(SOCKET_TYPE_STREAM, SOCKET_STATE_CONNECTED);
+    int slot = alloc_slot(SOCKET_TYPE_STREAM, SOCKET_STATE_CONNECTED, s->owner);
     if (slot < 0) {
         return -1;  // the connection stays queued for a later accept
     }
@@ -350,6 +369,13 @@ int socket_sendto(int socket_slot, const uint8_t* data, uint32_t len, uint8_t* i
     return (int) len;
 }
 
+bool socket_udp_port_bound(uint16_t port) {
+    uint64_t flags = disable_interrupts();
+    bool used = port_in_use(SOCKET_TYPE_DGRAM, port);
+    restore_interrupts(flags);
+    return used;
+}
+
 bool socket_udp_deliver(uint16_t port, const uint8_t* src_ip, uint16_t src_port, const uint8_t* data, uint16_t len) {
     for (int i = 0; i < SOCKET_SLOTS; i++) {
         socket_entry* s = &g_sockets[i];
@@ -364,7 +390,10 @@ bool socket_udp_deliver(uint16_t port, const uint8_t* src_ip, uint16_t src_port,
             return true;  // queue full: dropped, as UDP may
         }
         queued_datagram* d = &g_udp_queue[i][(g_udp_head[i] + g_udp_count[i]) % UDP_QUEUE_LEN];
-        uint16_t n = len > UDP_MAX_PAYLOAD ? UDP_MAX_PAYLOAD : len;
+        if (len > UDP_RECEIVE_MAX) {
+            return true;  // too big to keep: dropped, as UDP may
+        }
+        uint16_t n = len;
         for (uint16_t j = 0; j < n; j++) {
             d->data[j] = data[j];
         }
