@@ -24,6 +24,8 @@
 
 bool netdev_send(const uint8_t* eth_frame, uint32_t len);
 uint16_t netdev_receive(uint8_t* buf, uint16_t max_len);
+// Same, without waiting: 0 if no frame is ready right now (net_poll()).
+uint16_t netdev_try_receive(uint8_t* buf, uint16_t max_len);
 
 // Real, necessary consequence of dispatching between two physically
 // different links (not in the original e1000_send/receive-only call

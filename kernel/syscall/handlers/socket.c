@@ -8,6 +8,8 @@
 #include "../../net/e1000/e1000.h"
 #include "../../net/rtw89/wifi_manager.h"
 #include "../../../proc/process.h"
+#include "../../net/core/net_core.h"
+#include "../../isr/isr.h"
 
 // Fixed blocking bounds (3 syscall args leave no room for a timeout) -
 // the same 3000 ticks accept/receive have always used.
@@ -23,6 +25,58 @@ typedef struct __attribute__((packed)) {
     uint32_t ip;    // sendto: destination. recvfrom: filled with the sender.
     uint16_t port;  // same
 } socket_msg;
+
+// poll(entries, count, timeout_ticks)'s array element - mirrored by
+// proc/gui_toolkit/socket.h's gt_poll_entry.
+typedef struct __attribute__((packed)) {
+    int32_t handle;
+    uint16_t events;   // SOCKET_POLL_IN / SOCKET_POLL_OUT wanted
+    uint16_t revents;  // filled in: what is ready (ERR/HUP/NVAL always reported)
+} poll_entry;
+
+#define POLL_MAX_ENTRIES 64
+#define POLL_MAX_TIMEOUT 360000  // an hour
+
+// Waits until one of the sockets is ready or timeout_ticks pass. Handles
+// are resolved again on every round: one closed meanwhile (and its slot
+// reused) reads as NVAL, never as someone else's socket.
+static int64_t socket_poll(int caller_process, uint64_t user_entries, uint64_t count, uint64_t timeout_ticks) {
+    if (count == 0 || count > POLL_MAX_ENTRIES || !user_buf(user_entries, count * sizeof(poll_entry))) {
+        return -1;
+    }
+    poll_entry entries[POLL_MAX_ENTRIES];
+    const poll_entry* in = (const poll_entry*) user_entries;
+    for (uint64_t i = 0; i < count; i++) {
+        entries[i] = in[i];  // copied once: another thread can't change them mid-wait
+    }
+    if (timeout_ticks > POLL_MAX_TIMEOUT) {
+        timeout_ticks = POLL_MAX_TIMEOUT;
+    }
+    uint64_t start = g_tick_count;
+    int ready;
+    for (;;) {
+        net_poll();
+        ready = 0;
+        for (uint64_t i = 0; i < count; i++) {
+            int slot = object_from_handle(caller_process, entries[i].handle, OBJ_SOCKET, 0);
+            uint32_t events = slot < 0 ? SOCKET_POLL_NVAL : socket_events(slot);
+            uint32_t wanted = entries[i].events | SOCKET_POLL_ERR | SOCKET_POLL_HUP | SOCKET_POLL_NVAL;
+            entries[i].revents = (uint16_t) (events & wanted);
+            if (entries[i].revents != 0) {
+                ready++;
+            }
+        }
+        if (ready > 0 || g_tick_count - start >= timeout_ticks) {
+            break;
+        }
+        yield();
+    }
+    poll_entry* out = (poll_entry*) user_entries;
+    for (uint64_t i = 0; i < count; i++) {
+        out[i].revents = entries[i].revents;
+    }
+    return ready;
+}
 
 static void unpack_ip(uint32_t packed, uint8_t* out) {
     out[0] = (uint8_t) (packed >> 24);
@@ -114,7 +168,7 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         *result = ip_renew() ? 0 : (uint64_t) -1;
         return true;
     }
-    bool ours = (num >= 59 && num <= 63) || (num >= 119 && num <= 124);
+    bool ours = (num >= 59 && num <= 63) || (num >= 119 && num <= 124) || num == 177 || num == 178;
     if (!ours) {
         return false;
     }
@@ -140,6 +194,11 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         return true;
     }
 
+    if (num == 177) {  // poll(entries, count, timeout_ticks): sockets ready, 0 on timeout
+        *result = (uint64_t) socket_poll(caller_process, a1, a2, a3);
+        return true;
+    }
+
     int handle_idx = (int) a1;
     int required = 0;
     if (num == 60 || num == 62 || num == 124) {
@@ -158,6 +217,8 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         int accepted = socket_accept(slot, SOCKET_SYSCALL_TIMEOUT, &remote_ip[0], &remote_port);
         if (accepted >= 0) {
             *result = (uint64_t) (int64_t) grant_socket(caller_process, accepted);
+        } else if (accepted == SOCKET_WOULD_BLOCK) {
+            *result = (uint64_t) (int64_t) SOCKET_WOULD_BLOCK;
         }
         return true;
     }
@@ -196,7 +257,12 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     if (num == 122) {  // connect(handle, ip << 16 | port)
         uint8_t ip[4];
         unpack_ip((uint32_t) (a2 >> 16), &ip[0]);
-        *result = socket_connect(slot, &ip[0], (uint16_t) (a2 & 0xFFFF)) ? 0 : (uint64_t) -1;
+        *result = (uint64_t) (int64_t) socket_connect(slot, &ip[0], (uint16_t) (a2 & 0xFFFF));
+        return true;
+    }
+    if (num == 178) {  // set_nonblocking(handle, on)
+        socket_set_nonblocking(slot, a2 != 0);
+        *result = 0;
         return true;
     }
     if (!user_ptr(a2)) {

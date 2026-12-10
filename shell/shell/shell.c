@@ -156,7 +156,7 @@ bool split_two_args(char* args, char* first_out, char** second_out) {
 // kernel/gfx/cursor_image.h documents for g_cursor_image.pixels). Fixed
 // the same way: assign every pointer at runtime instead (real `lea`/`mov`
 // instructions, which -fPIC handles fine), lazily on first use.
-#define SHELL_COMMAND_COUNT 137
+#define SHELL_COMMAND_COUNT 140
 static const char* g_shell_commands[SHELL_COMMAND_COUNT];
 static bool g_shell_commands_initialized;
 
@@ -248,6 +248,9 @@ static void shell_commands_init(void) {
     g_shell_commands[134] = "wptest";
     g_shell_commands[135] = "cryptotest";
     g_shell_commands[136] = "tlstest";
+    g_shell_commands[137] = "nettest";
+    g_shell_commands[138] = "tcpstat";
+    g_shell_commands[139] = "tcpdrop";
     g_shell_commands_initialized = true;
 }
 
@@ -533,6 +536,10 @@ void run_command(void) {
         cmd_objs();
     } else if (streq(g_line_buffer, "netconns")) {
         cmd_netconns();
+    } else if (streq(g_line_buffer, "tcpstat")) {
+        cmd_tcpstat();
+    } else if (starts_with(g_line_buffer, "tcpdrop ")) {
+        cmd_tcpdrop(g_line_buffer + 8);
     } else if (streq(g_line_buffer, "disk")) {
         cmd_disk();
     } else if (streq(g_line_buffer, "diskwrite")) {
@@ -695,6 +702,10 @@ void run_command(void) {
         cmd_tlstest("");
     } else if (starts_with(g_line_buffer, "tlstest ")) {
         cmd_tlstest(g_line_buffer + 8);
+    } else if (streq(g_line_buffer, "nettest")) {
+        cmd_nettest("");
+    } else if (starts_with(g_line_buffer, "nettest ")) {
+        cmd_nettest(g_line_buffer + 8);
     } else if (streq(g_line_buffer, "clipboard")) {
         cmd_clipboard();
     } else if (streq(g_line_buffer, "ring3desktop")) {

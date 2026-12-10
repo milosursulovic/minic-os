@@ -34,6 +34,7 @@ typedef struct __attribute__((packed)) {
 
 // --- "net": userspace DNS resolver (proc/services/net/net_service.c) ---
 #define NET_OP_RESOLVE 1  // [op][hostname...] -> gt_resolve_reply
+#define NET_OP_RESOLVE6 2 // [op][hostname...] -> gt_resolve6_reply (AAAA)
 #define NET_HOSTNAME_MAX 64
 
 typedef struct __attribute__((packed)) {
@@ -41,6 +42,12 @@ typedef struct __attribute__((packed)) {
     uint8_t from_cache;
     uint32_t ip;  // GT_IP() packing
 } gt_resolve_reply;
+
+typedef struct __attribute__((packed)) {
+    uint8_t ok;
+    uint8_t from_cache;
+    uint8_t addr[16];  // network byte order
+} gt_resolve6_reply;
 
 static __attribute__((unused)) int g_gt_log_port = -1;
 static __attribute__((unused)) int g_gt_time_port = -1;
@@ -130,6 +137,28 @@ static __attribute__((unused)) bool gt_dns_resolve(const char* hostname, uint32_
         return false;
     }
     *ip_out = r.ip;
+    return true;
+}
+
+// AAAA lookup through the same service: the IPv6 address in addr_out[16].
+static __attribute__((unused)) bool gt_dns_resolve6(const char* hostname, uint8_t* addr_out) {
+    uint8_t req[1 + NET_HOSTNAME_MAX];
+    req[0] = NET_OP_RESOLVE6;
+    uint32_t n = 0;
+    while (hostname[n] != '\0') {
+        if (n >= NET_HOSTNAME_MAX) {
+            return false;
+        }
+        req[1 + n] = (uint8_t) hostname[n];
+        n = n + 1;
+    }
+    gt_resolve6_reply r;
+    if (gt_service_call("net", &g_gt_net_port, req, 1 + n, &r, sizeof(r)) != (int) sizeof(r) || !r.ok) {
+        return false;
+    }
+    for (int i = 0; i < 16; i++) {
+        addr_out[i] = r.addr[i];
+    }
     return true;
 }
 

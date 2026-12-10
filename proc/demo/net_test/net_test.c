@@ -1,0 +1,480 @@
+// Network stack checks from ring3: spawned by the shell's `nettest`, which
+// passes its arguments in NET_ARGS.
+//
+//   get <ip>:<port>/<path>    one HTTP/1.0 download over a blocking
+//                             socket: body bytes, SHA-256 of the body,
+//                             ticks taken (throughput = bytes / ticks)
+//   par <ip>:<port>/<prefix>  <prefix>1.bin .. <prefix>8.bin at once over
+//                             non-blocking sockets and one poll() loop
+//   dns <name>                A and AAAA through the net service
+//   dnsfake <ip>:<port> <n>   proc/lib/dns against tools/dns_test/fake_dns.py
+//   clock                     ticks per 5 RTC seconds (calibrates the above)
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "../../gui_toolkit.h"
+#include "../../lib/crypto/hash.h"
+#include "../../lib/dns/dns.h"
+
+#define RECV_CHUNK 16384
+
+__attribute__((noreturn)) static void exit_now(void) {
+    gt_syscall(12, 0, 0, 0);
+    __builtin_unreachable();
+}
+
+static size_t str_len(const char* s) {
+    size_t n = 0;
+    while (s[n]) {
+        n++;
+    }
+    return n;
+}
+
+static bool starts_with(const char* s, const char* prefix) {
+    while (*prefix) {
+        if (*s++ != *prefix++) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void join(char* out, size_t cap, const char* a, const char* b, const char* c) {
+    size_t n = 0;
+    const char* parts[3] = {a, b, c};
+    for (int i = 0; i < 3; i++) {
+        for (const char* p = parts[i]; p && *p && n + 1 < cap; p++) {
+            out[n++] = *p;
+        }
+    }
+    out[n] = 0;
+}
+
+static void print_line(const char* a, const char* b, uint64_t value) {
+    char line[160];
+    join(line, sizeof(line), "net: ", a, b);
+    gt_debug_print(line, value);
+}
+
+// "a.b.c.d:port/path" -> ip, port, path (path keeps its leading '/').
+static bool parse_target(const char* s, uint32_t* ip, uint16_t* port, const char** path) {
+    uint32_t value = 0;
+    for (int part = 0; part < 4; part++) {
+        uint32_t octet = 0;
+        int digits = 0;
+        while (*s >= '0' && *s <= '9' && digits < 3) {
+            octet = octet * 10 + (uint32_t) (*s++ - '0');
+            digits++;
+        }
+        if (digits == 0 || octet > 255 || *s++ != (part < 3 ? '.' : ':')) {
+            return false;
+        }
+        value = (value << 8) | octet;
+    }
+    uint32_t p = 0;
+    while (*s >= '0' && *s <= '9') {
+        p = p * 10 + (uint32_t) (*s++ - '0');
+    }
+    if (p == 0 || p > 65535 || *s != '/') {
+        return false;
+    }
+    *ip = value;
+    *port = (uint16_t) p;
+    *path = s;
+    return true;
+}
+
+// Tracks an HTTP response as it streams in: skips the header, hashes and
+// counts the body.
+typedef struct {
+    hash_ctx body_hash;
+    uint64_t body_bytes;
+    uint64_t total_bytes;
+    uint32_t header_match;  // how much of "\r\n\r\n" was seen
+    bool in_body;
+    char status[48];
+    uint32_t status_len;
+    bool status_done;
+} http_progress;
+
+static void http_init(http_progress* h) {
+    hash_init(&h->body_hash, HASH_SHA256);
+    h->body_bytes = 0;
+    h->total_bytes = 0;
+    h->header_match = 0;
+    h->in_body = false;
+    h->status_len = 0;
+    h->status_done = false;
+}
+
+static void http_feed(http_progress* h, const uint8_t* data, size_t len) {
+    h->total_bytes += len;
+    size_t i = 0;
+    while (!h->in_body && i < len) {
+        uint8_t c = data[i++];
+        if (!h->status_done) {
+            if (c == '\r' || c == '\n' || h->status_len + 1 >= sizeof(h->status)) {
+                h->status_done = true;
+            } else {
+                h->status[h->status_len++] = (char) c;
+            }
+        }
+        static const char END[4] = {'\r', '\n', '\r', '\n'};
+        h->header_match = c == (uint8_t) END[h->header_match] ? h->header_match + 1 : (c == '\r' ? 1 : 0);
+        if (h->header_match == 4) {
+            h->in_body = true;
+        }
+    }
+    if (h->in_body && i < len) {
+        hash_update(&h->body_hash, data + i, len - i);
+        h->body_bytes += len - i;
+    }
+}
+
+static void http_report(http_progress* h, const char* tag, uint64_t ticks) {
+    h->status[h->status_len] = 0;
+    uint8_t digest[32];
+    hash_final(&h->body_hash, digest);
+    uint64_t first8 = 0;
+    for (int i = 0; i < 8; i++) {
+        first8 = (first8 << 8) | digest[i];
+    }
+    print_line(tag, " status ok=0x", starts_with(h->status, "HTTP/1.0 200") || starts_with(h->status, "HTTP/1.1 200"));
+    print_line(tag, " body bytes=0x", h->body_bytes);
+    print_line(tag, " body sha256[0..8]=0x", first8);
+    print_line(tag, " ticks=0x", ticks);
+}
+
+static void build_request(char* out, size_t cap, const char* path) {
+    join(out, cap, "GET ", path, " HTTP/1.0\r\nUser-Agent: MiniC-OS nettest\r\n\r\n");
+}
+
+static void cmd_get(const char* target) {
+    uint32_t ip;
+    uint16_t port;
+    const char* path;
+    if (!parse_target(target, &ip, &port, &path)) {
+        print_line("bad target", "", 0);
+        return;
+    }
+    uint8_t* buf = (uint8_t*) gt_mem_map(RECV_CHUNK, GT_MEM_READ | GT_MEM_WRITE);
+    static http_progress h;
+    http_init(&h);
+    uint64_t start = gt_get_ticks();
+    int sock = gt_socket_create(GT_SOCKET_STREAM);
+    if (sock < 0 || !gt_socket_connect(sock, ip, port)) {
+        print_line("get: connect failed", "", 0);
+        return;
+    }
+    char request[192];
+    build_request(request, sizeof(request), path);
+    if (gt_socket_send(sock, (const uint8_t*) request, (uint16_t) str_len(request)) <= 0) {
+        print_line("get: send failed", "", 0);
+        gt_socket_close(sock);
+        return;
+    }
+    for (;;) {
+        int n = gt_socket_receive(sock, buf, RECV_CHUNK);
+        if (n <= 0) {
+            if (n != 0) {
+                print_line("get: receive ended with=0x", "", (uint64_t) (int64_t) n);
+            }
+            break;
+        }
+        http_feed(&h, buf, (size_t) n);
+    }
+    uint64_t ticks = gt_get_ticks() - start;
+    gt_socket_close(sock);
+    http_report(&h, "get", ticks);
+}
+
+// par: PAR_COUNT downloads at once over non-blocking sockets, one
+// gt_socket_poll() loop driving all of them.
+#define PAR_COUNT 8
+
+enum { PHASE_CONNECTING, PHASE_SENDING, PHASE_RECEIVING, PHASE_DONE, PHASE_FAILED };
+
+typedef struct {
+    int sock;
+    int phase;
+    char request[96];
+    uint32_t request_len;
+    uint32_t sent;
+    bool got_data;
+    int fail_phase;    // where it failed, and the call's result
+    int64_t fail_value;
+    http_progress http;
+} par_conn;
+
+static void par_fail(par_conn* c, int64_t value) {
+    c->fail_phase = c->phase;
+    c->fail_value = value;
+    c->phase = PHASE_FAILED;
+}
+
+static par_conn g_par[PAR_COUNT];
+
+static void cmd_par(const char* target) {
+    uint32_t ip;
+    uint16_t port;
+    const char* prefix;
+    if (!parse_target(target, &ip, &port, &prefix)) {
+        print_line("bad target", "", 0);
+        return;
+    }
+    uint8_t* buf = (uint8_t*) gt_mem_map(RECV_CHUNK, GT_MEM_READ | GT_MEM_WRITE);
+    uint64_t start = gt_get_ticks();
+    for (int i = 0; i < PAR_COUNT; i++) {
+        par_conn* c = &g_par[i];
+        char path[48];
+        char digit[2] = {(char) ('1' + i), 0};
+        join(path, sizeof(path), prefix, digit, ".bin");
+        build_request(c->request, sizeof(c->request), path);
+        c->request_len = (uint32_t) str_len(c->request);
+        c->sent = 0;
+        c->got_data = false;
+        http_init(&c->http);
+        c->sock = gt_socket_create(GT_SOCKET_STREAM);
+        c->phase = PHASE_CONNECTING;
+        if (c->sock < 0 || !gt_socket_set_nonblocking(c->sock, true)) {
+            par_fail(c, c->sock);
+            continue;
+        }
+        int r = gt_socket_connect_start(c->sock, ip, port);
+        if (r == 0) {
+            c->phase = PHASE_SENDING;
+        } else if (r != GT_SOCKET_WOULD_BLOCK) {
+            par_fail(c, r);
+        }
+    }
+    uint64_t polls = 0;
+    uint32_t max_receiving = 0;  // connections mid-transfer at the same time
+    for (;;) {
+        gt_poll_entry entries[PAR_COUNT];
+        int index[PAR_COUNT];
+        uint32_t n = 0;
+        for (int i = 0; i < PAR_COUNT; i++) {
+            par_conn* c = &g_par[i];
+            if (c->phase == PHASE_DONE || c->phase == PHASE_FAILED) {
+                continue;
+            }
+            entries[n].handle = c->sock;
+            entries[n].events = c->phase == PHASE_RECEIVING ? GT_POLL_IN : GT_POLL_OUT;
+            entries[n].revents = 0;
+            index[n] = i;
+            n++;
+        }
+        if (n == 0) {
+            break;
+        }
+        polls++;
+        int ready = gt_socket_poll(entries, n, 3000);
+        if (ready <= 0) {
+            print_line("par: poll timed out or failed=0x", "", (uint64_t) (int64_t) ready);
+            break;
+        }
+        for (uint32_t e = 0; e < n; e++) {
+            par_conn* c = &g_par[index[e]];
+            uint16_t rev = entries[e].revents;
+            if (rev == 0) {
+                continue;
+            }
+            if (c->phase == PHASE_CONNECTING) {
+                if (rev & GT_POLL_ERR) {
+                    par_fail(c, rev);
+                } else {
+                    c->phase = PHASE_SENDING;
+                }
+            }
+            if (c->phase == PHASE_SENDING) {
+                int s = gt_socket_send(c->sock, (const uint8_t*) c->request + c->sent,
+                                       (uint16_t) (c->request_len - c->sent));
+                if (s > 0) {
+                    c->sent += (uint32_t) s;
+                } else if (s != GT_SOCKET_WOULD_BLOCK) {
+                    par_fail(c, s);
+                }
+                if (c->sent == c->request_len) {
+                    c->phase = PHASE_RECEIVING;
+                }
+                continue;
+            }
+            if (c->phase == PHASE_RECEIVING) {
+                // One read per ready socket per round: every connection
+                // gets its turn instead of the first one draining to the end.
+                int r = gt_socket_receive(c->sock, buf, RECV_CHUNK);
+                if (r > 0) {
+                    c->got_data = true;
+                    http_feed(&c->http, buf, (size_t) r);
+                } else if (r == 0) {
+                    c->phase = PHASE_DONE;
+                } else if (r != GT_SOCKET_WOULD_BLOCK) {
+                    par_fail(c, r);
+                }
+            }
+        }
+        uint32_t receiving = 0;
+        for (int i = 0; i < PAR_COUNT; i++) {
+            if (g_par[i].phase == PHASE_RECEIVING && g_par[i].got_data) {
+                receiving++;
+            }
+        }
+        if (receiving > max_receiving) {
+            max_receiving = receiving;
+        }
+    }
+    uint64_t ticks = gt_get_ticks() - start;
+    uint32_t done = 0;
+    uint64_t total = 0;
+    for (int i = 0; i < PAR_COUNT; i++) {
+        par_conn* c = &g_par[i];
+        char tag[16];
+        char digit[2] = {(char) ('1' + i), 0};
+        join(tag, sizeof(tag), "par ", digit, NULL);
+        if (c->phase == PHASE_DONE) {
+            done++;
+            total += c->http.body_bytes;
+            http_report(&c->http, tag, 0);
+        } else {
+            print_line(tag, " failed in phase=0x", (uint64_t) c->fail_phase);
+            print_line(tag, " failed with=0x", (uint64_t) c->fail_value);
+        }
+        gt_socket_close(c->sock);
+    }
+    print_line("par: completed=0x", "", done);
+    print_line("par: max transferring at once=0x", "", max_receiving);
+    print_line("par: total body bytes=0x", "", total);
+    print_line("par: polls=0x", "", polls);
+    print_line("par: ticks=0x", "", ticks);
+}
+
+static char hex_digit(uint8_t v) {
+    return (char) (v < 10 ? '0' + v : 'a' + v - 10);
+}
+
+// dns <name>: A and AAAA through the net service.
+static void cmd_dns(const char* name) {
+    uint32_t ip;
+    bool ok4 = gt_dns_resolve(name, &ip);
+    print_line("dns A ok=0x", "", ok4);
+    if (ok4) {
+        print_line("dns A=0x", "", ip);
+    }
+    uint8_t addr[16];
+    bool ok6 = gt_dns_resolve6(name, addr);
+    print_line("dns AAAA ok=0x", "", ok6);
+    if (ok6) {
+        char text[48];
+        int n = 0;
+        for (int i = 0; i < 16; i++) {
+            text[n++] = hex_digit(addr[i] >> 4);
+            text[n++] = hex_digit(addr[i] & 15);
+            if (i % 2 == 1 && i < 15) {
+                text[n++] = ':';
+            }
+        }
+        text[n] = 0;
+        print_line("dns AAAA=", text, 0);
+    }
+}
+
+// dnsfake <ip>:<port> <name>: proc/lib/dns straight at a test server
+// (tools/dns_test/fake_dns.py) that answers with forged replies first.
+static int fake_send(void* ctx, const uint8_t* data, size_t len) {
+    return gt_socket_send(*(int*) ctx, data, (uint16_t) len);
+}
+
+static int fake_recv(void* ctx, uint8_t* buf, size_t len) {
+    gt_poll_entry e;
+    e.handle = *(int*) ctx;
+    e.events = GT_POLL_IN;
+    e.revents = 0;
+    if (gt_socket_poll(&e, 1, 200) <= 0) {
+        return 0;
+    }
+    int n = gt_socket_receive(e.handle, buf, (uint32_t) len);
+    return n > 0 ? n : 0;
+}
+
+static bool fake_random(uint8_t* buf, size_t len) {
+    return gt_random(buf, (uint32_t) len);
+}
+
+static void cmd_dnsfake(const char* args) {
+    uint32_t ip;
+    uint16_t port;
+    const char* rest;
+    // parse_target wants a '/' after the port: accept "ip:port name".
+    char target[40];
+    size_t i = 0;
+    while (args[i] && args[i] != ' ' && i + 2 < sizeof(target)) {
+        target[i] = args[i];
+        i++;
+    }
+    target[i] = '/';
+    target[i + 1] = 0;
+    const char* name = args[i] == ' ' ? args + i + 1 : "";
+    if (!parse_target(target, &ip, &port, &rest)) {
+        print_line("bad target", "", 0);
+        return;
+    }
+    int sock = gt_socket_create(GT_SOCKET_DGRAM);
+    if (sock < 0 || !gt_socket_set_nonblocking(sock, true) || !gt_socket_connect(sock, ip, port)) {
+        print_line("dnsfake: socket failed", "", 0);
+        return;
+    }
+    dns_transport t;
+    t.send = fake_send;
+    t.recv = fake_recv;
+    t.ctx = &sock;
+    t.random = fake_random;
+    t.attempts = 3;
+    uint8_t addr[16];
+    uint32_t ttl = 0, ignored = 0;
+    dns_result r = dns_resolve(&t, name, DNS_TYPE_A, addr, &ttl, &ignored);
+    gt_socket_close(sock);
+    print_line("dnsfake result: ", dns_result_string(r), (uint64_t) r);
+    print_line("dnsfake replies ignored=0x", "", ignored);
+    if (r == DNS_OK) {
+        print_line("dnsfake A=0x", "", GT_IP(addr[0], addr[1], addr[2], addr[3]));
+    }
+}
+
+// Ticks per 5 RTC seconds, so tick counts above convert to real time.
+static void cmd_clock(void) {
+    uint8_t h = 0, m = 0, s0 = 0, s = 0;
+    gt_get_time(&h, &m, &s0);
+    do {
+        gt_get_time(&h, &m, &s);
+    } while (s == s0);  // wait for a second boundary
+    uint64_t start = gt_get_ticks();
+    uint8_t target = (uint8_t) ((s + 5) % 60);
+    do {
+        gt_get_time(&h, &m, &s);
+    } while (s != target);
+    print_line("ticks per 5 rtc seconds=0x", "", gt_get_ticks() - start);
+}
+
+__attribute__((section(".text.start"))) void _start(void) {
+    char args[96];
+    if (gt_env_get("NET_ARGS", args, sizeof(args)) < 0) {
+        args[0] = 0;
+    }
+    if (starts_with(args, "clock")) {
+        cmd_clock();
+    } else if (starts_with(args, "dnsfake ")) {
+        cmd_dnsfake(args + 8);
+    } else if (starts_with(args, "dns ")) {
+        cmd_dns(args + 4);
+    } else if (starts_with(args, "par ")) {
+        cmd_par(args + 4);
+    } else if (starts_with(args, "get ")) {
+        cmd_get(args + 4);
+    } else {
+        print_line("usage: nettest get <ip>:<port>/<path>", "", 0);
+    }
+    print_line("done", "", 0);
+    exit_now();
+}

@@ -19,6 +19,7 @@
 #include "../ip/ip.h"
 #include "../arp/arp.h"
 #include "../netdev/netdev.h"
+#include "../core/net_core.h"
 #include "../../isr/isr.h"
 #include "../../sched/task.h"
 #include "../../drivers/io/io.h"
@@ -188,7 +189,7 @@ static bool dhcp_wait_reply(uint32_t xid, uint8_t expected_msg_type, uint64_t ti
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < timeout_ticks) {
         yield();
-        uint16_t len = netdev_receive(&buf[0], 600);
+        uint16_t len = net_receive_unclaimed(&buf[0], 600);
         if (len == 0) {
             continue;
         }

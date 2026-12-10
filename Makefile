@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/demo/net_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 
 .PHONY: all run iso disk clean sign_exec packages
@@ -209,10 +209,11 @@ $(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
 # Shell test programs built like the apps (-O2, x87/SSE, runtime):
 # proc/demo/<name>/<name>.c, wrapped by <name>_blob.s - `fputest`
 # (userland FPU state), `rngtest` (the CSPRNG syscall), `wptest` (CR0.WP)
-# `cryptotest` (proc/lib/crypto/) and `tlstest` (proc/lib/tls/).
+# `cryptotest` (proc/lib/crypto/), `tlstest` (proc/lib/tls/) and
+# `nettest` (sockets, TCP throughput, parallel connections, DNS).
 # <name>_EXTRA_OBJS adds objects beyond the program's own .c file and the
 # runtime.
-USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test
+USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test net_test
 
 # The userland crypto library: proc/lib/crypto/ plus the two kernel
 # sources it shares (portable, also built into the host tools).
@@ -225,6 +226,7 @@ crypto_test_EXTRA_OBJS := $(BUILD_DIR)/user/proc/demo/crypto_test/runner.o $(CRY
 TLS_LIB_SRCS := $(wildcard proc/lib/tls/*.c)
 TLS_LIB_OBJS := $(addprefix $(BUILD_DIR)/user/,$(TLS_LIB_SRCS:.c=.o))
 tls_test_EXTRA_OBJS := $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS)
+net_test_EXTRA_OBJS := $(CRYPTO_LIB_OBJS) $(BUILD_DIR)/user/proc/lib/dns/dns.o
 
 define USER_DEMO_RULES
 $(BUILD_DIR)/proc/demo/$(1)/$(1).bin: $(BUILD_DIR)/user/proc/demo/$(1)/$(1).o $$($(1)_EXTRA_OBJS) $(USER_RUNTIME_OBJ) proc/ring3.ld
@@ -327,13 +329,16 @@ $(BUILD_DIR)/kernel/net/rtw89/rtw89_fw_blob.o: kernel/net/rtw89/rtw89_fw_blob.s 
 # .incbin wrapper as every program above, generated from one template
 # instead of another copy of the same nine lines per service.
 SERVICE_NAMES := log time net
+# <name>_SERVICE_EXTRA_OBJS: library objects a service links in (built
+# like the apps' - ring3 code either way).
+net_SERVICE_EXTRA_OBJS := $(BUILD_DIR)/user/proc/lib/dns/dns.o
 
 define SERVICE_RULES
-$(BUILD_DIR)/proc/services/$(1)/$(1)_service.bin: proc/services/$(1)/$(1)_service.c proc/gui_toolkit.h proc/ring3.ld
+$(BUILD_DIR)/proc/services/$(1)/$(1)_service.bin: proc/services/$(1)/$(1)_service.c proc/gui_toolkit.h proc/ring3.ld $$($(1)_SERVICE_EXTRA_OBJS)
 	@mkdir -p $(BUILD_DIR)/proc/services/$(1)
 	$(CC) $(CFLAGS) -MMD -MP -MT $$@ -MF $(BUILD_DIR)/proc/services/$(1)/$(1)_service.d -S -o $(BUILD_DIR)/proc/services/$(1)/$(1)_service.gen.s $$<
 	{ echo ".code64"; cat $(BUILD_DIR)/proc/services/$(1)/$(1)_service.gen.s; } | $(AS) --32 -o $(BUILD_DIR)/proc/services/$(1)/$(1)_service_raw.o
-	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/services/$(1)/$(1)_service_linked.elf $(BUILD_DIR)/proc/services/$(1)/$(1)_service_raw.o
+	$(LD) -m elf_i386 -T proc/ring3.ld -o $(BUILD_DIR)/proc/services/$(1)/$(1)_service_linked.elf $(BUILD_DIR)/proc/services/$(1)/$(1)_service_raw.o $$($(1)_SERVICE_EXTRA_OBJS)
 	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents $(BUILD_DIR)/proc/services/$(1)/$(1)_service_linked.elf $$@
 
 $(BUILD_DIR)/proc/services/$(1)/$(1)_service_blob.o: proc/services/$(1)/$(1)_service_blob.s $(BUILD_DIR)/proc/services/$(1)/$(1)_service.bin
@@ -505,6 +510,18 @@ build/tools/cert_test: tools/tls_test/cert_test.c $(TLS_HOST_LIB) $(TLS_HOST_HDR
 build/tools/tls_client: tools/tls_test/tls_client.c $(TLS_HOST_LIB) $(TLS_HOST_HDRS)
 	@mkdir -p build/tools
 	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -I. -o $@ tools/tls_test/tls_client.c $(TLS_HOST_LIB)
+
+# proc/lib/dns/ against crafted replies (tools/dns_test/dns_test.c):
+# forged IDs, other questions, server errors, broken records, plus a
+# mutation fuzz - under ASan/UBSan. In QEMU, `nettest dnsfake` runs the
+# same code against tools/dns_test/fake_dns.py on the host.
+build/tools/dns_test: tools/dns_test/dns_test.c proc/lib/dns/dns.c proc/lib/dns/dns.h
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ tools/dns_test/dns_test.c proc/lib/dns/dns.c
+
+.PHONY: dnstest-host
+dnstest-host: build/tools/dns_test
+	build/tools/dns_test
 
 .PHONY: tlstest-host
 tlstest-host: build/tools/cert_test build/tools/tls_client build/tls_test/roots.der

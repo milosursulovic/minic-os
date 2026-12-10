@@ -59,36 +59,62 @@ static void print_ip6(uint8_t* ip6) {
     }
 }
 
+static void print_both(const char* text) {
+    vga_print(text);
+    serial_print(text);
+}
+
+static void print_field(const char* label, uint64_t value) {
+    print_both(label);
+    print_hex(value);
+}
+
 void cmd_netconns(void) {
-    vga_print("tcp connections:");
-    serial_print("tcp connections:");
-    int i = 0;
-    while (i < TCP_CONNECTION_SLOTS) {
-        if (g_tcp_connections[i].used) {
-            vga_print(" conn");
-            serial_print(" conn");
-            print_hex((uint64_t) i);
-            vga_print(" local_port=0x");
-            serial_print(" local_port=0x");
-            print_hex((uint64_t) g_tcp_connections[i].local_port);
-            vga_print(" remote=0x");
-            serial_print(" remote=0x");
-            print_hex((uint64_t) g_tcp_connections[i].remote_ip[0]);
-            vga_print(".0x");
-            serial_print(".0x");
-            print_hex((uint64_t) g_tcp_connections[i].remote_ip[1]);
-            vga_print(".0x");
-            serial_print(".0x");
-            print_hex((uint64_t) g_tcp_connections[i].remote_ip[2]);
-            vga_print(".0x");
-            serial_print(".0x");
-            print_hex((uint64_t) g_tcp_connections[i].remote_ip[3]);
-            vga_print(":0x");
-            serial_print(":0x");
-            print_hex((uint64_t) g_tcp_connections[i].remote_port);
+    print_both("tcp connections:");
+    for (int i = 0; i < TCP_MAX_CONNECTIONS; i++) {
+        tcp_info info;
+        if (!tcp_connection_info(i, &info)) {
+            continue;
         }
-        i = i + 1;
+        print_field("\n conn", (uint64_t) i);
+        print_both(" ");
+        print_both(tcp_state_name(info.state));
+        print_field(" local_port=0x", info.local_port);
+        print_field(" remote=0x", info.remote_ip[0]);
+        print_field(".0x", info.remote_ip[1]);
+        print_field(".0x", info.remote_ip[2]);
+        print_field(".0x", info.remote_ip[3]);
+        print_field(":0x", info.remote_port);
+        print_field(" rx=0x", info.rx_queued);
+        print_field(" tx=0x", info.tx_queued);
     }
+    print_both("\n");
+}
+
+// TCP counters since boot (kernel/net/tcp/tcp.h's tcp_stats_t).
+void cmd_tcpstat(void) {
+    print_field("tcp: in=0x", g_tcp_stats.segments_in);
+    print_field(" out=0x", g_tcp_stats.segments_out);
+    print_field(" bad_checksum=0x", g_tcp_stats.bad_checksum);
+    print_field(" out_of_order=0x", g_tcp_stats.out_of_order);
+    print_field(" retransmits=0x", g_tcp_stats.retransmits);
+    print_field(" fast_retransmits=0x", g_tcp_stats.fast_retransmits);
+    print_field(" resets_sent=0x", g_tcp_stats.resets_sent);
+    print_field(" debug_dropped=0x", g_tcp_stats.debug_dropped);
+    print_both("\n");
+}
+
+// tcpdrop N: drop every Nth incoming TCP data segment (0 = off) - a lossy
+// wire on demand, for the out-of-order and retransmission paths.
+void cmd_tcpdrop(const char* arg) {
+    uint32_t n = 0;
+    while (*arg >= '0' && *arg <= '9') {
+        n = n * 10 + (uint32_t) (*arg - '0');
+        arg++;
+    }
+    g_tcp_debug_drop_every = n;
+    print_field("tcpdrop: every=0x", n);
+    print_both("\n");
 }
 
 // Resolves the gateway, resolves it again (cache hit), resolves the DNS

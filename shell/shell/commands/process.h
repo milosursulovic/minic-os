@@ -18,6 +18,7 @@ void cmd_fputest(const char* mode);
 void cmd_rngtest(void);
 void cmd_cryptotest(void);
 void cmd_tlstest(const char* args);
+void cmd_nettest(const char* args);
 void cmd_wptest(const char* mode);
 
 #pragma GCC visibility pop

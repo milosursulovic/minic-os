@@ -5,6 +5,7 @@
 
 #include "arp.h"
 #include "../netdev/netdev.h"
+#include "../core/net_core.h"
 #include "../e1000/e1000.h"  // e1000_init/e1000_init_rings - real e1000-specific bring-up, unrelated to netdev's send/receive/get_mac dispatch (rtw89_init() is WiFi's own, separate init path, kmain.c)
 #include "../ip/ip.h"
 #include "../../isr/isr.h"
@@ -146,7 +147,7 @@ bool arp_resolve(uint8_t* target_ip, uint8_t* mac_out) {
     uint8_t reply[64];
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < ARP_TIMEOUT_TICKS) {
-        uint16_t len = netdev_receive(&reply[0], 64);
+        uint16_t len = net_receive_unclaimed(&reply[0], 64);
         if (len > 0) {
             bool is_arp = reply[12] == 0x08 && reply[13] == 0x06;
             bool is_reply_op = reply[20] == 0x00 && reply[21] == 0x02;

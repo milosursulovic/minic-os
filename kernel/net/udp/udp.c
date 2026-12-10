@@ -5,6 +5,7 @@
 #include "../ip/ip.h"
 #include "../arp/arp.h"
 #include "../netdev/netdev.h"
+#include "../core/net_core.h"
 #include "../../isr/isr.h"
 #include "../../sched/task.h"
 
@@ -125,7 +126,7 @@ uint16_t udp_receive_from(uint16_t dst_port, uint8_t* filter_ip, uint16_t filter
     uint8_t reply[42 + UDP_MAX_PAYLOAD];
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < timeout_ticks) {
-        uint16_t len = netdev_receive(&reply[0], (uint16_t) sizeof(reply));
+        uint16_t len = net_receive_unclaimed(&reply[0], (uint16_t) sizeof(reply));
         if (len >= 42 && reply[12] == 0x08 && reply[13] == 0x00 && reply[14 + 9] == IP_PROTOCOL_UDP) {
             uint8_t* src_ip = &reply[14 + 12];
             uint16_t src_port = (((uint16_t) reply[34]) << 8) | ((uint16_t) reply[35]);

@@ -4,6 +4,7 @@
 #include "../ipv6/ipv6.h"
 #include "../ndp/ndp.h"
 #include "../netdev/netdev.h"
+#include "../core/net_core.h"
 #include "../../isr/isr.h"
 #include "../../sched/task.h"
 
@@ -91,7 +92,7 @@ bool icmp6_ping(uint8_t* target_ip6, uint16_t identifier, uint16_t sequence) {
     uint8_t reply[128];
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < 2000) {
-        uint16_t len = netdev_receive(&reply[0], 128);
+        uint16_t len = net_receive_unclaimed(&reply[0], 128);
         if (len > 0) {
             bool is_ipv6 = reply[12] == 0x86 && reply[13] == 0xDD;
             if (is_ipv6) {

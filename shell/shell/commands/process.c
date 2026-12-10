@@ -28,6 +28,8 @@ extern uint8_t g_crypto_test_prog_start;
 extern uint8_t g_crypto_test_prog_end;
 extern uint8_t g_tls_test_prog_start;
 extern uint8_t g_tls_test_prog_end;
+extern uint8_t g_net_test_prog_start;
+extern uint8_t g_net_test_prog_end;
 extern uint8_t g_wp_test_prog_start;
 extern uint8_t g_wp_test_prog_end;
 #pragma GCC visibility pop
@@ -335,6 +337,11 @@ void cmd_cryptotest(void) {
 // A network round trip plus a full handshake: more time than the others.
 void cmd_tlstest(const char* args) {
     run_test_program_for(&g_tls_test_prog_start, &g_tls_test_prog_end, "tlstest", "TLS_ARGS", args, NULL, 12000);
+}
+
+// Large downloads and parallel transfers: the longest wait of all.
+void cmd_nettest(const char* args) {
+    run_test_program_for(&g_net_test_prog_start, &g_net_test_prog_end, "nettest", "NET_ARGS", args, NULL, 60000);
 }
 
 void cmd_wptest(const char* mode) {

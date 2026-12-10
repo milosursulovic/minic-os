@@ -6,6 +6,7 @@
 #include "../ipv6/ipv6.h"
 #include "../arp/arp.h"
 #include "../netdev/netdev.h"
+#include "../core/net_core.h"
 #include "../../isr/isr.h"
 #include "../../sched/task.h"
 
@@ -139,7 +140,7 @@ static bool ndp_wait_neighbor_advertisement(uint8_t* target_ip6, uint64_t timeou
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < timeout_ticks) {
         yield();
-        uint16_t len = netdev_receive(&buf[0], 128);
+        uint16_t len = net_receive_unclaimed(&buf[0], 128);
         if (len == 0) {
             continue;
         }
@@ -245,7 +246,7 @@ static bool ndp_wait_router_advertisement(uint64_t timeout_ticks, uint8_t* prefi
     uint64_t start_tick = g_tick_count;
     while (g_tick_count - start_tick < timeout_ticks) {
         yield();
-        uint16_t len = netdev_receive(&buf[0], 300);
+        uint16_t len = net_receive_unclaimed(&buf[0], 300);
         if (len == 0) {
             continue;
         }

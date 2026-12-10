@@ -191,17 +191,24 @@ bool e1000_init_rings(void) {
         return false;
     }
     g_rx_ring = (rx_descriptor*) rx_ring_frame;
+    // RCTL.BSIZE = 2048: two receive buffers per 4KB frame. 256 of them
+    // hold a full 64KB TCP window of 1514-byte frames several times over
+    // - with the old 8, a burst of more than 8 frames between two polls
+    // was dropped by the NIC itself.
     i = 0;
     while (i < RX_RING_SIZE) {
-        void* buf = alloc_frame();
-        if (buf == NULL) {
+        uint8_t* frame = (uint8_t*) alloc_frame();
+        if (frame == NULL) {
             return false;
         }
-        g_rx_buffers[i] = (uint8_t*) buf;
-        g_rx_ring[i].buffer_addr = (uint64_t) buf;
-        g_rx_ring[i].length = 0;
-        g_rx_ring[i].status = 0;
-        i = i + 1;
+        for (uint32_t half = 0; half < 2; half++) {
+            uint8_t* buf = frame + half * E1000_RX_BUFFER_SIZE;
+            g_rx_buffers[i + half] = buf;
+            g_rx_ring[i + half].buffer_addr = (uint64_t) buf;
+            g_rx_ring[i + half].length = 0;
+            g_rx_ring[i + half].status = 0;
+        }
+        i = i + 2;
     }
 
     e1000_write_reg(E1000_REG_RDBAL, (uint32_t) ((uint64_t) rx_ring_frame));
@@ -246,18 +253,25 @@ bool e1000_send(uint8_t* data, uint16_t len) {
 // a real reply should call this repeatedly against a tick-based timeout instead.
 static uint32_t g_rx_head;
 
-uint16_t e1000_receive(uint8_t* out, uint16_t max_len) {
+// One frame if the hardware has one ready - spins up to `spins` times
+// waiting for it.
+static uint16_t e1000_receive_spin(uint8_t* out, uint16_t max_len, uint32_t max_spins) {
     uint32_t spins = 0;
-    while (spins < 20000) {
+    while (spins < max_spins) {
         if ((g_rx_ring[g_rx_head].status & 0x01) != 0) {
             uint16_t len = g_rx_ring[g_rx_head].length;
             uint16_t copy_len = len;
             if (copy_len > max_len) {
                 copy_len = max_len;
             }
+            const uint8_t* src = g_rx_buffers[g_rx_head];
             uint16_t i = 0;
+            while (i + 8 <= copy_len) {
+                *(uint64_t*) (out + i) = *(const uint64_t*) (src + i);
+                i = i + 8;
+            }
             while (i < copy_len) {
-                out[i] = g_rx_buffers[g_rx_head][i];
+                out[i] = src[i];
                 i = i + 1;
             }
             g_rx_ring[g_rx_head].status = 0;
@@ -268,4 +282,12 @@ uint16_t e1000_receive(uint8_t* out, uint16_t max_len) {
         spins = spins + 1;
     }
     return 0;
+}
+
+uint16_t e1000_receive(uint8_t* out, uint16_t max_len) {
+    return e1000_receive_spin(out, max_len, 20000);
+}
+
+uint16_t e1000_try_receive(uint8_t* out, uint16_t max_len) {
+    return e1000_receive_spin(out, max_len, 1);
 }

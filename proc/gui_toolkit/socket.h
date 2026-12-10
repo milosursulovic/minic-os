@@ -71,6 +71,43 @@ static __attribute__((unused)) bool gt_socket_connect(int handle, uint32_t ip, u
     return gt_syscall(122, (uint64_t) handle, ((uint64_t) ip << 16) | (uint64_t) port, 0) == 0;
 }
 
+// --- Non-blocking sockets and poll (syscalls 177/178) ---
+//
+// In non-blocking mode connect/accept/send/receive return
+// GT_SOCKET_WOULD_BLOCK instead of waiting; gt_socket_poll() waits for
+// any of several sockets at once.
+
+#define GT_SOCKET_WOULD_BLOCK (-3)
+
+#define GT_POLL_IN 1     // data, EOF, an incoming connection, or an error
+#define GT_POLL_OUT 2    // can send - a non-blocking connect finished (check ERR)
+#define GT_POLL_ERR 4    // reset, refused, timed out
+#define GT_POLL_HUP 8    // the peer closed
+#define GT_POLL_NVAL 16  // not a socket handle
+
+// Mirrors kernel/syscall/handlers/socket.c's poll_entry.
+typedef struct __attribute__((packed)) {
+    int32_t handle;
+    uint16_t events;
+    uint16_t revents;
+} gt_poll_entry;
+
+static __attribute__((unused)) bool gt_socket_set_nonblocking(int handle, bool on) {
+    return gt_syscall(178, (uint64_t) handle, on ? 1 : 0, 0) == 0;
+}
+
+// 0 = connected, GT_SOCKET_WOULD_BLOCK = under way (poll for GT_POLL_OUT),
+// -1 = failed.
+static __attribute__((unused)) int gt_socket_connect_start(int handle, uint32_t ip, uint16_t port) {
+    return (int) (int64_t) gt_syscall(122, (uint64_t) handle, ((uint64_t) ip << 16) | (uint64_t) port, 0);
+}
+
+// Entries ready (revents set), 0 on timeout, -1 on bad arguments. At most
+// 64 entries; timeout in ticks (0 = just check).
+static __attribute__((unused)) int gt_socket_poll(gt_poll_entry* entries, uint32_t count, uint64_t timeout_ticks) {
+    return (int) (int64_t) gt_syscall(177, (uint64_t) entries, count, timeout_ticks);
+}
+
 static __attribute__((unused)) int gt_socket_sendto(int handle, const uint8_t* data, uint32_t len, uint32_t ip, uint16_t port) {
     gt_socket_msg msg;
     msg.buf = (uint64_t) data;

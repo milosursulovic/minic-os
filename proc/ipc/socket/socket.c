@@ -1,24 +1,32 @@
 #include "socket.h"
 #include "../../../kernel/net/tcp/tcp.h"
 #include "../../../kernel/net/udp/udp.h"
+#include "../../../kernel/net/core/net_core.h"
 #include "../../../kernel/lib/rand.h"
+#include "../../../kernel/isr/isr.h"
+#include "../../../kernel/sched/task.h"
 
 socket_entry g_sockets[SOCKET_SLOTS];
-
-// TCP client stream state per socket slot - only meaningful while that
-// slot is SOCKET_STATE_CONNECTED. Kept out of socket_entry itself
-// because tcp_conn_t carries a 1500-byte pending buffer.
-static tcp_conn_t g_socket_streams[SOCKET_SLOTS];
-
-// tcp_send_segment() builds each segment in a 1500-byte frame (54 bytes
-// of headers), so larger sends are split here.
-#define SOCKET_TCP_CHUNK 1024
 
 // Unbound datagram sockets get a random port from the IANA dynamic range
 // (RFC 6056): a sequential one let anyone predict the next query's source
 // port - half of what stops a spoofed DNS reply (RFC 5452).
 #define SOCKET_EPHEMERAL_BASE 49152
 #define SOCKET_EPHEMERAL_COUNT 16384
+
+#define CONNECT_TIMEOUT 1600   // the SYN's own retries end it first
+#define UDP_QUEUE_LEN 4        // datagrams waiting per socket; more are dropped
+
+typedef struct {
+    uint16_t len;
+    uint8_t src_ip[4];
+    uint16_t src_port;
+    uint8_t data[UDP_MAX_PAYLOAD];
+} queued_datagram;
+
+static queued_datagram g_udp_queue[SOCKET_SLOTS][UDP_QUEUE_LEN];
+static uint8_t g_udp_head[SOCKET_SLOTS];
+static uint8_t g_udp_count[SOCKET_SLOTS];
 
 static uint64_t disable_interrupts(void) {
     uint64_t saved_flags;
@@ -35,12 +43,10 @@ static bool valid_slot(int slot) {
 }
 
 static bool port_in_use(uint8_t type, uint16_t port) {
-    int i = 0;
-    while (i < SOCKET_SLOTS) {
+    for (int i = 0; i < SOCKET_SLOTS; i++) {
         if (g_sockets[i].used && g_sockets[i].type == type && g_sockets[i].local_port == port) {
             return true;
         }
-        i = i + 1;
     }
     return false;
 }
@@ -48,30 +54,48 @@ static bool port_in_use(uint8_t type, uint16_t port) {
 // Interrupts off: two tasks allocating at once must not get the same slot.
 static int alloc_slot(uint8_t type, uint8_t state) {
     uint64_t flags = disable_interrupts();
-    int i = 0;
-    while (i < SOCKET_SLOTS) {
+    for (int i = 0; i < SOCKET_SLOTS; i++) {
         if (!g_sockets[i].used) {
-            g_sockets[i].used = true;
-            g_sockets[i].type = type;
-            g_sockets[i].state = state;
-            g_sockets[i].tcp_slot = -1;
-            g_sockets[i].local_port = 0;
-            g_sockets[i].has_peer = false;
-            g_sockets[i].peer_port = 0;
+            socket_entry* s = &g_sockets[i];
+            s->used = true;
+            s->type = type;
+            s->state = state;
+            s->nonblocking = false;
+            s->conn = -1;
+            s->listener = -1;
+            s->local_port = 0;
+            s->has_peer = false;
+            s->peer_port = 0;
+            g_udp_head[i] = 0;
+            g_udp_count[i] = 0;
             restore_interrupts(flags);
             return i;
         }
-        i = i + 1;
     }
     restore_interrupts(flags);
     return -1;
 }
 
 static void copy_ip(uint8_t* dst, const uint8_t* src) {
-    int i = 0;
-    while (i < 4) {
+    for (int i = 0; i < 4; i++) {
         dst[i] = src[i];
-        i = i + 1;
+    }
+}
+
+// Waits (polling the network) until the socket has one of `events`, or
+// timeout. The events present, 0 on timeout.
+static uint32_t wait_events(int socket_slot, uint32_t events, uint64_t timeout_ticks) {
+    uint64_t start = g_tick_count;
+    for (;;) {
+        net_poll();
+        uint32_t present = socket_events(socket_slot) & (events | SOCKET_POLL_ERR | SOCKET_POLL_HUP);
+        if (present != 0) {
+            return present;
+        }
+        if (g_tick_count - start >= timeout_ticks) {
+            return 0;
+        }
+        yield();
     }
 }
 
@@ -120,7 +144,7 @@ bool socket_listen(int socket_slot) {
     if (listener < 0) {
         return false;
     }
-    s->tcp_slot = listener;
+    s->listener = listener;
     s->state = SOCKET_STATE_LISTENING;
     return true;
 }
@@ -137,7 +161,13 @@ int socket_create_listener(uint16_t port) {
     return slot;
 }
 
-// DGRAM sockets get an ephemeral local port on first use, like a real
+void socket_set_nonblocking(int socket_slot, bool on) {
+    if (valid_slot(socket_slot)) {
+        g_sockets[socket_slot].nonblocking = on;
+    }
+}
+
+// DGRAM sockets get a random local port on first use, like a real
 // stack's implicit bind on sendto()/connect().
 static bool ensure_dgram_bound(int socket_slot) {
     if (g_sockets[socket_slot].state == SOCKET_STATE_BOUND) {
@@ -146,51 +176,89 @@ static bool ensure_dgram_bound(int socket_slot) {
     return socket_bind(socket_slot, 0);
 }
 
-bool socket_connect(int socket_slot, uint8_t* ip, uint16_t port) {
+// CONNECTING -> CONNECTED once tcp.c finished the handshake.
+static void settle_connect(socket_entry* s) {
+    if (s->state == SOCKET_STATE_CONNECTING && tcp_established(s->conn)) {
+        s->state = SOCKET_STATE_CONNECTED;
+        s->local_port = tcp_local_port(s->conn);
+    }
+}
+
+int socket_connect(int socket_slot, uint8_t* ip, uint16_t port) {
     if (!valid_slot(socket_slot) || port == 0) {
-        return false;
+        return -1;
     }
     socket_entry* s = &g_sockets[socket_slot];
     if (s->type == SOCKET_TYPE_DGRAM) {
         if (!ensure_dgram_bound(socket_slot)) {
-            return false;
+            return -1;
         }
         copy_ip(&s->peer_ip[0], ip);
         s->peer_port = port;
         s->has_peer = true;
-        return true;
+        return 0;
+    }
+    if (s->state == SOCKET_STATE_CONNECTING) {
+        // connect() again on a non-blocking socket: report progress.
+        settle_connect(s);
+        if (s->state == SOCKET_STATE_CONNECTED) {
+            return 0;
+        }
+        return tcp_error(s->conn) != TCP_ERR_NONE ? -1 : SOCKET_WOULD_BLOCK;
     }
     // A bound-but-not-listening STREAM socket may still connect; its
-    // bound port isn't used - tcp.c picks the client's local port.
+    // bound port isn't used - tcp.c picks a random one.
     if (s->state != SOCKET_STATE_NEW && s->state != SOCKET_STATE_BOUND) {
-        return false;
+        return -1;
     }
-    tcp_conn_t* conn = &g_socket_streams[socket_slot];
-    if (!tcp_stream_open(ip, port, conn)) {
-        return false;
+    int conn = tcp_connect(ip, port);
+    if (conn < 0) {
+        return -1;
     }
+    s->conn = conn;
     copy_ip(&s->peer_ip[0], ip);
     s->peer_port = port;
-    s->local_port = conn->local_port;
-    s->state = SOCKET_STATE_CONNECTED;
-    return true;
+    s->state = SOCKET_STATE_CONNECTING;
+    if (s->nonblocking) {
+        return SOCKET_WOULD_BLOCK;
+    }
+    wait_events(socket_slot, SOCKET_POLL_OUT, CONNECT_TIMEOUT);
+    settle_connect(s);
+    if (s->state != SOCKET_STATE_CONNECTED) {
+        tcp_abort(conn);
+        s->conn = -1;
+        s->state = SOCKET_STATE_NEW;
+        return -1;
+    }
+    return 0;
 }
 
 int socket_accept(int socket_slot, uint64_t timeout_ticks, uint8_t* remote_ip_out, uint16_t* remote_port_out) {
     if (!valid_slot(socket_slot) || g_sockets[socket_slot].state != SOCKET_STATE_LISTENING) {
         return -1;
     }
-    int conn = tcp_accept(g_sockets[socket_slot].tcp_slot, timeout_ticks, remote_ip_out, remote_port_out);
-    if (conn < 0) {
-        return -1;
+    socket_entry* s = &g_sockets[socket_slot];
+    net_poll();
+    if (!tcp_listener_ready(s->listener)) {
+        if (s->nonblocking) {
+            return SOCKET_WOULD_BLOCK;
+        }
+        if ((wait_events(socket_slot, SOCKET_POLL_IN, timeout_ticks) & SOCKET_POLL_IN) == 0) {
+            return -1;
+        }
     }
-    int slot = alloc_slot(SOCKET_TYPE_STREAM, SOCKET_STATE_ACCEPTED);
+    int slot = alloc_slot(SOCKET_TYPE_STREAM, SOCKET_STATE_CONNECTED);
     if (slot < 0) {
-        tcp_server_close(conn);
-        return -1;
+        return -1;  // the connection stays queued for a later accept
     }
-    g_sockets[slot].tcp_slot = conn;
-    g_sockets[slot].local_port = g_sockets[socket_slot].local_port;
+    int conn = tcp_accept_ready(s->listener);
+    if (conn < 0) {
+        g_sockets[slot].used = false;
+        return s->nonblocking ? SOCKET_WOULD_BLOCK : -1;
+    }
+    g_sockets[slot].conn = conn;
+    g_sockets[slot].local_port = s->local_port;
+    tcp_remote(conn, remote_ip_out, remote_port_out);
     copy_ip(&g_sockets[slot].peer_ip[0], remote_ip_out);
     g_sockets[slot].peer_port = *remote_port_out;
     return slot;
@@ -207,22 +275,26 @@ int socket_send(int socket_slot, const uint8_t* data, uint32_t len) {
         }
         return socket_sendto(socket_slot, data, len, &s->peer_ip[0], s->peer_port);
     }
-    if (s->state != SOCKET_STATE_CONNECTED && s->state != SOCKET_STATE_ACCEPTED) {
-        return -1;
+    settle_connect(s);
+    if (s->state != SOCKET_STATE_CONNECTED) {
+        return s->state == SOCKET_STATE_CONNECTING && s->nonblocking ? SOCKET_WOULD_BLOCK : -1;
     }
     uint32_t sent = 0;
     while (sent < len) {
-        uint16_t chunk = (uint16_t) (len - sent > SOCKET_TCP_CHUNK ? SOCKET_TCP_CHUNK : len - sent);
-        bool ok;
-        if (s->state == SOCKET_STATE_CONNECTED) {
-            ok = tcp_stream_send(&g_socket_streams[socket_slot], data + sent, chunk);
-        } else {
-            ok = tcp_server_send(s->tcp_slot, data + sent, chunk) == chunk;
-        }
-        if (!ok) {
+        int n = tcp_send(s->conn, data + sent, len - sent);
+        if (n < 0) {
             return sent > 0 ? (int) sent : -1;
         }
-        sent = sent + chunk;
+        sent += (uint32_t) n;
+        if (sent == len) {
+            break;
+        }
+        if (s->nonblocking) {
+            return sent > 0 ? (int) sent : SOCKET_WOULD_BLOCK;
+        }
+        if ((wait_events(socket_slot, SOCKET_POLL_OUT, 3000) & SOCKET_POLL_OUT) == 0) {
+            return sent > 0 ? (int) sent : SOCKET_TIMEOUT;
+        }
     }
     return (int) sent;
 }
@@ -240,38 +312,108 @@ int socket_sendto(int socket_slot, const uint8_t* data, uint32_t len, uint8_t* i
     return (int) len;
 }
 
+bool socket_udp_deliver(uint16_t port, const uint8_t* src_ip, uint16_t src_port, const uint8_t* data, uint16_t len) {
+    for (int i = 0; i < SOCKET_SLOTS; i++) {
+        socket_entry* s = &g_sockets[i];
+        if (!s->used || s->type != SOCKET_TYPE_DGRAM || s->state != SOCKET_STATE_BOUND || s->local_port != port) {
+            continue;
+        }
+        if (s->has_peer && (src_port != s->peer_port || src_ip[0] != s->peer_ip[0] || src_ip[1] != s->peer_ip[1] ||
+                            src_ip[2] != s->peer_ip[2] || src_ip[3] != s->peer_ip[3])) {
+            return true;  // a connect()ed socket only hears its peer: drop
+        }
+        if (g_udp_count[i] == UDP_QUEUE_LEN) {
+            return true;  // queue full: dropped, as UDP may
+        }
+        queued_datagram* d = &g_udp_queue[i][(g_udp_head[i] + g_udp_count[i]) % UDP_QUEUE_LEN];
+        uint16_t n = len > UDP_MAX_PAYLOAD ? UDP_MAX_PAYLOAD : len;
+        for (uint16_t j = 0; j < n; j++) {
+            d->data[j] = data[j];
+        }
+        d->len = n;
+        copy_ip(d->src_ip, src_ip);
+        d->src_port = src_port;
+        g_udp_count[i]++;
+        return true;
+    }
+    return false;
+}
+
 int socket_receive(int socket_slot, uint8_t* buf, uint32_t max_len, uint64_t timeout_ticks,
                    uint8_t* src_ip_out, uint16_t* src_port_out) {
     if (!valid_slot(socket_slot)) {
         return -1;
     }
     socket_entry* s = &g_sockets[socket_slot];
-    uint16_t max16 = (uint16_t) (max_len > 0xFFFF ? 0xFFFF : max_len);
     if (s->type == SOCKET_TYPE_DGRAM) {
         if (!ensure_dgram_bound(socket_slot)) {
             return -1;
         }
-        // A connect()ed datagram socket only accepts its peer, like POSIX.
-        uint16_t n = udp_receive_from(s->local_port, s->has_peer ? &s->peer_ip[0] : NULL,
-                                 s->has_peer ? s->peer_port : 0, buf, max16, timeout_ticks,
-                                 src_ip_out, src_port_out);
-        return n > 0 ? (int) n : SOCKET_TIMEOUT;
-    }
-    if (s->state == SOCKET_STATE_CONNECTED) {
-        tcp_conn_t* conn = &g_socket_streams[socket_slot];
-        uint16_t n = 0;
-        if (tcp_stream_receive(conn, buf, max16, timeout_ticks, &n)) {
-            return (int) n;
+        net_poll();
+        if (g_udp_count[socket_slot] == 0) {
+            if (s->nonblocking) {
+                return SOCKET_WOULD_BLOCK;
+            }
+            if ((wait_events(socket_slot, SOCKET_POLL_IN, timeout_ticks) & SOCKET_POLL_IN) == 0) {
+                return SOCKET_TIMEOUT;
+            }
         }
-        return conn->peer_finished ? 0 : SOCKET_TIMEOUT;
+        queued_datagram* d = &g_udp_queue[socket_slot][g_udp_head[socket_slot]];
+        uint32_t n = d->len < max_len ? d->len : max_len;  // the rest of a long datagram is lost, as in POSIX
+        for (uint32_t j = 0; j < n; j++) {
+            buf[j] = d->data[j];
+        }
+        if (src_ip_out != NULL) {
+            copy_ip(src_ip_out, d->src_ip);
+        }
+        if (src_port_out != NULL) {
+            *src_port_out = d->src_port;
+        }
+        g_udp_head[socket_slot] = (uint8_t) ((g_udp_head[socket_slot] + 1) % UDP_QUEUE_LEN);
+        g_udp_count[socket_slot]--;
+        return (int) n;
     }
-    if (s->state == SOCKET_STATE_ACCEPTED) {
-        // tcp_server_receive() reports a peer's FIN and a quiet timeout
-        // the same way (0) - surfaced as a timeout, never as data.
-        uint32_t n = tcp_server_receive(s->tcp_slot, buf, max_len, timeout_ticks);
-        return n > 0 ? (int) n : SOCKET_TIMEOUT;
+    settle_connect(s);
+    if (s->state != SOCKET_STATE_CONNECTED) {
+        return s->state == SOCKET_STATE_CONNECTING && s->nonblocking ? SOCKET_WOULD_BLOCK : -1;
     }
-    return -1;
+    net_poll();
+    int n = tcp_recv(s->conn, buf, max_len);
+    if (n == TCP_WOULD_BLOCK) {
+        if (s->nonblocking) {
+            return SOCKET_WOULD_BLOCK;
+        }
+        if ((wait_events(socket_slot, SOCKET_POLL_IN, timeout_ticks) & SOCKET_POLL_IN) == 0) {
+            return SOCKET_TIMEOUT;
+        }
+        n = tcp_recv(s->conn, buf, max_len);
+    }
+    return n == TCP_WOULD_BLOCK ? SOCKET_TIMEOUT : n;
+}
+
+uint32_t socket_events(int socket_slot) {
+    if (!valid_slot(socket_slot)) {
+        return SOCKET_POLL_NVAL;
+    }
+    socket_entry* s = &g_sockets[socket_slot];
+    if (s->type == SOCKET_TYPE_DGRAM) {
+        return (g_udp_count[socket_slot] > 0 ? SOCKET_POLL_IN : 0) | SOCKET_POLL_OUT;
+    }
+    switch (s->state) {
+        case SOCKET_STATE_LISTENING:
+            return tcp_listener_ready(s->listener) ? SOCKET_POLL_IN : 0;
+        case SOCKET_STATE_CONNECTING:
+            settle_connect(s);
+            if (s->state == SOCKET_STATE_CONNECTING) {
+                return tcp_error(s->conn) != TCP_ERR_NONE
+                           ? SOCKET_POLL_ERR | SOCKET_POLL_OUT | SOCKET_POLL_IN | SOCKET_POLL_HUP
+                           : 0;
+            }
+            return tcp_events(s->conn);  // the TCP_EV_* bits are the SOCKET_POLL_* ones
+        case SOCKET_STATE_CONNECTED:
+            return tcp_events(s->conn);
+    }
+    return SOCKET_POLL_HUP;  // an unconnected stream socket
 }
 
 void socket_close(int socket_slot) {
@@ -279,12 +421,10 @@ void socket_close(int socket_slot) {
         return;
     }
     socket_entry* s = &g_sockets[socket_slot];
-    if (s->state == SOCKET_STATE_CONNECTED) {
-        tcp_stream_close(&g_socket_streams[socket_slot]);
-    } else if (s->state == SOCKET_STATE_ACCEPTED) {
-        tcp_server_close(s->tcp_slot);
+    if (s->state == SOCKET_STATE_CONNECTING || s->state == SOCKET_STATE_CONNECTED) {
+        tcp_close(s->conn);
     } else if (s->state == SOCKET_STATE_LISTENING) {
-        tcp_unlisten(s->tcp_slot);
+        tcp_unlisten(s->listener);
     }
     s->used = false;
 }
@@ -294,12 +434,10 @@ void socket_abort(int socket_slot) {
         return;
     }
     socket_entry* s = &g_sockets[socket_slot];
-    if (s->state == SOCKET_STATE_CONNECTED) {
-        tcp_abort(g_socket_streams[socket_slot].pool_slot);
-    } else if (s->state == SOCKET_STATE_ACCEPTED) {
-        tcp_abort(s->tcp_slot);
+    if (s->state == SOCKET_STATE_CONNECTING || s->state == SOCKET_STATE_CONNECTED) {
+        tcp_abort(s->conn);
     } else if (s->state == SOCKET_STATE_LISTENING) {
-        tcp_unlisten(s->tcp_slot);
+        tcp_unlisten(s->listener);
     }
     s->used = false;
 }

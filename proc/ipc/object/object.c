@@ -11,7 +11,7 @@
 kernel_object g_objects[OBJECT_SLOTS];
 int g_object_count;
 
-handle g_handle_tables[MAX_PROCESSES][8];
+handle g_handle_tables[MAX_PROCESSES][HANDLES_PER_PROCESS];
 
 // Save/restore IF - same established pattern kernel/mm/frames/frames.c's
 // alloc_frame()/kernel/mm/heap/heap.c's kalloc() use, for the identical

@@ -6,101 +6,142 @@
 
 #pragma GCC visibility push(hidden)
 
-// Single-shot client fetch: handshake, send request, read reply, best-effort
-// FIN close. Returns true only if the handshake completed and at least one
-// byte was received; *response_len_out is set either way.
-bool tcp_fetch(uint8_t* target_ip, uint16_t target_port, const char* request, uint16_t request_len,
-               uint8_t* response_out, uint32_t max_response_len, uint32_t* response_len_out);
+// TCP (RFC 793/9293) over net_core's receive dispatch: every connection
+// has its own control block, a 64KB receive ring that also holds
+// out-of-order segments until the hole fills, and a 16KB send ring with
+// a sliding window, retransmission timer (RFC 6298), fast retransmit on
+// three duplicate ACKs and Reno-style congestion control. Segments are
+// checksum-verified on input; the MSS option is sent and honored.
+//
+// The calls below never block. A caller that wants to wait loops on
+// net_poll() + tcp_events() (tcp_wait() does exactly that).
 
-#define TCP_CONNECTION_SLOTS 4
+#define TCP_MAX_CONNECTIONS 32
+#define TCP_MAX_LISTENERS 8
+#define TCP_RX_BUFFER 65536
+#define TCP_TX_BUFFER 16384
+
+// tcp_events() bits - the same values poll() reports to ring3.
+#define TCP_EV_READ 1    // bytes to read, the peer's FIN (EOF), or an error
+#define TCP_EV_WRITE 2   // established with send-buffer room, or an error
+#define TCP_EV_ERROR 4   // reset, refused or timed out (tcp_error says which)
+#define TCP_EV_HUP 8     // the peer closed its side
+
+// tcp_recv/tcp_send result when nothing can be done yet.
+#define TCP_WOULD_BLOCK (-2)
+
+#define TCP_ERR_NONE 0
+#define TCP_ERR_REFUSED 1
+#define TCP_ERR_RESET 2
+#define TCP_ERR_TIMEOUT 3
+#define TCP_ERR_NO_ROUTE 4
+
+// Starts a connection (sends the SYN); the connection index, or -1 (no
+// free slot, no route to the next hop).
+int tcp_connect(const uint8_t* ip, uint16_t port);
+// Bytes copied into the send ring (0 = full), or -1 if the connection
+// can't send anymore.
+int tcp_send(int conn, const uint8_t* data, uint32_t len);
+// > 0 bytes, 0 at EOF, TCP_WOULD_BLOCK, or -1 after an error.
+int tcp_recv(int conn, uint8_t* buf, uint32_t len);
+uint32_t tcp_events(int conn);
+int tcp_error(int conn);
+bool tcp_established(int conn);
+uint16_t tcp_local_port(int conn);
+void tcp_remote(int conn, uint8_t* ip_out, uint16_t* port_out);
+// Orderly close: unsent data and our FIN still go out; the connection
+// slot is freed by tcp.c once the exchange ends. The index is invalid
+// for the caller afterwards. Unread received data turns it into a reset.
+void tcp_close(int conn);
+// Reset and free now - no waiting (process teardown).
+void tcp_abort(int conn);
+
+// A listener index, or -1. Up to 8 connections wait to be accepted.
+int tcp_listen(uint16_t port);
+void tcp_unlisten(int listener);
+// An established connection from the listener's queue, or -1 if none.
+int tcp_accept_ready(int listener);
+bool tcp_listener_ready(int listener);
+
+// Waits (net_poll + yield) until conn has any of `events`, or timeout.
+// Returns the events present (0 on timeout).
+uint32_t tcp_wait(int conn, uint32_t events, uint64_t timeout_ticks);
+
+// net_core.c's hooks.
+void tcp_input(const uint8_t* frame, uint16_t len);
+void tcp_after_poll(void);
 
 typedef struct {
-    bool used;
+    uint64_t segments_in;
+    uint64_t segments_out;
+    uint64_t bad_checksum;
+    uint64_t out_of_order;     // segments stored ahead of a hole
+    uint64_t retransmits;      // RTO expiries
+    uint64_t fast_retransmits; // three duplicate ACKs
+    uint64_t resets_sent;
+    uint64_t debug_dropped;
+} tcp_stats_t;
+
+extern tcp_stats_t g_tcp_stats;
+// Test knob: when nonzero, every Nth incoming data segment is dropped as
+// if lost on the wire - exercises out-of-order buffering, duplicate ACKs
+// and the peer's retransmission for real. Shell `tcpdrop N`.
+extern uint32_t g_tcp_debug_drop_every;
+
+typedef struct {
+    uint8_t state;            // TCP_STATE_*
     uint16_t local_port;
     uint8_t remote_ip[4];
     uint16_t remote_port;
-    // Server-side only: a real accepted connection is long-lived across
-    // several send/receive calls, unlike the client fetch path's single
-    // handshake-send-receive-close - it needs to remember the peer's MAC
-    // (no ARP round-trip needed to reply - just echo the incoming
-    // frame's own source MAC back) and sequence state between calls.
-    uint8_t remote_mac[6];
-    uint32_t my_seq;
-    uint32_t peer_seq;
-} tcp_connection;
+    uint32_t rx_queued;
+    uint32_t tx_queued;
+} tcp_info;
 
-extern tcp_connection g_tcp_connections[TCP_CONNECTION_SLOTS];
+#define TCP_STATE_FREE 0
+#define TCP_STATE_SYN_SENT 1
+#define TCP_STATE_SYN_RCVD 2
+#define TCP_STATE_ESTABLISHED 3
+#define TCP_STATE_FIN_WAIT_1 4
+#define TCP_STATE_FIN_WAIT_2 5
+#define TCP_STATE_CLOSE_WAIT 6
+#define TCP_STATE_CLOSING 7
+#define TCP_STATE_LAST_ACK 8
+#define TCP_STATE_TIME_WAIT 9
+#define TCP_STATE_CLOSED 10       // dead, waiting for its owner to close it
 
-// Real interactive (multi-round-trip) client stream, unlike tcp_fetch()'s
-// single-shot request/response - needed by anything that has to hold a
-// live connection open across several separate sends/receives (a TLS
-// handshake's many messages, a future HTTP keep-alive connection). Thin
-// wrappers around this file's own existing tcp_conn_open/tcp_send_reliable/
-// tcp_send_segment/tcp_wait_segment/tcp_conn_close - no logic duplicated,
-// same handshake/close sequence tcp_fetch_conn() already uses.
-#define TCP_STREAM_PENDING_BUF_LEN 1500
+bool tcp_connection_info(int conn, tcp_info* out);
+const char* tcp_state_name(uint8_t state);
+
+// ---- Blocking helpers for kernel callers (tcp_compat.c) ----
+//
+// The older request/response shapes kernel code is written against,
+// now thin waits over the calls above.
+
+// Single-shot client fetch: connect, send request, read until the peer
+// closes (or 3000 ticks, or the buffer fills), close. True if at least
+// one byte arrived.
+bool tcp_fetch(uint8_t* target_ip, uint16_t target_port, const char* request, uint16_t request_len,
+               uint8_t* response_out, uint32_t max_response_len, uint32_t* response_len_out);
 
 typedef struct {
-    int pool_slot;
-    uint8_t gateway_mac[6];
-    uint8_t target_ip[4];
-    uint16_t target_port;
+    int conn;
     uint16_t local_port;
-    uint32_t my_seq;
-    uint32_t peer_seq;
     bool peer_finished;
-    // A send can have the peer's reply fused onto its own ACK (a real,
-    // fast-replying peer commonly does this) - tcp_stream_send() stashes
-    // that payload here instead of discarding it, so the next
-    // tcp_stream_receive() call drains it before waiting on the wire.
-    uint8_t pending_buf[TCP_STREAM_PENDING_BUF_LEN];
-    uint16_t pending_len;
 } tcp_conn_t;
 
 bool tcp_stream_open(uint8_t* ip, uint16_t port, tcp_conn_t* conn);
+// Queues all of data (waiting for send-buffer room as needed).
 bool tcp_stream_send(tcp_conn_t* conn, const uint8_t* data, uint16_t len);
-// Tick-bounded poll for the next chunk of incoming bytes (drains any
-// already-pending fused payload first, with no wait). Returns true with
-// *len_out > 0 on data, false on timeout or once the peer has sent FIN
-// with nothing left pending.
+// Next bytes within timeout: true with *len_out > 0; false on timeout or
+// at EOF (peer_finished set).
 bool tcp_stream_receive(tcp_conn_t* conn, uint8_t* buf, uint16_t max_len, uint64_t timeout_ticks, uint16_t* len_out);
 void tcp_stream_close(tcp_conn_t* conn);
 
-// TEMPORARY test hook - see kernel/net/tcp/tcp.c's own comment. Set
-// nonzero right before a tcp_fetch()/tcp_send_reliable() call to
-// deliberately simulate one lost packet and prove the retry path fires
-// for real.
-extern uint32_t g_tcp_debug_drop_count;
-
-// Real server side: kernel/net/tcp/tcp.c's tcp_send_segment()/
-// tcp_wait_segment() (already generic - plain destination MAC + target
-// ip/port + seq/ack/flags, nothing client-specific baked in) are reused
-// as-is; only waiting for the FIRST SYN from an unknown remote is new.
-#define TCP_LISTENER_SLOTS 2
-
-typedef struct {
-    bool used;
-    uint16_t port;
-} tcp_listener;
-
-extern tcp_listener g_tcp_listeners[TCP_LISTENER_SLOTS];
-
-int tcp_listen(uint16_t port);
-// Blocks (polls) up to timeout_ticks for a real client connecting to
-// listener_slot's port, completes the server-side handshake (SYN-ACK,
-// wait for the final ACK), returns an ESTABLISHED tcp_connection slot -
-// or -1 on timeout/failure.
-int tcp_accept(int listener_slot, uint64_t timeout_ticks, uint8_t* remote_ip_out, uint16_t* remote_port_out);
-uint32_t tcp_server_send(int conn_slot, const uint8_t* data, uint16_t len);
-// Returns the real byte count received (0 on timeout/no data - never blocks
-// past timeout_ticks).
-uint32_t tcp_server_receive(int conn_slot, uint8_t* buf, uint32_t max_len, uint64_t timeout_ticks);
-// Real FIN/ACK exchange (mirrors tcp_fetch_conn's own close sequence),
-// then frees the slot.
-void tcp_server_close(int conn_slot);
-// Frees a listener slot (stops accepting on its port).
-void tcp_unlisten(int listener_slot);
-// Frees a connection slot without sending anything - see tcp.c.
-void tcp_abort(int conn_slot);
+// Server side: the connection index of an accepted connection, or -1.
+int tcp_accept(int listener, uint64_t timeout_ticks, uint8_t* remote_ip_out, uint16_t* remote_port_out);
+uint32_t tcp_server_send(int conn, const uint8_t* data, uint16_t len);
+// Bytes received (0 on timeout or EOF).
+uint32_t tcp_server_receive(int conn, uint8_t* buf, uint32_t max_len, uint64_t timeout_ticks);
+void tcp_server_close(int conn);
 
 #pragma GCC visibility pop

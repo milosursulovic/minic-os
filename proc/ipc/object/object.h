@@ -80,7 +80,7 @@ typedef struct {
 // table, leaving no room for channels/io_requests/file objects together.
 // Same "bump the cap before the new consumer starves everyone else"
 // lesson as MAX_TASKS/MAX_PROCESSES earlier this session.
-#define OBJECT_SLOTS 64
+#define OBJECT_SLOTS 256
 extern kernel_object g_objects[OBJECT_SLOTS];
 extern int g_object_count;
 
@@ -100,9 +100,10 @@ typedef struct {
     int rights;
 } handle;
 
-#define HANDLES_PER_PROCESS 8
+// 64: a browser holds a dozen sockets at once, plus files, windows, shm.
+#define HANDLES_PER_PROCESS 64
 
-extern handle g_handle_tables[MAX_PROCESSES][8];
+extern handle g_handle_tables[MAX_PROCESSES][HANDLES_PER_PROCESS];
 
 int alloc_object(int type, int data_index);
 void free_object(int object_index);

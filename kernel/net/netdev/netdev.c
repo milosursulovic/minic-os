@@ -45,6 +45,13 @@ uint16_t netdev_receive(uint8_t* buf, uint16_t max_len) {
     return count_rx(e1000_receive(buf, max_len));
 }
 
+uint16_t netdev_try_receive(uint8_t* buf, uint16_t max_len) {
+    if (g_wifi_state == WIFI_STATE_CONNECTED) {
+        return count_rx((uint16_t) wifi_manager_receive_eth(buf, max_len));
+    }
+    return count_rx(e1000_try_receive(buf, max_len));
+}
+
 void netdev_get_mac(uint8_t* mac_out) {
     if (g_wifi_state == WIFI_STATE_CONNECTED) {
         int i = 0;

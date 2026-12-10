@@ -6,6 +6,8 @@
 #pragma GCC visibility push(hidden)
 
 void cmd_netconns(void);
+void cmd_tcpstat(void);
+void cmd_tcpdrop(const char* arg);
 void cmd_arp(void);
 void cmd_ping(void);
 void cmd_ipconfig(void);
