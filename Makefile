@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
 
 .PHONY: all run iso disk clean sign_exec packages
@@ -208,13 +208,21 @@ $(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
 
 # Shell test programs built like the apps (-O2, x87/SSE, runtime):
 # proc/demo/<name>/<name>.c, wrapped by <name>_blob.s - `fputest`
-# (userland FPU state), `rngtest` (the CSPRNG syscall) and `wptest` (CR0.WP).
-USER_DEMO_NAMES := fpu_test rng_test wp_test
+# (userland FPU state), `rngtest` (the CSPRNG syscall), `wptest` (CR0.WP)
+# and `cryptotest` (proc/lib/crypto/). <name>_EXTRA_OBJS adds objects
+# beyond the program's own .c file and the runtime.
+USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test
+
+# The userland crypto library: proc/lib/crypto/ plus the two kernel
+# sources it shares (portable, also built into the host tools).
+CRYPTO_LIB_SRCS := $(wildcard proc/lib/crypto/*.c) kernel/security/hash/sha256.c kernel/security/chacha20/chacha20.c
+CRYPTO_LIB_OBJS := $(addprefix $(BUILD_DIR)/user/,$(CRYPTO_LIB_SRCS:.c=.o))
+crypto_test_EXTRA_OBJS := $(BUILD_DIR)/user/proc/demo/crypto_test/runner.o $(CRYPTO_LIB_OBJS)
 
 define USER_DEMO_RULES
-$(BUILD_DIR)/proc/demo/$(1)/$(1).bin: $(BUILD_DIR)/user/proc/demo/$(1)/$(1).o $(USER_RUNTIME_OBJ) proc/ring3.ld
+$(BUILD_DIR)/proc/demo/$(1)/$(1).bin: $(BUILD_DIR)/user/proc/demo/$(1)/$(1).o $$($(1)_EXTRA_OBJS) $(USER_RUNTIME_OBJ) proc/ring3.ld
 	@mkdir -p $(BUILD_DIR)/proc/demo/$(1)
-	$(LD) $(USER_LDFLAGS) -o $(BUILD_DIR)/proc/demo/$(1)/$(1)_linked.elf $(BUILD_DIR)/user/proc/demo/$(1)/$(1).o $(USER_RUNTIME_OBJ)
+	$(LD) $(USER_LDFLAGS) -o $(BUILD_DIR)/proc/demo/$(1)/$(1)_linked.elf $(BUILD_DIR)/user/proc/demo/$(1)/$(1).o $$($(1)_EXTRA_OBJS) $(USER_RUNTIME_OBJ)
 	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents $(BUILD_DIR)/proc/demo/$(1)/$(1)_linked.elf $$@
 
 $(BUILD_DIR)/proc/demo/$(1)/$(1)_blob.o: proc/demo/$(1)/$(1)_blob.s $(BUILD_DIR)/proc/demo/$(1)/$(1).bin
@@ -447,6 +455,24 @@ build/tools/mkmapp: tools/mkmapp.c kernel/pkg/mapp.h \
 		tools/mkmapp.c kernel/security/exec_sign/exec_sign.c \
 		kernel/security/hash/sha256.c kernel/security/hash/hmac_sha256.c \
 		kernel/security/manifest/manifest.c
+
+# proc/lib/crypto/ checked on the host against the official vectors
+# (tools/crypto_test/): vectors.py downloads and converts Wycheproof, NIST
+# CAVP and RFC vectors into build/vectors/all.txt (never committed), and
+# `make cryptotest-host` runs all of them through the same runner as the
+# ring3 `cryptotest`, under ASan/UBSan. `python3 tools/crypto_test/vectors.py
+# --subset` regenerates the sample embedded in cryptotest.
+CRYPTO_HOST_SRCS := tools/crypto_test/host_test.c proc/demo/crypto_test/runner.c $(CRYPTO_LIB_SRCS)
+build/tools/crypto_host_test: $(CRYPTO_HOST_SRCS) $(wildcard proc/lib/crypto/*.h) proc/demo/crypto_test/runner.h
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -I. -o $@ $(CRYPTO_HOST_SRCS)
+
+build/vectors/all.txt: tools/crypto_test/vectors.py
+	python3 tools/crypto_test/vectors.py
+
+.PHONY: cryptotest-host
+cryptotest-host: build/tools/crypto_host_test build/vectors/all.txt
+	build/tools/crypto_host_test build/vectors/all.txt
 
 # Packages (proc/packages/<name>/): apps that are NOT compiled into the
 # kernel - built like the GUI apps above, signed with their manifest.txt

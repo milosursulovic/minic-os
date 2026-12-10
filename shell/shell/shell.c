@@ -156,7 +156,7 @@ bool split_two_args(char* args, char* first_out, char** second_out) {
 // kernel/gfx/cursor_image.h documents for g_cursor_image.pixels). Fixed
 // the same way: assign every pointer at runtime instead (real `lea`/`mov`
 // instructions, which -fPIC handles fine), lazily on first use.
-#define SHELL_COMMAND_COUNT 135
+#define SHELL_COMMAND_COUNT 136
 static const char* g_shell_commands[SHELL_COMMAND_COUNT];
 static bool g_shell_commands_initialized;
 
@@ -246,6 +246,7 @@ static void shell_commands_init(void) {
     g_shell_commands[132] = "rngdump";
     g_shell_commands[133] = "rngtest";
     g_shell_commands[134] = "wptest";
+    g_shell_commands[135] = "cryptotest";
     g_shell_commands_initialized = true;
 }
 
@@ -687,6 +688,8 @@ void run_command(void) {
         cmd_wptest(g_line_buffer + 7);
     } else if (streq(g_line_buffer, "rngtest")) {
         cmd_rngtest();
+    } else if (streq(g_line_buffer, "cryptotest")) {
+        cmd_cryptotest();
     } else if (streq(g_line_buffer, "clipboard")) {
         cmd_clipboard();
     } else if (streq(g_line_buffer, "ring3desktop")) {

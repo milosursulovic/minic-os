@@ -24,6 +24,8 @@ extern uint8_t g_fpu_test_prog_start;
 extern uint8_t g_fpu_test_prog_end;
 extern uint8_t g_rng_test_prog_start;
 extern uint8_t g_rng_test_prog_end;
+extern uint8_t g_crypto_test_prog_start;
+extern uint8_t g_crypto_test_prog_end;
 extern uint8_t g_wp_test_prog_start;
 extern uint8_t g_wp_test_prog_end;
 #pragma GCC visibility pop
@@ -317,6 +319,10 @@ void cmd_fputest(const char* mode) {
 
 void cmd_rngtest(void) {
     run_test_program(&g_rng_test_prog_start, &g_rng_test_prog_end, "rngtest", "RNG_MODE", "", NULL);
+}
+
+void cmd_cryptotest(void) {
+    run_test_program(&g_crypto_test_prog_start, &g_crypto_test_prog_end, "cryptotest", "CRYPTO_MODE", "", NULL);
 }
 
 void cmd_wptest(const char* mode) {
