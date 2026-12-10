@@ -1,6 +1,7 @@
 #include "shared_memory.h"
 #include "../../../kernel/mm/frames/frames.h"
 #include "../../../kernel/mm/paging/paging.h"
+#include "../object/object.h"
 
 shared_region g_shared_regions[SHM_SLOTS];
 
@@ -45,18 +46,59 @@ int alloc_shared_memory(uint32_t size) {
 
     uint32_t p = 0;
     while (p < page_count) {
-        void* frame = alloc_frame();
+        uint8_t* frame = (uint8_t*) alloc_frame();
         if (frame == NULL) {
+            while (p > 0) {
+                p = p - 1;
+                free_frame(g_shared_regions[slot].frames[p]);
+            }
             g_shared_regions[slot].used = false;
             restore_interrupts(saved_flags);
             return -1;
+        }
+        for (uint32_t b = 0; b < 4096; b++) {
+            frame[b] = 0;  // a previous owner's bytes must not reach the process
         }
         g_shared_regions[slot].frames[p] = frame;
         p = p + 1;
     }
     g_shared_regions[slot].page_count = page_count;
+    g_shared_regions[slot].mappings = 0;
     restore_interrupts(saved_flags);
     return slot;
+}
+
+// Slot of the region frame belongs to, or -1.
+static int region_of(void* frame) {
+    for (int i = 0; i < SHM_SLOTS; i++) {
+        if (g_shared_regions[i].used) {
+            for (uint32_t p = 0; p < g_shared_regions[i].page_count; p++) {
+                if (g_shared_regions[i].frames[p] == frame) {
+                    return i;
+                }
+            }
+        }
+    }
+    return -1;
+}
+
+// The region's frames go back to the allocator once no address space maps
+// any of them and no SharedMemory object (no handle) refers to it - until
+// then a process can still map it, or still uses it.
+static void free_if_unused(int slot) {
+    shared_region* r = &g_shared_regions[slot];
+    if (!r->used || r->mappings != 0) {
+        return;
+    }
+    for (int i = 0; i < OBJECT_SLOTS; i++) {
+        if (g_objects[i].used && g_objects[i].type == OBJ_SHARED_MEMORY && g_objects[i].data_index == slot) {
+            return;
+        }
+    }
+    for (uint32_t p = 0; p < r->page_count; p++) {
+        free_frame(r->frames[p]);
+    }
+    r->used = false;
 }
 
 bool shared_memory_map(int index, uint64_t cr3, uint64_t vaddr) {
@@ -64,13 +106,21 @@ bool shared_memory_map(int index, uint64_t cr3, uint64_t vaddr) {
     if (!user_pages_ok(vaddr, (uint64_t) r->page_count * 4096)) {
         return false;  // vaddr comes straight from a process
     }
-    uint32_t p = 0;
-    while (p < r->page_count) {
-        if (!map_page_in(cr3, vaddr + (uint64_t) p * 4096, (uint64_t) r->frames[p], 0x06)) {
+    // Never over an existing page: its frame would be dropped unaccounted.
+    for (uint32_t p = 0; p < r->page_count; p++) {
+        if (translate_in(cr3, vaddr + (uint64_t) p * 4096) != 0) {
             return false;
         }
-        p = p + 1;
     }
+    uint64_t saved_flags = disable_interrupts();
+    for (uint32_t p = 0; p < r->page_count; p++) {
+        if (!map_page_in(cr3, vaddr + (uint64_t) p * 4096, (uint64_t) r->frames[p], 0x06)) {
+            restore_interrupts(saved_flags);
+            return false;  // the pages mapped so far stay mapped and counted
+        }
+        r->mappings = r->mappings + 1;
+    }
+    restore_interrupts(saved_flags);
     return true;
 }
 
@@ -78,31 +128,40 @@ bool shared_memory_map(int index, uint64_t cr3, uint64_t vaddr) {
 // proof): kernel/mm/paging/paging.c's free_address_space() used to free
 // EVERY frame it found mapped in the exiting process's own page tables,
 // with no concept of "this one is borrowed, not owned" - a process that
-// merely had a SharedMemory frame mapped (via shared_memory_map()/
-// shared_memory_map_into(), not the frame's original owner) would free
-// it out from under every OTHER process still using it the moment it
-// exited. Reproduced concretely: a spawned child wrote a real payload to
-// a shared page, signaled done, and called process_exit() - the parent's
-// own SUBSEQUENT read of that exact page came back all-zero, because the
-// child's own exit had already freed the frame back to the pool, and a
-// completely unrelated page-table allocation (for the parent's own first-
-// ever mapping in that vaddr region) immediately reused and zeroed it.
-// free_address_space() now asks this before freeing any leaf data frame -
-// SHM_SLOTS/SHM_MAX_PAGES are both small (4x4), a linear scan here is
-// negligible next to the real correctness this closes.
+// merely had a SharedMemory frame mapped would free it out from under
+// every OTHER process still using it the moment it exited. Unmapping now
+// goes through shared_memory_page_unmapped(), which keeps the frame until
+// the region's last mapping and last handle are gone.
 bool shared_memory_owns_frame(void* frame) {
-    int i = 0;
-    while (i < SHM_SLOTS) {
-        if (g_shared_regions[i].used) {
-            uint32_t p = 0;
-            while (p < g_shared_regions[i].page_count) {
-                if (g_shared_regions[i].frames[p] == frame) {
-                    return true;
-                }
-                p = p + 1;
-            }
-        }
-        i = i + 1;
+    return region_of(frame) >= 0;
+}
+
+bool shared_memory_page_mapped(void* frame) {
+    uint64_t saved_flags = disable_interrupts();
+    int slot = region_of(frame);
+    if (slot >= 0) {
+        g_shared_regions[slot].mappings = g_shared_regions[slot].mappings + 1;
     }
-    return false;
+    restore_interrupts(saved_flags);
+    return slot >= 0;
+}
+
+bool shared_memory_page_unmapped(void* frame) {
+    uint64_t saved_flags = disable_interrupts();
+    int slot = region_of(frame);
+    if (slot >= 0) {
+        g_shared_regions[slot].mappings = g_shared_regions[slot].mappings - 1;
+        free_if_unused(slot);
+    }
+    restore_interrupts(saved_flags);
+    return slot >= 0;
+}
+
+void shared_memory_object_freed(int slot) {
+    if (slot < 0 || slot >= SHM_SLOTS) {
+        return;
+    }
+    uint64_t saved_flags = disable_interrupts();
+    free_if_unused(slot);
+    restore_interrupts(saved_flags);
 }

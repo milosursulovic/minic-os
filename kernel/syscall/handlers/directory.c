@@ -1,5 +1,6 @@
 #include "directory.h"
 #include "../user_ptr.h"
+#include "../syscall.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/directory/directory.h"
@@ -20,11 +21,7 @@ bool syscall_directory(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint
             *result = (uint64_t) -1;
             return true;
         }
-        if (!user_ptr(a1)) {
-            *result = (uint64_t) -1;
-            return true;
-        }
-        char* dir_path = (char*) a1;
+        const char* dir_path = syscall_path();  // copied and checked at syscall entry
         int slot = directory_object_open(dir_path);
         if (slot < 0) {
             *result = (uint64_t) -1;

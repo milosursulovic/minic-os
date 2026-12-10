@@ -263,11 +263,14 @@ void cmd_spawnm(void) {
 // and env_key=mode, waits for it to exit (up to 3000 ticks) and reports
 // that plus the free frame count before/after - its own checks are the
 // lines it prints itself.
-static void run_test_program(uint8_t* start, uint8_t* end, const char* name, const char* env_key, const char* mode) {
+// manifest: NULL for an unrestricted test program, else it runs sandboxed
+// to exactly what the manifest grants.
+static void run_test_program(uint8_t* start, uint8_t* end, const char* name, const char* env_key, const char* mode,
+                             const app_manifest* manifest) {
     uint32_t frames_before = g_free_frame_count;
     uint64_t heap_before = heap_free_bytes();
-    int index = spawn_process_with_stack(start, end, randomize_load_vaddr(0x80000000), SPAWN_STACK_GROWABLE, 0, false,
-                                         NULL);
+    int index = spawn_process_with_stack(start, end, randomize_load_vaddr(0x80000000), SPAWN_STACK_GROWABLE, 0,
+                                         manifest != NULL, manifest);
     if (index < 0) {
         vga_print(name);
         serial_print(name);
@@ -305,17 +308,30 @@ static void run_test_program(uint8_t* start, uint8_t* end, const char* name, con
 }
 
 void cmd_ustacktest(const char* mode) {
-    run_test_program(&g_ustack_test_prog_start, &g_ustack_test_prog_end, "ustacktest", "USTACK_MODE", mode);
+    run_test_program(&g_ustack_test_prog_start, &g_ustack_test_prog_end, "ustacktest", "USTACK_MODE", mode, NULL);
 }
 
 void cmd_fputest(const char* mode) {
-    run_test_program(&g_fpu_test_prog_start, &g_fpu_test_prog_end, "fputest", "FPU_MODE", mode);
+    run_test_program(&g_fpu_test_prog_start, &g_fpu_test_prog_end, "fputest", "FPU_MODE", mode, NULL);
 }
 
 void cmd_rngtest(void) {
-    run_test_program(&g_rng_test_prog_start, &g_rng_test_prog_end, "rngtest", "RNG_MODE", "");
+    run_test_program(&g_rng_test_prog_start, &g_rng_test_prog_end, "rngtest", "RNG_MODE", "", NULL);
 }
 
 void cmd_wptest(const char* mode) {
-    run_test_program(&g_wp_test_prog_start, &g_wp_test_prog_end, "wptest", "WP_MODE", mode);
+    if (streq(mode, "sb")) {
+        // Two files one path byte apart; the manifest allows only the first.
+        vfs_write("/temp/a", (uint8_t*) "allowed", 7, 0);
+        vfs_write("/temp/b", (uint8_t*) "secret", 6, 0);
+        const char* text = "name: wptest\npermission: files /temp/a\n";
+        app_manifest manifest;
+        if (!manifest_parse((const uint8_t*) text, (uint32_t) strlen_(text), &manifest)) {
+            serial_print("wptest: manifest rejected\n");
+            return;
+        }
+        run_test_program(&g_wp_test_prog_start, &g_wp_test_prog_end, "wptest", "WP_MODE", mode, &manifest);
+        return;
+    }
+    run_test_program(&g_wp_test_prog_start, &g_wp_test_prog_end, "wptest", "WP_MODE", mode, NULL);
 }

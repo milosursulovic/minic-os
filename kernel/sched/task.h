@@ -14,6 +14,7 @@
 // that, not another exact-fit, so the shell's own spawn/ring3* demo
 // commands still have room.
 #define MAX_TASKS 32
+#define SYSCALL_PATH_MAX 256  // longest path a syscall takes, NUL included
 
 typedef struct {
     uint64_t saved_rsp;
@@ -45,6 +46,9 @@ typedef struct {
     // not per process: another thread's tick must not kill the process
     // while this one is still inside the kernel holding resources.
     bool fault_kill;
+    // The path of the syscall this task is in, copied out of its process
+    // at syscall entry - kernel/syscall/syscall.h's syscall_path().
+    char syscall_path[SYSCALL_PATH_MAX];
     int ustack_slot;  // a thread's stack slot (kernel/mm/ustack/ustack.h), -1 = none
     // Its x87/SSE registers while it isn't running (kernel/sched/fpu.h).
     uint8_t fpu_state[FPU_STATE_BYTES] __attribute__((aligned(16)));

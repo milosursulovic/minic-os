@@ -1,5 +1,6 @@
 #include "process.h"
 #include "../user_ptr.h"
+#include "../syscall.h"
 #include "common.h"
 #include "../../sched/task.h"
 #include "../../../proc/process.h"
@@ -205,11 +206,7 @@ bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
         return true;
     }
     if (num == 6) {
-        if (!user_ptr(a1)) {
-            *result = (uint64_t) -1;
-            return true;
-        }
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         int proc_index = spawn_process_from_path(path, a2, a3, 1);
         if (proc_index < 0) {
             *result = (uint64_t) -1;
@@ -286,11 +283,7 @@ bool syscall_process(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64
         return true;
     }
     if (num == 14) {
-        if (!user_ptr(a1)) {
-            *result = (uint64_t) -1;
-            return true;
-        }
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         int slot = -1;
         int i = 0;
         while (i < REGISTERED_SERVICE_SLOTS) {

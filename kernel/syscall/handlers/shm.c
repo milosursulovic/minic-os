@@ -18,6 +18,7 @@ bool syscall_shm(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         }
         int obj_index = alloc_object(OBJ_SHARED_MEMORY, slot);
         if (obj_index < 0) {
+            shared_memory_object_freed(slot);  // nothing refers to it: the region goes
             *result = (uint64_t) -1;
             return true;
         }

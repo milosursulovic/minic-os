@@ -6,6 +6,7 @@
 #include "../event/event.h"
 #include "../mutex/mutex.h"
 #include "../../../kernel/audio/audio.h"
+#include "../shared_memory/shared_memory.h"
 
 kernel_object g_objects[OBJECT_SLOTS];
 int g_object_count;
@@ -70,6 +71,9 @@ void free_object(int object_index) {
     }
     g_objects[object_index].used = false;
     g_object_count = g_object_count - 1;
+    if (obj->type == OBJ_SHARED_MEMORY) {
+        shared_memory_object_freed(obj->data_index);  // after used=false: it may have been the last reference
+    }
     restore_interrupts(saved_flags);
 }
 

@@ -1,5 +1,6 @@
 #include "io_request.h"
 #include "../user_ptr.h"
+#include "../syscall.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/io_request/io_request.h"
@@ -11,11 +12,7 @@ bool syscall_io_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uin
             *result = (uint64_t) -1;
             return true;
         }
-        if (!user_ptr(a1)) {
-            *result = (uint64_t) -1;
-            return true;
-        }
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         int slot = alloc_io_request(path);
         if (slot < 0) {
             *result = (uint64_t) -1;
@@ -89,11 +86,7 @@ bool syscall_io_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uin
             *result = (uint64_t) -1;
             return true;
         }
-        if (!user_ptr(a1)) {
-            *result = (uint64_t) -1;
-            return true;
-        }
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         if (!user_buf(a2, a3)) {
             *result = (uint64_t) -1;
             return true;

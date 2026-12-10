@@ -4,7 +4,7 @@
 #include "sandbox.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/process.h"
-#include "../../syscall/user_ptr.h"
+#include "../../syscall/syscall.h"
 
 static uint64_t disable_interrupts(void) {
     uint64_t saved_flags;
@@ -202,35 +202,6 @@ bool sandbox_denies(int process_index, uint64_t syscall_num) {
     return false;
 }
 
-// Which argument of a path-taking syscall holds its path, and in which
-// form. PATH_RAW_MINIFS paths are relative to MiniFS's own root, which the
-// VFS mounts at /system - checked as "/system/<path>".
-#define PATH_NONE 0
-#define PATH_A1 1            // a1 is the path
-#define PATH_A1_STRUCT 2     // a1 points at a struct whose first field is the path
-#define PATH_RAW_MINIFS 3    // a1 is a MiniFS-relative path
-
-static int path_kind(uint64_t syscall_num) {
-    switch (syscall_num) {
-        case 4: case 5:         // vfs_read / vfs_write
-        case 6: case 14:        // spawn / register_service from a path
-        case 16: case 18:       // async io_request read / write
-        case 44:                // file_open
-        case 87:                // directory_open
-        case 98:                // unlink
-        case 158: case 159:     // vfs_mkdir / vfs_writable
-            return PATH_A1;
-        case 37:                // directory listing (fs_list_args)
-        case 97:                // stat (vfs_stat_args)
-            return PATH_A1_STRUCT;
-        case 38: case 39:       // MiniFS delete / mkdir
-        case 50: case 51:       // MiniFS set owner / mode
-            return PATH_RAW_MINIFS;
-        default:
-            return PATH_NONE;
-    }
-}
-
 #define SANDBOX_PATH_MAX 160
 
 // Builds the absolute path to check into out; false = malformed (too
@@ -238,7 +209,7 @@ static int path_kind(uint64_t syscall_num) {
 // simply refused, never "interpreted".
 static bool normalized_path(int kind, const char* raw, char* out) {
     int n = 0;
-    if (kind == PATH_RAW_MINIFS) {
+    if (kind == SYSCALL_PATH_MINIFS) {
         const char* base = "/system/";
         while (base[n] != '\0') {
             out[n] = base[n];
@@ -284,12 +255,8 @@ static bool under_prefix(const char* path, const char* prefix) {
     return path[i] == '\0' || path[i] == '/';
 }
 
-bool sandbox_path_denied(int process_index, uint64_t syscall_num, uint64_t a1) {
+bool sandbox_path_denied(int process_index, int kind, const char* raw) {
     if (process_index < 0 || process_index >= MAX_PROCESSES) {
-        return false;
-    }
-    int kind = path_kind(syscall_num);
-    if (kind == PATH_NONE) {
         return false;
     }
     int h = 0;
@@ -298,14 +265,8 @@ bool sandbox_path_denied(int process_index, uint64_t syscall_num, uint64_t a1) {
         if (hd->used && g_objects[hd->object_index].type == OBJ_SANDBOX) {
             sandbox_policy* p = &g_sandbox_policies[g_objects[hd->object_index].data_index];
             if (p->restrict_paths) {
-                // a1 and the path it leads to come from the process: never
-                // read either outside user space (kernel/syscall/user_ptr.h).
-                if (!user_ptr(a1)) {
-                    return true;
-                }
-                const char* raw = kind == PATH_A1_STRUCT ? *(const char**) a1 : (const char*) a1;
                 char path[SANDBOX_PATH_MAX];
-                if (!user_ptr((uint64_t) raw) || !normalized_path(kind, raw, path)) {
+                if (!normalized_path(kind, raw, path)) {
                     return true;
                 }
                 bool allowed = false;

@@ -1,5 +1,6 @@
 #include "file.h"
 #include "../user_ptr.h"
+#include "../syscall.h"
 #include "../../sched/task.h"
 #include "../../../proc/ipc/object/object.h"
 #include "../../../proc/ipc/file/file.h"
@@ -12,11 +13,7 @@ bool syscall_file(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
             *result = (uint64_t) -1;
             return true;
         }
-        if (!user_ptr(a1)) {
-            *result = (uint64_t) -1;
-            return true;
-        }
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         int access = (int) a2;
         int slot = file_object_open(path, access, g_processes[caller_process].uid);
         if (slot < 0) {

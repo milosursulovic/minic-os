@@ -1,5 +1,6 @@
 #include "vfs.h"
 #include "../user_ptr.h"
+#include "../syscall.h"
 #include "../../fs/vfs/vfs.h"
 #include "../../fs/minifs/minifs.h"
 #include "../../sched/task.h"
@@ -36,7 +37,7 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
     if (num == 4) {
         int caller_process = g_tasks[g_current_task].process_index;
         uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         uint8_t* buf = (uint8_t*) a2;
         int n = vfs_read(path, buf, (uint32_t) a3, caller_uid);
         if (n < 0) {
@@ -49,7 +50,7 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
     if (num == 5) {
         int caller_process = g_tasks[g_current_task].process_index;
         uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         uint8_t* buf = (uint8_t*) a2;
         bool ok = vfs_write(path, buf, (uint32_t) a3, caller_uid);
         if (!ok) {
@@ -68,24 +69,24 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         // Copied once: another thread can't swap a pointer after its check.
         fs_list_args args_copy = *(fs_list_args*) a1;
         fs_list_args* args = &args_copy;
-        if (!user_ptr((uint64_t) args->dir_path) || !user_ptr((uint64_t) args->name_out)
+        if (!user_ptr((uint64_t) args->name_out)
             || !user_ptr((uint64_t) args->size_out) || !user_ptr((uint64_t) args->is_dir_out)) {
             *result = 0;
             return true;
         }
-        bool ok = vfs_list_entry(args->dir_path, args->index, args->name_out,
+        bool ok = vfs_list_entry(syscall_path(), args->index, args->name_out,
                                   args->size_out, args->is_dir_out);
         *result = (uint64_t) ok;
         return true;
     }
     if (num == 38) {
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         bool ok = fs_delete_file(path);
         *result = (uint64_t) ok;
         return true;
     }
     if (num == 39) {
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         bool ok = fs_create_dir(path);
         *result = (uint64_t) ok;
         return true;
@@ -93,7 +94,7 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
     if (num == 50) {
         int caller_process = g_tasks[g_current_task].process_index;
         uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         bool ok = fs_set_owner(path, (uint8_t) a2, caller_uid);
         *result = ok ? 0 : (uint64_t) -1;
         return true;
@@ -101,7 +102,7 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
     if (num == 51) {
         int caller_process = g_tasks[g_current_task].process_index;
         uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         bool ok = fs_set_mode(path, (uint8_t) a2, caller_uid);
         *result = ok ? 0 : (uint64_t) -1;
         return true;
@@ -110,13 +111,13 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         // Copied once: another thread can't swap a pointer after its check.
         vfs_stat_args args_copy = *(vfs_stat_args*) a1;
         vfs_stat_args* args = &args_copy;
-        if (!user_ptr((uint64_t) args->path) || !user_ptr((uint64_t) args->size_out)
+        if (!user_ptr((uint64_t) args->size_out)
             || !user_ptr((uint64_t) args->is_dir_out) || !user_ptr((uint64_t) args->owner_uid_out)
             || !user_ptr((uint64_t) args->mode_out)) {
             *result = (uint64_t) -1;
             return true;
         }
-        bool ok = vfs_stat(args->path, args->size_out, args->is_dir_out,
+        bool ok = vfs_stat(syscall_path(), args->size_out, args->is_dir_out,
                             args->owner_uid_out, args->mode_out);
         *result = ok ? 0 : (uint64_t) -1;
         return true;
@@ -124,18 +125,18 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
     if (num == 158) {
         // vfs_mkdir(path) - a folder on any mount that has them (MiniFS,
         // FAT32, ext2), unlike syscall 39's raw MiniFS-relative one.
-        *result = vfs_mkdir((const char*) a1) ? 0 : (uint64_t) -1;
+        *result = vfs_mkdir(syscall_path()) ? 0 : (uint64_t) -1;
         return true;
     }
     if (num == 159) {
         // vfs_writable(path) - 1 if path's mount takes writes, else 0.
-        *result = vfs_is_writable((const char*) a1) ? 1 : 0;
+        *result = vfs_is_writable(syscall_path()) ? 1 : 0;
         return true;
     }
     if (num == 98) {
         int caller_process = g_tasks[g_current_task].process_index;
         uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
-        char* path = (char*) a1;
+        const char* path = syscall_path();  // copied and checked at syscall entry
         bool ok = vfs_delete(path, caller_uid);
         *result = ok ? 0 : (uint64_t) -1;
         return true;

@@ -240,6 +240,16 @@ static bool clone_cow_pass(uint64_t parent_pml4_phys, uint64_t child_pml4_phys) 
                             uint64_t flags = pt[i1] & (((uint64_t) 0xFFF) | PAGE_NX);
                             uint64_t cow_flags = flags & ~((uint64_t) 0x02);  // strip writable
                             uint64_t vaddr = ((uint64_t) i3 << 30) | ((uint64_t) i2 << 21) | ((uint64_t) i1 << 12);
+                            if (shared_memory_owns_frame((void*) paddr)) {
+                                // Shared memory stays shared: the child maps the
+                                // same frame writable, no copy-on-write.
+                                if (!map_page_in(child_pml4_phys, vaddr, paddr, flags)) {
+                                    return false;
+                                }
+                                shared_memory_page_mapped((void*) paddr);
+                                i1 = i1 + 1;
+                                continue;
+                            }
                             if (!map_page_in(parent_pml4_phys, vaddr, paddr, cow_flags)) {
                                 return false;
                             }
@@ -298,7 +308,8 @@ void release_user_page(uint64_t pml4_phys, uint64_t vaddr) {
     void* frame = (void*) paddr;
     // Same order and reasoning as free_address_space(): cow_should_free()
     // always runs (it drops a COW refcount even when the answer is no).
-    if (cow_should_free(frame) && !shared_memory_owns_frame(frame)) {
+    bool shared = shared_memory_page_unmapped(frame);
+    if (cow_should_free(frame) && !shared) {
         free_frame(frame);
     }
 }
@@ -335,7 +346,8 @@ static void free_pdpt_from(uint64_t* pdpt, uint32_t i3) {
                             // frame's refcount - even when the answer ends
                             // up being "no, don't free" because
                             // shared_memory_owns_frame() also says no).
-                            if (cow_should_free(leaf_frame) && !shared_memory_owns_frame(leaf_frame)) {
+                            bool shared = shared_memory_page_unmapped(leaf_frame);
+                            if (cow_should_free(leaf_frame) && !shared) {
                                 free_frame(leaf_frame);
                             }
                         }

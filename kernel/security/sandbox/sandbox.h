@@ -66,10 +66,11 @@ bool sandbox_grant(int process_index, int policy_slot);
 // and fork alike) - restrictions stack, they can't be shed by spawning.
 // False if any copy couldn't be made: the caller must not run the child.
 bool sandbox_inherit(int child_process, int parent_process);
-// True if process_index's sandbox restricts paths and this syscall's path
-// argument (a1, per syscall) lies outside every allowed prefix. Checked
+// True if process_index's sandbox restricts paths and path - the syscall's
+// path, already copied into the kernel (syscall_path()), of the given
+// SYSCALL_PATH_* kind - lies outside every allowed prefix. Checked
 // once, in syscall_dispatch(), right after sandbox_denies().
-bool sandbox_path_denied(int process_index, uint64_t syscall_num, uint64_t a1);
+bool sandbox_path_denied(int process_index, int kind, const char* path);
 
 // True if `process_index` holds an OBJ_SANDBOX handle whose policy denies
 // `syscall_num`. False (unrestricted) for a process holding no such
