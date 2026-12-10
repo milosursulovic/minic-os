@@ -23,6 +23,7 @@
 #include "../../sched/task.h"
 #include "../../drivers/io/io.h"
 #include "../../lib/strings.h"
+#include "../../lib/rand.h"
 
 static const uint8_t IP_PROTOCOL_UDP = 17;
 
@@ -292,10 +293,10 @@ bool dhcp_client(void) {
     }
     uint8_t mac[6];
     netdev_get_mac(&mac[0]);
-    // Tick-derived, not cryptographically random - fine, a DHCP xid only
-    // needs to distinguish this exchange from a stale/unrelated one, same
-    // "tick-derived" precedent kernel/net/tcp/tcp.c's own my_seq already uses.
-    uint32_t xid = 0x44484300 + (uint32_t) g_tick_count;
+    // Random (RFC 2131 4.4.1): a tick-derived xid is guessable, and a
+    // forged OFFER/ACK matching it would hand this machine an attacker's
+    // gateway and DNS server.
+    uint32_t xid = rand_next();
 
     dhcp_reply_info offer;
     bool got_offer = false;

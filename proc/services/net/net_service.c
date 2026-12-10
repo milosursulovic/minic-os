@@ -16,6 +16,11 @@
 //
 // Caches up to CACHE_SLOTS answers, honoring each record's TTL (capped).
 //
+// Each query has a random ID (gt_random) and goes out from a random source
+// port (the kernel picks one per datagram socket), and a reply counts only
+// if it echoes our question - so an off-path attacker must guess 32 bits
+// to slip a forged address into the cache (RFC 5452).
+//
 // _start must be at offset 0 - same .text.start + ring3.ld requirement
 // as every flat-loaded program.
 
@@ -42,7 +47,6 @@ typedef struct {
 
 static cache_entry g_cache[CACHE_SLOTS];
 static uint32_t g_next_cache_slot;
-static uint16_t g_next_query_id = 0x4d43;  // "MC"
 
 static bool name_equal(const char* a, const char* b) {
     int i = 0;
@@ -155,24 +159,28 @@ static uint16_t read16(const uint8_t* p, uint32_t at) {
     return (uint16_t) (((uint16_t) p[at] << 8) | p[at + 1]);
 }
 
-// First A record answering query `id`. Every offset is bounds-checked
+static uint8_t lower(uint8_t c) {
+    return c >= 'A' && c <= 'Z' ? (uint8_t) (c + 32) : c;
+}
+
+// First A record answering `query`. Every offset is bounds-checked
 // against what actually arrived - the packet is untrusted network input.
-static bool parse_reply(const uint8_t* p, uint32_t len, uint16_t id, uint32_t* ip_out, uint32_t* ttl_out) {
-    if (len < 12 || read16(p, 0) != id || (p[2] & 0x80) == 0 || (p[3] & 0x0F) != 0) {
-        return false;  // too short, someone else's id, not a response, or an error rcode
+static bool parse_reply(const uint8_t* p, uint32_t len, const uint8_t* query, uint32_t query_len, uint32_t* ip_out,
+                        uint32_t* ttl_out) {
+    if (len < query_len || read16(p, 0) != read16(query, 0) || (p[2] & 0x80) == 0 || (p[2] & 0x02) != 0 ||
+        (p[3] & 0x0F) != 0 || read16(p, 4) != 1) {
+        return false;  // too short, someone else's id, not a response, truncated, an error rcode
     }
-    uint16_t qdcount = read16(p, 4);
-    uint16_t ancount = read16(p, 6);
-    uint32_t at = 12;
-    uint16_t q = 0;
-    while (q < qdcount) {
-        at = skip_name(p, len, at);
-        if (at == 0 || at + 4 > len) {
+    // The one question must be ours (names compare case-insensitively).
+    uint32_t i = 12;
+    while (i < query_len) {
+        if (lower(p[i]) != lower(query[i])) {
             return false;
         }
-        at = at + 4;  // QTYPE + QCLASS
-        q = q + 1;
+        i = i + 1;
     }
+    uint16_t ancount = read16(p, 6);
+    uint32_t at = query_len;
     uint16_t a = 0;
     while (a < ancount) {
         at = skip_name(p, len, at);
@@ -204,8 +212,10 @@ static bool resolve(const char* name, uint32_t* ip_out) {
         return false;
     }
     uint8_t query[DNS_MAX_PACKET];
-    uint16_t id = g_next_query_id;
-    g_next_query_id = (uint16_t) (g_next_query_id + 1);
+    uint16_t id;
+    if (!gt_random(&id, sizeof(id))) {
+        return false;
+    }
     uint32_t query_len = build_query(name, id, query);
     if (query_len == 0) {
         return false;
@@ -224,7 +234,7 @@ static bool resolve(const char* name, uint32_t* ip_out) {
             uint8_t reply[DNS_MAX_PACKET];
             int n = gt_socket_receive(sock, reply, sizeof(reply));
             uint32_t ttl = 0;
-            if (n > 0 && parse_reply(reply, (uint32_t) n, id, ip_out, &ttl)) {
+            if (n > 0 && parse_reply(reply, (uint32_t) n, query, query_len, ip_out, &ttl)) {
                 cache_store(name, *ip_out, ttl);
                 found = true;
             }

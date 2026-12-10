@@ -1,6 +1,7 @@
 #include "socket.h"
 #include "../../../kernel/net/tcp/tcp.h"
 #include "../../../kernel/net/udp/udp.h"
+#include "../../../kernel/lib/rand.h"
 
 socket_entry g_sockets[SOCKET_SLOTS];
 
@@ -13,9 +14,11 @@ static tcp_conn_t g_socket_streams[SOCKET_SLOTS];
 // of headers), so larger sends are split here.
 #define SOCKET_TCP_CHUNK 1024
 
+// Unbound datagram sockets get a random port from the IANA dynamic range
+// (RFC 6056): a sequential one let anyone predict the next query's source
+// port - half of what stops a spoofed DNS reply (RFC 5452).
 #define SOCKET_EPHEMERAL_BASE 49152
-
-static uint16_t g_next_ephemeral_port = SOCKET_EPHEMERAL_BASE;
+#define SOCKET_EPHEMERAL_COUNT 16384
 
 static uint64_t disable_interrupts(void) {
     uint64_t saved_flags;
@@ -90,15 +93,10 @@ bool socket_bind(int socket_slot, uint16_t port) {
             restore_interrupts(flags);
             return false;  // a listening TCP socket needs a real, known port
         }
-        int tries = 0;
-        while (tries < 1024 && port_in_use(s->type, g_next_ephemeral_port)) {
-            g_next_ephemeral_port = g_next_ephemeral_port == 0xFFFF ? SOCKET_EPHEMERAL_BASE
-                                                                   : (uint16_t) (g_next_ephemeral_port + 1);
-            tries = tries + 1;
-        }
-        port = g_next_ephemeral_port;
-        g_next_ephemeral_port = g_next_ephemeral_port == 0xFFFF ? SOCKET_EPHEMERAL_BASE
-                                                               : (uint16_t) (g_next_ephemeral_port + 1);
+        // At most SOCKET_SLOTS ports are taken, so this ends quickly.
+        do {
+            port = (uint16_t) (SOCKET_EPHEMERAL_BASE + rand_next() % SOCKET_EPHEMERAL_COUNT);
+        } while (port_in_use(s->type, port));
     }
     if (port_in_use(s->type, port)) {
         restore_interrupts(flags);
