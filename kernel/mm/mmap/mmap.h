@@ -18,7 +18,7 @@
 #define MEM_PROT_WRITE 2
 #define MEM_PROT_EXEC 4
 
-#define MEM_MAX_REGIONS 16
+#define MEM_MAX_REGIONS 256  // the browser alone keeps ~30 (one per growable parser buffer)
 #define MEM_MAP_MAX_PAGES 16384  // 64MB per region (a decoded photo)
 #define MEM_MAP_BASE 0xA0000000ULL
 #define MEM_MAP_END 0xC0000000ULL
