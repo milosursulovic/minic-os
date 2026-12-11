@@ -258,8 +258,11 @@ static bool dhcp_wait_reply(uint32_t xid, uint8_t expected_msg_type, uint64_t ti
                 o = o + 1;
                 continue;
             }
+            if (o + 2 > max_o || o + 2 + dhcp[o + 1] > max_o) {
+                break;  // truncated option
+            }
             uint8_t opt_len = dhcp[o + 1];
-            if (opt_type == DHCP_OPT_MSG_TYPE) {
+            if (opt_type == DHCP_OPT_MSG_TYPE && opt_len >= 1) {
                 msg_type = dhcp[o + 2];
             } else if (opt_type == DHCP_OPT_SUBNET_MASK && opt_len == 4) {
                 info_out->subnet_mask[0] = dhcp[o + 2];

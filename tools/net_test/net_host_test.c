@@ -15,7 +15,9 @@
 //     SACK options come out of the segment's data;
 //   - keepalive probes, their answers, and the timeout;
 //   - TIME_WAIT's 60 s and reuse of the oldest one when the table is full;
-//   - IPv6 extension headers and IPv6 fragment reassembly.
+//   - IPv6 extension headers and IPv6 fragment reassembly (fragmented
+//     Neighbor Discovery dropped);
+//   - the backlog never reports more than it copied.
 // Exit status 1 on any failure.
 
 #include <stdio.h>
@@ -236,6 +238,11 @@ static bool any_icmp(const uint8_t* f, uint16_t len, const void* ctx) {
     return len >= 34 && f[12] == 0x08 && f[13] == 0x00 && f[23] == 1;
 }
 
+static bool any_icmp6(const uint8_t* f, uint16_t len, const void* ctx) {
+    (void) ctx;
+    return len >= 55 && f[12] == 0x86 && f[13] == 0xDD && f[20] == 58;
+}
+
 // ---- tests ----
 
 static void test_arp(void) {
@@ -313,6 +320,17 @@ static void test_backlog(void) {
     uint16_t b = net_receive_matching(buf, sizeof(buf), any_icmp, NULL);
     check("backlog: the ARP poller takes only the ARP reply", a == 60);
     check("backlog: the ICMP frame is still there for its poller", b == 42);
+
+    // A frame bigger than the poller's buffer: the length returned is what
+    // was copied (pollers parse up to it), never the frame's own.
+    static uint8_t bigicmp[1000];
+    memset(bigicmp, 0, sizeof(bigicmp));
+    static uint8_t bf[1100];
+    inject(bf, ip_frame(bf, 1, src, 2, 0, bigicmp, sizeof(bigicmp)));
+    static uint8_t small[128 + 16];
+    memset(small, 0xEE, sizeof(small));
+    uint16_t c = net_receive_matching(small, 128, any_icmp, NULL);
+    check("backlog: a 1034-byte frame into 128 bytes returns 128", c == 128 && small[128] == 0xEE);
 }
 
 // UDP to port 5000, `len` bytes of pattern, split at the given offsets.
@@ -1049,6 +1067,35 @@ static void test_ipv6_extensions(void) {
     check("IPv6: fragment header inside a reassembled datagram refused",
           g_net_stats.reassembled == reassembled + 1 && g_net_stats.fragments == fragments + 2 &&
               g_udp_deliveries == 0);
+
+    // Neighbor Discovery in fragments is never accepted (RFC 6980): a
+    // fragmented Router Advertisement doesn't reach the backlog.
+    static uint8_t ra[1300];
+    memset(ra, 0, sizeof(ra));
+    ra[0] = 134;  // Router Advertisement
+    static uint8_t rp[2048];
+    static uint8_t rf[2200];
+    for (int part = 0; part < 2; part++) {
+        memset(rp, 0, 8);
+        rp[0] = 58;
+        rp[2] = part ? (uint8_t) (608 >> 8) : 0;
+        rp[3] = part ? (uint8_t) (608 & 0xF8) : 1;
+        rp[7] = 0x44;
+        memcpy(rp + 8, ra + (part ? 608 : 0), part ? 600 : 608);
+        uint16_t flen = ip6_frame(rf, 44, rp, 8 + (part ? 600u : 608u));
+        rf[14 + 7] = 255;
+        inject(rf, flen);
+    }
+    uint64_t before = g_net_stats.reassembled;
+    drain();
+    uint8_t got[2048];
+    check("IPv6: fragmented Router Advertisement dropped",
+          g_net_stats.reassembled == before + 1 && net_receive_matching(got, sizeof(got), any_icmp6, NULL) == 0);
+    uint16_t flen = ip6_frame(rf, 58, ra, 64);
+    rf[14 + 7] = 255;
+    inject(rf, flen);
+    drain();
+    check("IPv6: the same RA unfragmented reaches the backlog", net_receive_matching(got, sizeof(got), any_icmp6, NULL) == 118);
 }
 
 int main(void) {

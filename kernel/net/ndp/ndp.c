@@ -90,9 +90,12 @@ void ndp_cache_flush(void) {
     net_unlock(flags);
 }
 
+// An NDP message of `type`. Hop limit 255 proves it came from this link -
+// a router decrements it, so nothing off-link can forge an RA or NA
+// (RFC 4861 6.1.2, 7.1.2).
 static bool icmp6_of_type(const uint8_t* frame, uint16_t len, uint8_t type) {
     return len >= 14 + 40 + 4 && frame[12] == 0x86 && frame[13] == 0xDD && frame[14 + 6] == IP_PROTOCOL_ICMPV6 &&
-           frame[14 + 40] == type;
+           frame[14 + 7] == 255 && frame[14 + 40] == type;
 }
 
 // A Neighbor Advertisement for ctx (the target address) with its MAC.
@@ -316,14 +319,20 @@ static bool ndp_wait_router_advertisement(uint64_t timeout_ticks, uint8_t* prefi
         uint32_t icmp6_offset = 14 + 40;
         uint32_t opt_offset = icmp6_offset + 16;  // fixed RA header: 4(icmp)+1+1+2+4+4=16
         uint32_t msg_end = icmp6_offset + ip6_payload_len;
+        if (msg_end > (uint32_t) len) {
+            msg_end = len;  // never past what arrived
+        }
         bool found_prefix = false;
-        while (opt_offset + 1 < msg_end && opt_offset + 1 < (uint32_t) len) {
+        while (opt_offset + 2 <= msg_end) {
             uint8_t opt_type = buf[opt_offset];
             uint8_t opt_len_units = buf[opt_offset + 1];
             if (opt_len_units == 0) {
                 break;  // malformed - avoid an infinite loop
             }
             uint32_t opt_len_bytes = (uint32_t) opt_len_units * 8;
+            if (opt_offset + opt_len_bytes > msg_end) {
+                break;  // truncated option
+            }
             if (opt_type == ICMPV6_OPT_PREFIX_INFO && opt_len_bytes >= 32) {
                 uint8_t prefix_length = buf[opt_offset + 2];
                 i = 0;

@@ -412,6 +412,10 @@ static void dispatch(const uint8_t* frame, uint16_t len) {
         ipv6_extensions(frame, len);
         return;
     }
+    if (ipv6 && g_dispatching_reassembled && frame[14 + 6] == 58 && len >= 14 + 40 + 1 && frame[14 + 40] >= 133 &&
+        frame[14 + 40] <= 137) {
+        return;  // Neighbor Discovery in fragments: dropped (RFC 6980)
+    }
     if (ipv6 && frame[14 + 6] == 6) {
         tcp_input6(frame, len);
         return;
@@ -501,9 +505,10 @@ static uint16_t backlog_take(uint8_t* buf, uint16_t max_len, net_frame_match mat
     }
     uint16_t len = 0;
     if (best != NULL) {
-        len = best->len;
-        uint16_t n = len < max_len ? len : max_len;
-        for (uint16_t i = 0; i < n; i++) {
+        // What was copied, never the frame's own length: callers parse up
+        // to what they got, and their buffers are smaller than a frame.
+        len = best->len < max_len ? best->len : max_len;
+        for (uint16_t i = 0; i < len; i++) {
             buf[i] = best->data[i];
         }
         best->used = false;
