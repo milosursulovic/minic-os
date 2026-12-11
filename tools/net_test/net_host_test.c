@@ -1098,6 +1098,41 @@ static void test_ipv6_extensions(void) {
     check("IPv6: the same RA unfragmented reaches the backlog", net_receive_matching(got, sizeof(got), any_icmp6, NULL) == 118);
 }
 
+// A peer announcing MSS 4 with SACK: the MSS is raised to 88, so data +
+// SACK option never wraps into a huge segment (it overflowed send_raw's
+// stack frame once).
+static void test_tiny_mss(void) {
+    static uint8_t f[1600];
+    static const uint8_t tiny[8] = {2, 4, 0, 4, 1, 1, 4, 2};  // MSS 4, SACK permitted
+    learn_gateway();
+    uint32_t iss;
+    uint16_t port;
+    uint32_t peer = 120000;
+    int c = handshake(tiny, 8, peer, &iss, &port);
+    tcp_info info;
+    tcp_connection_info(c, &info);
+    check("tiny MSS: raised to 88", tcp_established(c) && info.mss == 88 && info.sack_ok);
+    uint32_t rcv = peer + 1;
+    uint8_t data[100];
+    memset(data, 'm', sizeof(data));
+    inject(f, tcp_full(f, port, rcv + 500, iss + 1, 0x10, 65535, NULL, 0, data, 100));  // a hole: SACK option on
+    drain();
+    static uint8_t big[4000];
+    memset(big, 'n', sizeof(big));
+    g_out_count = 0;
+    tcp_send(c, big, sizeof(big));
+    for (int d = 0; d < 3; d++) {
+        inject(f, tcp_full(f, port, rcv, iss + 1, 0x10, 65535, NULL, 0, NULL, 0));
+        drain();
+    }
+    bool small = g_out_count > 0;
+    for (int i = 0; i < g_out_count; i++) {
+        small = small && out_payload(i) <= 88 - 12;
+    }
+    check("tiny MSS: with a SACK option every segment carries <= 76 bytes", small);
+    tcp_abort(c);
+}
+
 int main(void) {
     ensure_ip_configured();
     ipv6_init_link_local();
@@ -1107,6 +1142,7 @@ int main(void) {
     test_icmp();
     test_scaling_and_sack();
     test_pmtu();
+    test_tiny_mss();
     test_keepalive();
     test_time_wait();
     test_ipv6_extensions();

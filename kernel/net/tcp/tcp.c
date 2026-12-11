@@ -28,6 +28,7 @@
 
 #define OUR_MSS 1460              // IPv4: 1500 - 20 - 20; IPv6 is 20 less
 #define DEFAULT_PEER_MSS 536
+#define MIN_PEER_MSS 88            // smaller announced MSS values are raised to this (as Linux does)
 #define MAX_WINDOW_FIELD 65535    // the 16-bit window field
 #define OUR_WSCALE 2              // RFC 7323: our window counts in 4-byte units
 #define MAX_WSCALE 14
@@ -334,6 +335,8 @@ static uint32_t sack_option_len(const tcb* t) {
 // Data bytes one segment may carry: the MSS counts data only, so options
 // come out of it (RFC 6691) - else a full segment with SACK blocks would
 // not fit the path MTU.
+// t->mss is never below MIN_PEER_MSS (set_peer_mss), so this can't wrap:
+// the SACK option is at most 36 bytes.
 static uint32_t segment_data_max(const tcb* t) {
     return t->mss - sack_option_len(t);
 }
@@ -657,6 +660,12 @@ static void set_peer_mss(tcb* t, uint16_t mss) {
         ours = path;
     }
     t->mss = mss == 0 ? DEFAULT_PEER_MSS : (mss > ours ? ours : mss);
+    if (t->mss < MIN_PEER_MSS) {
+        // A peer announcing MSS 4 would otherwise make segment_data_max()
+        // wrap once a SACK option is added - a full-ring segment copied
+        // into a frame-sized stack buffer.
+        t->mss = MIN_PEER_MSS;
+    }
     t->cwnd = (uint32_t) t->mss * INITIAL_CWND_SEGMENTS;
 }
 
