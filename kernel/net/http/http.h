@@ -11,33 +11,27 @@
 // old "hardcoded request string + first 4 response bytes == HTTP" checks
 // shell/shell/commands/net.c's cmd_tcp/cmd_tlsfetch used before this item.
 
+#include "../../../proc/lib/http/http.h"
+
 #define HTTP_MAX_HEADERS 16
 
-typedef struct {
-    const char* name;
-    int name_len;
-    const char* value;
-    int value_len;
-} http_header_t;
+// One header field (proc/lib/http/http.h's): name/value point into the
+// response buffer.
+typedef http_field http_header_t;
 
 typedef struct {
     int status_code;
-    http_header_t headers[HTTP_MAX_HEADERS];
+    http_header_t headers[HTTP_MAX_HEADERS];  // the first 16 fields
     int header_count;
     const uint8_t* body;
     int body_len;
 } http_response_t;
 
-// "METHOD path HTTP/1.1\r\nHost: host\r\nUser-Agent: MiniC-OS\r\nConnection: close\r\n\r\n" -
-// returns the byte length written, or -1 if out_capacity is too small.
-int http_build_request(char* out, int out_capacity, const char* method, const char* host, const char* path);
-
-// Parses a raw HTTP response already sitting in `raw[0..raw_len)`.
-// Handles both `Content-Length`-framed and `Transfer-Encoding: chunked`
-// bodies (chunked is dechunked IN PLACE inside `raw` - `out->body` then
-// points into `raw` at the dechunked bytes). Returns false if the status
-// line is malformed or (for chunked) the final `0\r\n\r\n` chunk never
-// arrived within `raw_len`.
+// Parses a complete HTTP response sitting in raw[0..raw_len) - all the
+// server sent - with proc/lib/http: skips interim 1xx responses, frames the
+// body by Content-Length / chunked / connection close and decodes it IN
+// PLACE (out->body points into raw). False if the head is malformed or the
+// body was cut short.
 bool http_parse_response(uint8_t* raw, int raw_len, http_response_t* out);
 
 // Real lookup, case-insensitive per RFC 7230 3.2 - returns NULL if absent.

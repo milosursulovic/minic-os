@@ -65,13 +65,14 @@ ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
 C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/demo/net_test/*' -not -path './proc/demo/gfx_test/*' -not -path './proc/demo/app_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
 # Shared with ring3 (P8: one source, never a copy): the crypto and TLS
-# libraries (kernel/net/tls/ktls.c's https), inflate, PNG and TrueType
+# libraries (kernel/net/tls/ktls.c's https), inflate, PNG, TrueType and HTTP (kernel/net/http)
 # (kernel/gfx/png, kernel/gfx/ttf), built a second time through the kernel pipeline - at -O2, since
 # they are pure integer code and -O0 makes a certificate chain check slow
 # - plus runtime.c's memcpy/memset, which gcc calls for their big struct
 # copies.
 KERNEL_SHARED_SRCS := $(wildcard proc/lib/crypto/*.c) $(wildcard proc/lib/tls/*.c) \
-                      $(wildcard proc/lib/inflate/*.c) $(wildcard proc/lib/png/*.c) $(wildcard proc/lib/ttf/*.c)
+                      $(wildcard proc/lib/inflate/*.c) $(wildcard proc/lib/png/*.c) $(wildcard proc/lib/ttf/*.c) \
+                      $(wildcard proc/lib/http/*.c)
 # gfx_check.c is shared too: the kernel half of the P8 comparison (shell gfxtest).
 C_SRCS += $(KERNEL_SHARED_SRCS) proc/runtime/runtime.c proc/demo/gfx_test/gfx_check.c
 C_OBJS := $(addprefix $(BUILD_DIR)/,$(C_SRCS:.c=.o))
@@ -581,6 +582,23 @@ gfxtest-host: build/tools/gfx_host_test
 .PHONY: dnstest-host
 dnstest-host: build/tools/dns_test
 	build/tools/dns_test
+
+# proc/lib/http (URLs, response heads, Content-Length / chunked framing)
+# and proc/lib/inflate/gzip.c (gzip, zlib) on the host under ASan/UBSan:
+# RFC 3986's resolution examples, framing fed whole, byte by byte and in
+# place, and gzip/zlib files from Python (tools/http_test/make_vectors.py).
+HTTP_HOST_SRCS := tools/http_test/http_host_test.c proc/lib/http/http.c proc/lib/http/url.c \
+                  proc/lib/inflate/gzip.c proc/lib/inflate/inflate.c
+build/tools/http_host_test: $(HTTP_HOST_SRCS) $(wildcard proc/lib/http/*.h) proc/lib/inflate/gzip.h
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(HTTP_HOST_SRCS)
+
+build/http_test/hello.gz: tools/http_test/make_vectors.py
+	python3 tools/http_test/make_vectors.py build/http_test
+
+.PHONY: httptest-host
+httptest-host: build/tools/http_host_test build/http_test/hello.gz
+	build/tools/http_host_test build/http_test
 
 .PHONY: tlstest-host
 tlstest-host: build/tools/cert_test build/tools/tls_client build/tls_test/roots.der
