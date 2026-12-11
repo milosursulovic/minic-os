@@ -136,6 +136,7 @@ void cmd_netstat(void) {
     print_field(" reassembled=0x", g_net_stats.reassembled);
     print_field(" overlapping=0x", g_net_stats.fragments_overlapping);
     print_field(" timed_out=0x", g_net_stats.fragments_timed_out);
+    print_field(" evicted=0x", g_net_stats.fragments_evicted);
     print_both("\n");
 }
 

@@ -41,6 +41,7 @@ typedef struct {
     uint64_t reassembled;            // datagrams put back together
     uint64_t fragments_overlapping;  // datagrams dropped for overlapping fragments
     uint64_t fragments_timed_out;    // datagrams never completed
+    uint64_t fragments_evicted;      // unfinished datagrams pushed out by a new one (all slots busy)
 } net_stats_t;
 
 extern net_stats_t g_net_stats;

@@ -403,6 +403,35 @@ static void test_reassembly(void) {
     send_fragment(dgram, 0x105, 0, 1200, true);
     drain();
     check("two last fragments: datagram dropped", g_udp_deliveries == 0);
+
+    // A fragment for another address gets no slot.
+    uint64_t fragments = g_net_stats.fragments;
+    uint16_t len = ip_frame(f, 17, GATEWAY, 0x106, 0x2000, big, 64);
+    f[14 + 19] = 99;  // to 10.0.2.99
+    f[14 + 10] = 0;
+    f[14 + 11] = 0;
+    uint16_t sum = ip_checksum(f + 14, 20);
+    f[14 + 10] = (uint8_t) (sum >> 8);
+    f[14 + 11] = (uint8_t) sum;
+    inject(f, len);
+    drain();
+    check("fragment for another address: no slot taken", g_net_stats.fragments == fragments);
+
+    // Four never-finished first fragments fill every slot: a real datagram
+    // still gets through, pushing the oldest out.
+    uint64_t evicted = g_net_stats.fragments_evicted;
+    for (int i = 0; i < 4; i++) {
+        g_tick_count++;
+        send_fragment(dgram, (uint16_t) (0x300 + i), 0, 1200, true);
+    }
+    drain();
+    g_udp_deliveries = 0;
+    send_fragment(dgram, 0x310, 0, 1200, true);
+    send_fragment(dgram, 0x310, 1200, 1200, true);
+    send_fragment(dgram, 0x310, 2400, 608, false);
+    drain();
+    check("all slots held by stale first fragments: a datagram still completes",
+          g_udp_deliveries == 1 && g_udp_len == 3000 && g_net_stats.fragments_evicted >= evicted + 1);
 }
 
 // A TCP segment from 10.0.2.2:80 to us (for the handshake below).

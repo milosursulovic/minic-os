@@ -172,7 +172,17 @@ static reassembly* reassembly_slot(uint8_t family, const uint8_t* src, const uin
         }
     }
     if (free_slot == NULL) {
-        return NULL;  // all busy: this fragment is lost, its sender retries
+        // All busy: a new datagram pushes out a broken one, else the
+        // oldest. Refusing it instead let four never-finished first
+        // fragments, resent every 30 s, block all reassembly.
+        for (int i = 0; i < REASSEMBLY_SLOTS; i++) {
+            reassembly* r = &g_reassembly[i];
+            if (free_slot == NULL || (r->broken && !free_slot->broken) ||
+                (r->broken == free_slot->broken && r->tick < free_slot->tick)) {
+                free_slot = r;
+            }
+        }
+        g_net_stats.fragments_evicted++;
     }
     reassembly* r = free_slot;
     r->used = true;
@@ -296,6 +306,10 @@ static void reassemble(const uint8_t* frame, uint16_t len) {
     if ((more && (data_len == 0 || data_len % 8 != 0)) || offset + data_len > REASSEMBLY_MAX) {
         return;  // malformed or past the 64KB limit
     }
+    bool broadcast = ip[16] == 255 && ip[17] == 255 && ip[18] == 255 && ip[19] == 255;
+    if (!broadcast && !same_bytes(ip + 16, g_my_ip, 4)) {
+        return;  // not for us: it gets no slot
+    }
     reassembly* r = reassembly_slot(4, ip + 12, ip + 16, ((uint32_t) ip[4] << 8) | ip[5], ip[9]);
     if (r != NULL && reassembly_add(r, offset, ip + ihl, data_len, more, frame, ihl)) {
         reassembly_finish(r);
@@ -340,6 +354,11 @@ static void ipv6_extensions(const uint8_t* frame, uint16_t len) {
             if (g_dispatching_reassembled || (more && (data_len == 0 || data_len % 8 != 0)) ||
                 offset + data_len > REASSEMBLY_MAX) {
                 return;  // a fragment inside a reassembled datagram, malformed, or past 64KB
+            }
+            bool ours = same_bytes(ip + 24, g_my_ipv6_link_local, 16) ||
+                        (g_ipv6_global_valid && same_bytes(ip + 24, g_my_ipv6_global, 16));
+            if (!ours) {
+                return;  // not for us: it gets no slot
             }
             uint32_t id = ((uint32_t) h[4] << 24) | ((uint32_t) h[5] << 16) | ((uint32_t) h[6] << 8) | h[7];
             reassembly* r = reassembly_slot(6, ip + 8, ip + 24, id, h[0]);
