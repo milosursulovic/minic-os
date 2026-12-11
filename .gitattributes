@@ -8,3 +8,6 @@
 
 # Windows batch files need CRLF.
 *.cmd text eol=crlf
+
+# Browser test pages are served byte for byte (crlf.html tests CR/CRLF).
+tools/browser_test/pages/*.html -text

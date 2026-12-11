@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<title>MiniC-OS &mdash; parser test &amp; more</title>
+<style>
+  body { font: 14px sans-serif; } p > b { color: red; } /* </p> is not a tag here */
+</style>
+<script>
+  var s = "<!-- not a comment -->"; if (1 < 2 && 3 > 2) { document.title += "</scr" + "ipt>"; }
+</script>
+<link rel=stylesheet href="/style.css">
+</head>
+<body class="main" id=top>
+<!-- a comment -- with dashes -->
+<nav><ul>
+  <li><a href="/">Home</a>
+  <li><a href="/docs?a=1&b=2&copy=3">Docs &copy 2026</a>
+  <li>Unclosed item
+</ul></nav>
+<h1>Ћирилица и latinica: šđčćž &#x160;&#273;&#269; &euro;&nbsp;&notit; &notin; &#128; &#0; &#x110000;</h1>
+<p>First paragraph <b>bold <i>both</b> italic</i> plain.
+<p>Second paragraph with <div>a block that closes it</div>
+<table border=1>
+  stray text gets fostered
+  <tr><td>cell 1<td>cell 2
+  <tr><th>head<td><table><tr><td>nested</table>
+  <caption>late caption</caption>
+</table>
+<form action="/submit" method=post>
+  <input type=text name=q value='quoted "value"'>
+  <input type="hidden" name=h value=1>
+  <select name=s><option>one<option selected>two<optgroup label=g><option>three</select>
+  <textarea>
+first newline is dropped</textarea>
+  <button type=submit>Go</button>
+</form>
+<pre>
+
+pre keeps the second newline</pre>
+<svg viewbox="0 0 10 10" xmlns:xlink="http://www.w3.org/1999/xlink"><lineargradient id=g/><path d="M0 0L10 10"/><foreignobject><p>html inside svg</p></foreignobject><a xlink:href="#x">link</a></svg>
+<math><mi>x</mi><mo>=</mo><annotation-xml encoding="text/html"><b>html</b></annotation-xml></math>
+<template><tr><td>template row</td></tr></template>
+<dl><dt>term<dd>definition<dt>term 2</dl>
+<ruby>漢<rp>(<rt>kan<rp>)</ruby>
+<p>Misnested: <a href=1>one <a href=2>two</a> <font color=red><p>font across p</font> end
+<img src=x.png alt="an image"><br/><hr><wbr>
+<noscript><p>scripting is off here</p></noscript>
+<p>Line with CRLF
+ends<?xml-stylesheet href="x"?><?pi data?>
+</body>
+</html>
+<!-- after html -->

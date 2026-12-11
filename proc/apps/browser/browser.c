@@ -1,7 +1,9 @@
-// Browser, phase B1: the skeleton. A window with an address bar, Go /
-// Reload / Stop, the page area and a status line; a network thread per
-// load (loader.c: HTTP/1.1 and HTTPS, redirects, chunked, gzip/deflate);
-// the response shown as raw text (view.c) or an error page.
+// Browser, phases B1-B2. A window with an address bar, Go / Reload / Stop,
+// the page area and a status line; a network thread per load (loader.c:
+// HTTP/1.1 and HTTPS, redirects, chunked, gzip/deflate) that then parses
+// the body into a DOM (page.c, html/: the HTML Standard's tokenizer and
+// tree builder); the response shown as raw text (view.c) or an error page
+// until rendering arrives.
 //
 // It listens on the app port "browser" so tests can drive it:
 //   load <url>   start loading (as if typed into the address bar)
@@ -10,6 +12,10 @@
 //   check        "<status> <redirects> <head bytes> <body bytes> <wire body
 //                bytes> <SHA-256 of the head> <SHA-256 of the body>", or
 //                "error <name>"
+//   dom          "<nodes> <quirks> <dump bytes> <SHA-256 of the html5lib
+//                tree dump>" of the page's DOM (tools/html_test/
+//                html_host_test prints the same for the same body), or
+//                "none" / "error toolarge" / "error memory"
 //   url          the final URL (after redirects)
 //   timing       ticks: whole load, connecting, TLS, waiting for the
 //                first response byte
@@ -23,6 +29,7 @@
 #include "../../lib/crypto/hash.h"
 #include "../../lib/tls/tls.h"
 #include "loader.h"
+#include "page.h"
 #include "view.h"
 
 #define WINDOW_W 900
@@ -52,10 +59,12 @@ static volatile bool g_finished;
 static volatile bool g_cancel;
 static char g_job_url[LOAD_URL_MAX];
 static load_result g_job;
+static page_dom g_job_page;   // g_job's body as a DOM
 static char g_pending_url[LOAD_URL_MAX];
 static bool g_pending;
 
 static load_result g_shown;   // the page on screen
+static page_dom g_shown_page;
 static bool g_have_page;
 static bool g_last_stopped;   // the last load ended with Stop (the old page stays)
 static text_view g_view;
@@ -246,6 +255,15 @@ static void status_for_page(void) {
         if (g_view.cut) {
             text_append(s, sizeof(s), "  -  only the first 8 MB shown");
         }
+        if (g_shown_page.status == PAGE_OK) {
+            text_append(s, sizeof(s), "  -  ");
+            text_append_dec(s, sizeof(s), g_shown_page.doc.node_count);
+            text_append(s, sizeof(s), " DOM nodes");
+        } else if (g_shown_page.status == PAGE_TOO_LARGE) {
+            text_append(s, sizeof(s), "  -  too large to parse");
+        } else if (g_shown_page.status == PAGE_MEMORY) {
+            text_append(s, sizeof(s), "  -  out of memory parsing");
+        }
     }
     text_append(s, sizeof(s), "  -  ");
     text_append_dec(s, sizeof(s), g_shown.ticks / 100);
@@ -277,6 +295,9 @@ static void set_title_for(const char* url) {
 
 static void worker_entry(void) {
     loader_run(g_job_url, &g_job, &g_cancel);
+    if (g_job.error == LOAD_OK && !g_cancel) {
+        page_parse(g_job.body.p, g_job.body.len, &g_job_page);
+    }
     barrier();
     g_finished = true;
     barrier();
@@ -326,6 +347,7 @@ static void on_tick(gt_app* app, void* ctx) {
         if (g_pending || g_job.error == LOAD_ERR_STOPPED) {
             // Superseded or stopped: keep the page on screen.
             load_result_free(&g_job);
+            page_free(&g_job_page);
             if (!g_pending) {
                 g_last_stopped = true;
                 set_status("Stopped.");
@@ -336,7 +358,11 @@ static void on_tick(gt_app* app, void* ctx) {
         } else {
             view_clear(&g_view);
             load_result_free(&g_shown);
+            page_free(&g_shown_page);
             g_shown = g_job;
+            g_shown_page = g_job_page;
+            g_job_page.have_doc = false;
+            g_job_page.status = PAGE_NONE;
             g_job.head.p = NULL;
             g_job.head.cap = 0;
             g_job.head.len = 0;
@@ -621,6 +647,14 @@ static void on_message(gt_app* app, const uint8_t* msg, uint32_t len, int sender
         text_append_dec(out, sizeof(out), g_shown.ticks_tls);
         text_append(out, sizeof(out), " ");
         text_append_dec(out, sizeof(out), g_shown.ticks_wait);
+    } else if (starts_with(text, "dom")) {
+        if (loading()) {
+            text_copy(out, sizeof(out), "busy");
+        } else if (!g_have_page || g_last_stopped) {
+            text_copy(out, sizeof(out), "none");
+        } else {
+            page_describe(&g_shown_page, out, sizeof(out));
+        }
     } else if (starts_with(text, "url")) {
         text_copy(out, sizeof(out), g_have_page ? g_shown.url : "");
     } else if (starts_with(text, "stop")) {

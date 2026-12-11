@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# Test server for the browser (`browsertest suite` in QEMU, run.sh on the
-# host). Every response is written byte for byte here - no Date or Server
+# Test server for the browser (`browsertest suite` in QEMU, check.py on
+# the host). Every response is written byte for byte here - no Date or Server
 # header - so the browser in QEMU and curl on the host get identical header
-# blocks and bodies, and run.sh can compare their SHA-256s.
+# blocks and bodies, and check.py can compare their SHA-256s.
 #
 #   8100  http
 #   8443  https, the test PKI's good chain (leaf_ec + inter_ec)
@@ -10,6 +10,7 @@
 #
 # usage: server.py <build/tls_test dir>
 import gzip
+import os
 import random
 import socket
 import ssl
@@ -25,6 +26,21 @@ UTF8 = "Ћирилица и latinica: šđčćž ŠĐČĆŽ - пробни те�
 rng = random.Random(42)
 WORDS = [b"alpha", b"beta", b"gamma", b"delta", b"epsilon", b"zeta", b"eta", b"theta", b"\n"]
 BIG = b" ".join(rng.choice(WORDS) for _ in range(500000))[: 3 * 1024 * 1024]
+PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages")
+
+
+def generated_page():
+    # A larger page for the DOM check: a long table, lists, forms and
+    # misnested markup, deterministic.
+    r = random.Random(7)
+    rows = []
+    for i in range(3000):
+        cells = "".join("<td class=c%d>%s" % (j, r.choice(["x", "&amp;", "<b>b</i>", "&lt;", "\u0161"])) for j in range(4))
+        rows.append("<tr id=r%d>%s" % (i, cells))
+    items = "".join("<li><a href=/p/%d>item %d</a>" % (i, i) for i in range(2000))
+    html = ("<!doctype html><title>generated</title><table>" + "".join(rows) + "</table><ul>" + items +
+            "</ul><p>" + "<b><i><u>nested formatting " * 50 + "</p>end")
+    return html.encode()
 
 
 def head(status, fields):
@@ -95,6 +111,15 @@ def respond(path, host, https, conn):
         conn.sendall(head(b"200 OK", [(b"Content-Length", b"100000")]) + TEXT[:1000])
         time.sleep(20)
         return b""
+    if path.startswith("/html/"):
+        name = path[len("/html/"):]
+        if name == "gen":
+            # gzip and chunked too, so the DOM check covers decoded bodies.
+            return chunked(b"200 OK", gzip.compress(generated_page(), mtime=0), 4093,
+                           extra=[(b"Content-Encoding", b"gzip"), (b"Content-Type", b"text/html; charset=utf-8")])
+        if "/" not in name and os.path.isfile(os.path.join(PAGES, name)):
+            with open(os.path.join(PAGES, name), "rb") as f:
+                return fixed(b"200 OK", f.read(), b"text/html; charset=utf-8")
     if path == "/to-http" and https:
         name = host.split(b":")[0]
         return fixed(b"302 Found", b"", extra=[(b"Location", b"http://" + name + b":8100/plain")])

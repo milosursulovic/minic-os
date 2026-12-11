@@ -269,7 +269,10 @@ archive_EXTRA_OBJS := $(INFLATE_LIB_OBJS)
 # The browser (proc/apps/browser/): HTTP/HTTPS through proc/lib/http and
 # proc/lib/tls, gzip/deflate through proc/lib/inflate.
 HTTP_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/http/http.o $(BUILD_DIR)/user/proc/lib/http/url.o
-browser_EXTRA_OBJS := $(HTTP_LIB_OBJS) $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS) $(INFLATE_LIB_OBJS)
+# proc/apps/browser/html/ (the HTML parser) is a subdirectory, which the
+# app's own wildcard doesn't reach.
+BROWSER_HTML_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/html/*.c))
+browser_EXTRA_OBJS := $(HTTP_LIB_OBJS) $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS) $(INFLATE_LIB_OBJS) $(BROWSER_HTML_OBJS)
 APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software media_player browser
 
 define APP_RULES
@@ -603,6 +606,29 @@ build/http_test/hello.gz: tools/http_test/make_vectors.py
 .PHONY: httptest-host
 httptest-host: build/tools/http_host_test build/http_test/hello.gz
 	build/tools/http_host_test build/http_test
+
+# The browser's HTML parser (proc/apps/browser/html/) on the host under
+# ASan/UBSan, against html5lib-tests: the tokenizer suite from c5495c5 and
+# the tree-construction suite from 9329e64 (the last commit before it moved
+# to WPT). Fails below 90% in either.
+HTML_HOST_SRCS := tools/html_test/html_host_test.c $(wildcard proc/apps/browser/html/*.c)
+HTML5LIB_URL := https://github.com/html5lib/html5lib-tests.git
+build/tools/html_host_test: $(HTML_HOST_SRCS) $(wildcard proc/apps/browser/html/*.h)
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(HTML_HOST_SRCS)
+
+build/html_test/html5lib-tests/tokenizer:
+	@mkdir -p build/html_test
+	git clone -q $(HTML5LIB_URL) build/html_test/html5lib-tests
+	git -C build/html_test/html5lib-tests checkout -q c5495c5
+
+build/html_test/tree-construction: | build/html_test/html5lib-tests/tokenizer
+	git -C build/html_test/html5lib-tests archive 9329e64 tree-construction | tar -x -C build/html_test
+
+.PHONY: htmltest-host
+htmltest-host: build/tools/html_host_test | build/html_test/tree-construction
+	python3 tools/html_test/run_tests.py build/tools/html_host_test \
+	    build/html_test/html5lib-tests/tokenizer build/html_test/tree-construction
 
 .PHONY: tlstest-host
 tlstest-host: build/tools/cert_test build/tools/tls_client build/tls_test/roots.der

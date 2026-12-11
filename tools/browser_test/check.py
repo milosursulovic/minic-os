@@ -8,7 +8,12 @@
 # block, SHA-256 of the decoded body. Cases that must fail list the
 # browser's error name; curl's exit code is shown next to it.
 #
-# usage: check.py <serial log> <build/tls_test dir>
+# Every page loaded also has a `dom` line: the browser parsed the body
+# into a DOM in QEMU, and tools/html_test/html_host_test (the same parser,
+# built for the host) parses curl's copy of it; node count, quirks mode,
+# dump size and the dump's SHA-256 must match.
+#
+# usage: check.py <serial log> <build/tls_test dir> [html_host_test]
 import hashlib
 import os
 import re
@@ -17,6 +22,7 @@ import sys
 import tempfile
 
 log, certs = sys.argv[1], sys.argv[2]
+HTML_HOST_TEST = sys.argv[3] if len(sys.argv) > 3 else "build/tools/html_host_test"
 CA = os.path.join(certs, "root_ec.crt")
 
 MUST_FAIL = {
@@ -56,23 +62,34 @@ def last_block(raw):
     return blocks[-1], len(finals) - 1
 
 
+def expected_dom(body_path):
+    out = subprocess.run([HTML_HOST_TEST, body_path], stdout=subprocess.PIPE, check=True).stdout
+    dump, _, stats = out.rstrip(b"\n").rpartition(b"\n")
+    m = re.match(rb"nodes (\d+) quirks (\d+)$", stats)
+    dump += b"\n" if dump else b""
+    return "%s %s %d %s" % (m.group(1).decode(), m.group(2).decode(), len(dump), hashlib.sha256(dump).hexdigest())
+
+
 def expected(url):
     host_url = url.replace("10.0.2.2", "127.0.0.1")
     with tempfile.TemporaryDirectory() as tmp:
         h, b, w = (os.path.join(tmp, n) for n in ("h", "b", "w"))
         code, final = curl(host_url, b, True, h)
         if code:
-            return None, code, ""
+            return None, code, "", None
         curl(host_url, w, False)
         head, redirects = last_block(open(h, "rb").read())
-        body = open(b, "rb").read() if os.path.exists(b) else b""
+        if not os.path.exists(b):
+            open(b, "wb").close()
+        body = open(b, "rb").read()
         wire = open(w, "rb").read() if os.path.exists(w) else b""
+        dom = expected_dom(b)
     line = "%d %d %d %d %d %s %s" % (int(head.split()[1]), redirects, len(head), len(body), len(wire),
                                      hashlib.sha256(head).hexdigest(), hashlib.sha256(body).hexdigest())
-    return line, 0, final.replace("127.0.0.1", "10.0.2.2")
+    return line, 0, final.replace("127.0.0.1", "10.0.2.2"), dom
 
 
-got, finals = {}, {}
+got, finals, doms = {}, {}, {}
 for raw in open(log, "rb").read().decode(errors="replace").splitlines():
     raw = re.sub(r" \[task=[^]]*\]", "", raw).strip()
     m = re.search(r"browser: (\S+) => (.*) end=0x0$", raw)
@@ -81,6 +98,9 @@ for raw in open(log, "rb").read().decode(errors="replace").splitlines():
     m = re.search(r"browser: (\S+) final=(.*) end=0x0$", raw)
     if m:
         finals[m.group(1)] = m.group(2).strip()
+    m = re.search(r"browser: (\S+) dom=(.*) end=0x0$", raw)
+    if m:
+        doms[m.group(1)] = m.group(2).strip()
 
 failures = 0
 for url, line in got.items():
@@ -90,12 +110,12 @@ for url, line in got.items():
         ok = line == want
         print("%-4s %-45s %s (curl exit %s)" % ("ok" if ok else "FAIL", url, line, code))
     else:
-        want, code, final = expected(url)
-        ok = line == want and finals.get(url) == final
-        print("%-4s %-45s %s" % ("ok" if ok else "FAIL", url, line[:60]))
+        want, code, final, dom = expected(url)
+        ok = line == want and finals.get(url) == final and doms.get(url) == dom
+        print("%-4s %-45s %s  dom %s" % ("ok" if ok else "FAIL", url, line[:40], (doms.get(url) or "-")[:30]))
         if not ok:
-            print("     want %s final=%s" % (want, final))
-            print("     got  %s final=%s" % (line, finals.get(url)))
+            print("     want %s final=%s dom=%s" % (want, final, dom))
+            print("     got  %s final=%s dom=%s" % (line, finals.get(url), doms.get(url)))
     failures += not ok
 print("%d loads, %d failures" % (len(got), failures))
 sys.exit(1 if failures or not got else 0)

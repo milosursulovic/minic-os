@@ -8,9 +8,12 @@
 //
 // For each URL it prints the browser's own `check` line - status,
 // redirects, head/body/wire byte counts and the SHA-256 of the header
-// block and of the decoded body - or the error's name, plus the final URL.
-// tools/browser_test/run.sh fetches the same URLs with curl on the host and
-// compares the lines.
+// block and of the decoded body - or the error's name, plus the final URL
+// and the `dom` line (node count, quirks mode, size and SHA-256 of the
+// DOM's html5lib-format dump).
+// tools/browser_test/check.py fetches the same URLs with curl on the host
+// (and parses the bodies with tools/html_test/html_host_test) and compares
+// the lines.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -113,14 +116,18 @@ static void run(const char* url, bool stop_early) {
         send("timing", reply, sizeof(reply));
         join(g_line, sizeof(g_line), "browser: ", url, " ticks=", reply);
         print_line();
+        send("dom", reply, sizeof(reply));
+        join(g_line, sizeof(g_line), "browser: ", url, " dom=", reply);
+        print_line();
     }
 }
 
-// Paths on the test server - the same list as tools/browser_test/run.sh.
+// Paths on the test server (tools/browser_test/server.py).
 static const char suite_http[] =
     "/plain /chunked /gzip /gzip-chunked /deflate /big /binary /utf8 /lf /interim /close /redirect/3 "
-    "/redirect-rel/a/b /notfound /empty /loop /truncated /badchunk /badlength /dot/../plain?x=1 ";
-static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http ";
+    "/redirect-rel/a/b /notfound /empty /loop /truncated /badchunk /badlength /dot/../plain?x=1 "
+    "/html/doc.html /html/crlf.html /html/quirks.html /html/limited.html /html/gen ";
+static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http /html/doc.html ";
 
 static void run_list(const char* base, const char* list) {
     char path[96];
