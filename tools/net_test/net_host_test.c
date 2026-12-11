@@ -9,7 +9,13 @@
 //   - IPv4 reassembly: out of order, overlap, timeout, oversize, a second
 //     last fragment;
 //   - ICMP Destination Unreachable: ends a connect, needs a sequence
-//     number in flight, soft errors leave an established connection.
+//     number in flight, soft errors leave an established connection;
+//   - path MTU: "fragmentation needed" shrinks the MSS and resends, is
+//     remembered for new connections, never raised, forged ones ignored;
+//     SACK options come out of the segment's data;
+//   - keepalive probes, their answers, and the timeout;
+//   - TIME_WAIT's 60 s and reuse of the oldest one when the table is full;
+//   - IPv6 extension headers and IPv6 fragment reassembly.
 // Exit status 1 on any failure.
 
 #include <stdio.h>
@@ -125,18 +131,21 @@ bool ipv6_route(const uint8_t* dst, uint8_t* src, uint8_t* mac) {
     (void) mac;
     return false;
 }
-bool socket_udp_deliver6(uint16_t port, const uint8_t* src, uint16_t sport, const uint8_t* data, uint16_t len) {
-    (void) port;
-    (void) src;
-    (void) sport;
-    (void) data;
-    (void) len;
-    return false;
-}
-
 static uint8_t g_udp_data[8192];
 static int g_udp_len = -1;
 static int g_udp_deliveries;
+
+bool socket_udp_deliver6(uint16_t port, const uint8_t* src, uint16_t sport, const uint8_t* data, uint16_t len) {
+    (void) src;
+    (void) sport;
+    if (port != 5000) {
+        return false;
+    }
+    memcpy(g_udp_data, data, len);
+    g_udp_len = len;
+    g_udp_deliveries++;
+    return true;
+}
 bool socket_udp_deliver(uint16_t port, const uint8_t* src_ip, uint16_t src_port, const uint8_t* data, uint16_t len) {
     (void) src_ip;
     (void) src_port;
@@ -413,12 +422,15 @@ static uint16_t tcp_frame(uint8_t* f, uint16_t dst_port, uint32_t seq, uint32_t 
 }
 
 // Destination Unreachable (code) quoting our last segment, with its
-// sequence number replaced by `seq`.
-static void inject_unreachable(uint8_t code, const uint8_t* our_frame, uint32_t seq) {
+// sequence number replaced by `seq`; `mtu` goes in the next-hop MTU field
+// (code 4, fragmentation needed).
+static void inject_unreachable_mtu(uint8_t code, const uint8_t* our_frame, uint32_t seq, uint16_t mtu) {
     uint8_t icmp[8 + 28];
     memset(icmp, 0, 8);
     icmp[0] = 3;
     icmp[1] = code;
+    icmp[6] = (uint8_t) (mtu >> 8);
+    icmp[7] = (uint8_t) mtu;
     memcpy(icmp + 8, our_frame + 14, 28);  // our IP header + 8 bytes of TCP
     icmp[8 + 20 + 4] = (uint8_t) (seq >> 24);
     icmp[8 + 20 + 5] = (uint8_t) (seq >> 16);
@@ -427,6 +439,10 @@ static void inject_unreachable(uint8_t code, const uint8_t* our_frame, uint32_t 
     uint8_t f[128];
     inject(f, ip_frame(f, 1, GATEWAY, 9, 0, icmp, sizeof(icmp)));
     drain();
+}
+
+static void inject_unreachable(uint8_t code, const uint8_t* our_frame, uint32_t seq) {
+    inject_unreachable_mtu(code, our_frame, seq, 0);
 }
 
 static void test_icmp(void) {
@@ -596,8 +612,11 @@ static void test_scaling_and_sack(void) {
     // Sending: 10 segments, the peer loses the 1st and the 5th. The peer
     // has sent up to rcv + 2500, so its segments carry that sequence number
     // (an older one would not update the window - RFC 793 SND.WL1).
+    // The last hole is filled first: while one is open our segments carry a
+    // SACK option, which comes out of their data (tested in test_pmtu).
     static uint8_t big[14600];
     memset(big, 'y', sizeof(big));
+    inject(f, tcp_full(f, port, rcv + 1500, iss + 1, 0x10, 100, NULL, 0, data, 500));
     inject(f, tcp_full(f, port, rcv + 2500, iss + 1, 0x10, 1000, NULL, 0, NULL, 0));  // window 1000 << 7
     drain();
     g_out_count = 0;
@@ -654,13 +673,396 @@ static void test_scaling_and_sack(void) {
     tcp_abort(c);
 }
 
+
+// ---- path MTU, keepalive, TIME_WAIT ----
+
+static void learn_gateway(void) {
+    uint8_t f[64];
+    uint8_t mac[6];
+    inject(f, arp_frame(f, 1, PEER_MAC, GATEWAY, OUR_IP));
+    drain();
+    arp_resolve((uint8_t*) GATEWAY, mac);
+}
+
+// Connects to 10.0.2.2:80; the peer answers with `opts`. Returns the
+// connection, our ISS and local port.
+static int handshake(const uint8_t* opts, uint32_t olen, uint32_t peer_iss, uint32_t* iss, uint16_t* port) {
+    uint8_t f[256];
+    g_out_count = 0;
+    int c = tcp_connect(GATEWAY, 80);
+    *iss = out_seq(0);
+    *port = (uint16_t) ((out_tcp(0)[0] << 8) | out_tcp(0)[1]);
+    inject(f, tcp_full(f, *port, peer_iss, *iss + 1, 0x12, 65535, opts, olen, NULL, 0));
+    drain();
+    return c;
+}
+
+static uint32_t out_ip_total(int i) {
+    return (uint32_t) ((g_out[i][16] << 8) | g_out[i][17]);
+}
+
+static void test_pmtu(void) {
+    static uint8_t f[1600];
+    static const uint8_t full_opts[12] = {2, 4, 0x05, 0xB4, 1, 3, 3, 7, 1, 1, 4, 2};
+    learn_gateway();
+    uint32_t iss;
+    uint16_t port;
+    uint32_t peer = 90000;
+    int c = handshake(full_opts, 12, peer, &iss, &port);
+    uint32_t rcv = peer + 1;
+    inject(f, tcp_full(f, port, rcv, iss + 1, 0x10, 1000, NULL, 0, NULL, 0));  // window 1000 << 7
+    drain();
+    static uint8_t big[14600];
+    memset(big, 'z', sizeof(big));
+    g_out_count = 0;
+    tcp_send(c, big, sizeof(big));
+    uint32_t first_seq = out_seq(0);
+    static uint8_t first[2048];
+    memcpy(first, g_out[0], g_out_len[0]);
+    check("PMTU: 10 full segments of 1460 before", g_out_count == 10 && out_payload(0) == 1460);
+
+    uint64_t updates = g_tcp_stats.pmtu_updates;
+    g_out_count = 0;
+    inject_unreachable_mtu(4, first, first_seq + 100000, 1000);  // forged: not in flight
+    tcp_info info;
+    tcp_connection_info(c, &info);
+    check("PMTU: forged frag-needed ignored", info.mss == 1460 && g_tcp_stats.pmtu_updates == updates && g_out_count == 0);
+
+    g_out_count = 0;
+    inject_unreachable_mtu(4, first, first_seq, 1000);
+    tcp_connection_info(c, &info);
+    bool fits = g_out_count > 0;
+    for (int i = 0; i < g_out_count; i++) {
+        fits = fits && out_ip_total(i) <= 1000 && out_payload(i) <= 960;
+    }
+    check("PMTU: frag-needed 1000 -> MSS 960", info.mss == 960 && g_tcp_stats.pmtu_updates == updates + 1);
+    check("PMTU: resent from snd_una, every packet <= 1000 bytes",
+          fits && out_seq(0) == first_seq && out_payload(0) == 960);
+
+    inject_unreachable_mtu(4, first, first_seq, 1400);  // larger: never raises it
+    inject_unreachable_mtu(4, first, first_seq, 500);   // below 576: ignored
+    tcp_connection_info(c, &info);
+    check("PMTU: a larger or a tiny report changes nothing", info.mss == 960 && g_tcp_stats.pmtu_updates == updates + 1);
+
+    // Everything acknowledged, then a hole in what the peer sends: our data
+    // segments carry a 12-byte SACK option and must still fit 1000 bytes.
+    inject(f, tcp_full(f, port, rcv, first_seq + sizeof(big), 0x10, 1000, NULL, 0, NULL, 0));
+    drain();
+    uint8_t data[500];
+    memset(data, 'q', sizeof(data));
+    inject(f, tcp_full(f, port, rcv + 1000, first_seq + sizeof(big), 0x10, 1000, NULL, 0, data, 500));
+    drain();
+    g_out_count = 0;
+    tcp_send(c, big, 3000);
+    uint32_t ss[4], se[4];
+    bool sack_fits = g_out_count > 0 && out_sacks(0, ss, se) == 1 && out_payload(0) == 948;
+    for (int i = 0; i < g_out_count; i++) {
+        sack_fits = sack_fits && out_ip_total(i) <= 1000;
+    }
+    check("PMTU: data + SACK option still fits (948 + 12 + 40)", sack_fits);
+    tcp_abort(c);
+
+    c = handshake(full_opts, 12, peer, &iss, &port);
+    tcp_connection_info(c, &info);
+    check("PMTU: a new connection to that host starts at MSS 960", tcp_established(c) && info.mss == 960);
+    tcp_abort(c);
+    g_tick_count += 60001;  // the learned MTU expires
+    learn_gateway();
+    c = handshake(full_opts, 12, peer, &iss, &port);
+    tcp_connection_info(c, &info);
+    check("PMTU: forgotten after 10 minutes (MSS 1460 again)", info.mss == 1460);
+    tcp_abort(c);
+}
+
+static void test_keepalive(void) {
+    static const uint8_t mss_only[4] = {2, 4, 0x05, 0xB4};
+    uint8_t f[256];
+    learn_gateway();
+    uint32_t iss;
+    uint16_t port;
+    uint32_t peer = 40000;
+    int c = handshake(mss_only, 4, peer, &iss, &port);
+    tcp_set_keepalive(c, 100);
+    uint64_t probes = g_tcp_stats.keepalive_probes;
+    g_out_count = 0;
+    g_tick_count += 99;
+    net_poll();
+    check("keepalive: nothing before the idle time", g_out_count == 0);
+    g_tick_count += 1;
+    net_poll();
+    bool probe = g_out_count == 1 && out_seq(0) == iss && out_payload(0) == 0 && out_tcp(0)[13] == 0x10;
+    check("keepalive: one probe at snd_una - 1, no data", probe && g_tcp_stats.keepalive_probes == probes + 1);
+    inject(f, tcp_full(f, port, peer + 1, iss + 1, 0x10, 65535, NULL, 0, NULL, 0));  // the peer answers
+    drain();
+    g_out_count = 0;
+    g_tick_count += 99;
+    net_poll();
+    check("keepalive: an answer restarts the idle time", g_out_count == 0 && tcp_error(c) == 0);
+    int sent = 0;
+    for (int i = 0; i < 6 && tcp_error(c) == 0; i++) {
+        g_out_count = 0;
+        g_tick_count += i == 0 ? 1 : 1000;
+        net_poll();
+        sent += g_out_count;
+    }
+    check("keepalive: 5 unanswered probes, then a timeout",
+          sent == 5 && tcp_error(c) == TCP_ERR_TIMEOUT && g_tcp_stats.keepalive_timeouts == 1);
+    tcp_abort(c);
+
+    c = handshake(mss_only, 4, peer, &iss, &port);
+    g_out_count = 0;
+    g_tick_count += 100000;
+    net_poll();
+    check("keepalive: off by default", g_out_count == 0 && tcp_error(c) == 0);
+    tcp_abort(c);
+}
+
+// Closes `c` actively; the peer answers our FIN with its own.
+static void close_to_time_wait(int c, uint32_t iss, uint16_t port, uint32_t peer) {
+    uint8_t f[256];
+    tcp_close(c);
+    inject(f, tcp_full(f, port, peer + 1, iss + 2, 0x11, 65535, NULL, 0, NULL, 0));  // FIN + ACK of ours
+    drain();
+}
+
+static void test_time_wait(void) {
+    static const uint8_t mss_only[4] = {2, 4, 0x05, 0xB4};
+    learn_gateway();
+    uint32_t iss;
+    uint16_t port;
+    int c = handshake(mss_only, 4, 50000, &iss, &port);
+    close_to_time_wait(c, iss, port, 50000);
+    tcp_info info;
+    tcp_connection_info(c, &info);
+    check("TIME_WAIT entered after an active close", info.state == TCP_STATE_TIME_WAIT);
+    g_tick_count += 5999;
+    net_poll();
+    tcp_connection_info(c, &info);
+    check("TIME_WAIT still held after 59.99 s", info.state == TCP_STATE_TIME_WAIT);
+    g_tick_count += 2;
+    net_poll();
+    check("TIME_WAIT over after 60 s: slot free", !tcp_connection_info(c, &info) || info.state == TCP_STATE_FREE);
+
+    // Fill the whole table with TIME_WAIT: a new connect takes the oldest.
+    learn_gateway();
+    int first = -1;
+    for (int i = 0; i < 48; i++) {
+        g_tick_count++;
+        c = handshake(mss_only, 4, 50000, &iss, &port);
+        if (c < 0) {
+            break;
+        }
+        if (first < 0) {
+            first = c;
+        }
+        close_to_time_wait(c, iss, port, 50000);
+    }
+    uint64_t reused = g_tcp_stats.time_wait_reused;
+    g_out_count = 0;
+    int extra = tcp_connect(GATEWAY, 80);
+    check("full table of TIME_WAIT: connect reuses the oldest",
+          extra == first && g_tcp_stats.time_wait_reused == reused + 1);
+    tcp_abort(extra);
+    g_tick_count += 6001;
+    net_poll();
+}
+
+// ---- IPv6 extension headers and fragments ----
+
+static const uint8_t PEER_IP6[16] = {0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2};
+
+static uint16_t ip6_frame(uint8_t* f, uint8_t next, const uint8_t* payload, uint32_t len) {
+    memcpy(f, OUR_MAC, 6);
+    memcpy(f + 6, PEER_MAC, 6);
+    f[12] = 0x86;
+    f[13] = 0xDD;
+    uint8_t* ip = f + 14;
+    memset(ip, 0, 40);
+    ip[0] = 0x60;
+    ip[4] = (uint8_t) (len >> 8);
+    ip[5] = (uint8_t) len;
+    ip[6] = next;
+    ip[7] = 64;
+    memcpy(ip + 8, PEER_IP6, 16);
+    memcpy(ip + 24, g_my_ipv6_link_local, 16);
+    memcpy(ip + 40, payload, len);
+    return (uint16_t) (54 + len);
+}
+
+// UDP to port 5000 over IPv6 with a correct checksum, `len` bytes of i * 5.
+static uint32_t build_udp6(uint8_t* udp, uint16_t len) {
+    udp[0] = 0x13;
+    udp[1] = 0x88;
+    udp[2] = 0x13;
+    udp[3] = 0x88;
+    udp[4] = (uint8_t) ((len + 8) >> 8);
+    udp[5] = (uint8_t) (len + 8);
+    udp[6] = 0;
+    udp[7] = 0;
+    for (int i = 0; i < len; i++) {
+        udp[8 + i] = (uint8_t) (i * 5);
+    }
+    uint16_t c = ipv6_upper_layer_checksum((uint8_t*) PEER_IP6, g_my_ipv6_link_local, 17, udp, (uint16_t) (len + 8));
+    udp[6] = (uint8_t) (c >> 8);
+    udp[7] = (uint8_t) c;
+    return len + 8u;
+}
+
+static bool udp6_exact(int len) {
+    bool ok = g_udp_deliveries == 1 && g_udp_len == len;
+    for (int i = 0; ok && i < len; i++) {
+        ok = g_udp_data[i] == (uint8_t) (i * 5);
+    }
+    return ok;
+}
+
+// An 8-byte Hop-by-Hop / Destination Options header (PadN) before `next`.
+static uint32_t options_header(uint8_t* h, uint8_t next) {
+    memset(h, 0, 8);
+    h[0] = next;
+    h[1] = 0;
+    h[2] = 1;  // PadN
+    h[3] = 4;
+    return 8;
+}
+
+static void send_fragment6(const uint8_t* datagram, uint32_t id, uint32_t offset, uint32_t len, bool more) {
+    static uint8_t payload[2048];
+    static uint8_t f[2200];
+    payload[0] = 17;
+    payload[1] = 0;
+    payload[2] = (uint8_t) (offset >> 8);
+    payload[3] = (uint8_t) ((offset & 0xF8) | (more ? 1 : 0));
+    payload[4] = (uint8_t) (id >> 24);
+    payload[5] = (uint8_t) (id >> 16);
+    payload[6] = (uint8_t) (id >> 8);
+    payload[7] = (uint8_t) id;
+    memcpy(payload + 8, datagram + offset, len);
+    inject(f, ip6_frame(f, 44, payload, 8 + len));
+}
+
+static void test_ipv6_extensions(void) {
+    static uint8_t udp[4000];
+    static uint8_t p[4100];
+    static uint8_t f[4200];
+
+    // Hop-by-Hop, then Destination Options, then UDP.
+    uint32_t ulen = build_udp6(udp, 100);
+    uint32_t n = options_header(p, 60);
+    n += options_header(p + n, 17);
+    memcpy(p + n, udp, ulen);
+    g_udp_deliveries = 0;
+    inject(f, ip6_frame(f, 0, p, n + ulen));
+    drain();
+    check("IPv6: Hop-by-Hop + Destination Options skipped, UDP delivered", udp6_exact(100));
+
+    // Hop-by-Hop anywhere but first: dropped.
+    n = options_header(p, 0);
+    n += options_header(p + n, 17);
+    memcpy(p + n, udp, ulen);
+    g_udp_deliveries = 0;
+    inject(f, ip6_frame(f, 60, p, n + ulen));
+    drain();
+    check("IPv6: Hop-by-Hop after another header: dropped", g_udp_deliveries == 0);
+
+    // Routing header with segments left: we'd have to forward - dropped.
+    memset(p, 0, 8);
+    p[0] = 17;
+    p[1] = 0;
+    p[2] = 4;
+    p[3] = 1;  // segments left 1
+    memcpy(p + 8, udp, ulen);
+    g_udp_deliveries = 0;
+    inject(f, ip6_frame(f, 43, p, 8 + ulen));
+    drain();
+    check("IPv6: routing header with segments left: dropped", g_udp_deliveries == 0);
+    p[3] = 0;  // segments left 0: just skipped
+    g_udp_deliveries = 0;
+    inject(f, ip6_frame(f, 43, p, 8 + ulen));
+    drain();
+    check("IPv6: routing header, segments left 0: delivered", udp6_exact(100));
+
+    // An atomic fragment (offset 0, no more): an ordinary packet.
+    g_udp_deliveries = 0;
+    send_fragment6(udp, 0x77, 0, ulen, false);
+    drain();
+    check("IPv6: atomic fragment delivered as is", udp6_exact(100));
+
+    // 3000 bytes in 3 fragments, out of order.
+    ulen = build_udp6(udp, 3000);
+    g_udp_deliveries = 0;
+    send_fragment6(udp, 0x1000, 2400, ulen - 2400, false);
+    send_fragment6(udp, 0x1000, 0, 1200, true);
+    send_fragment6(udp, 0x1000, 1200, 1200, true);
+    drain();
+    check("IPv6: 3 fragments out of order: one exact 3000-byte datagram", udp6_exact(3000));
+
+    uint64_t overlaps = g_net_stats.fragments_overlapping;
+    g_udp_deliveries = 0;
+    send_fragment6(udp, 0x1001, 0, 1200, true);
+    send_fragment6(udp, 0x1001, 1192, 1208, true);
+    send_fragment6(udp, 0x1001, 2400, ulen - 2400, false);
+    drain();
+    check("IPv6: overlapping fragments: datagram dropped (RFC 5722)",
+          g_udp_deliveries == 0 && g_net_stats.fragments_overlapping == overlaps + 1);
+
+    // Same id as an IPv4 datagram in flight: kept apart by family.
+    static uint8_t dgram[3008];
+    build_udp(dgram, 3000);
+    g_udp_deliveries = 0;
+    send_fragment(dgram, 0x2000, 0, 1200, true);
+    send_fragment6(udp, 0x2000, 0, 1200, true);
+    send_fragment(dgram, 0x2000, 1200, 1200, true);
+    send_fragment6(udp, 0x2000, 1200, 1200, true);
+    send_fragment(dgram, 0x2000, 2400, 608, false);
+    send_fragment6(udp, 0x2000, 2400, ulen - 2400, false);
+    drain();
+    check("IPv4 and IPv6 datagrams with the same id: both delivered", g_udp_deliveries == 2);
+
+    // A fragment header inside a reassembled datagram: refused, so a
+    // nested chain can't recurse.
+    static uint8_t inner[1300];
+    inner[0] = 17;
+    inner[1] = 0;
+    inner[2] = 0;
+    inner[3] = 8 | 1;  // offset 8, more
+    inner[7] = 9;
+    memset(inner + 8, 0xAB, 1200);
+    static uint8_t outer[2048];
+    static uint8_t ff[2200];
+    outer[0] = 44;  // what follows reassembly is another fragment header
+    outer[1] = 0;
+    outer[2] = 0;
+    outer[3] = 1;
+    outer[7] = 0x31;
+    memcpy(outer + 8, inner, 608);
+    inject(ff, ip6_frame(ff, 44, outer, 8 + 608));
+    outer[3] = 0;
+    outer[2] = (uint8_t) (608 >> 8);
+    outer[3] = (uint8_t) (608 & 0xF8);
+    memcpy(outer + 8, inner + 608, 600);
+    inject(ff, ip6_frame(ff, 44, outer, 8 + 600));
+    uint64_t reassembled = g_net_stats.reassembled;
+    uint64_t fragments = g_net_stats.fragments;
+    g_udp_deliveries = 0;
+    drain();
+    check("IPv6: fragment header inside a reassembled datagram refused",
+          g_net_stats.reassembled == reassembled + 1 && g_net_stats.fragments == fragments + 2 &&
+              g_udp_deliveries == 0);
+}
+
 int main(void) {
     ensure_ip_configured();
+    ipv6_init_link_local();
     test_arp();
     test_backlog();
     test_reassembly();
     test_icmp();
     test_scaling_and_sack();
+    test_pmtu();
+    test_keepalive();
+    test_time_wait();
+    test_ipv6_extensions();
     printf("failures: %d\n", g_failures);
     return g_failures != 0;
 }

@@ -96,6 +96,14 @@ static __attribute__((unused)) bool gt_socket_set_nonblocking(int handle, bool o
     return gt_syscall(178, (uint64_t) handle, on ? 1 : 0, 0) == 0;
 }
 
+// TCP keepalive (syscall 182): after `seconds` without hearing from the
+// peer, probe it; 5 unanswered probes 10 s apart end the connection
+// (receive/poll then report an error). 0 = off. Needs a connected or
+// connecting STREAM socket.
+static __attribute__((unused)) bool gt_socket_set_keepalive(int handle, uint32_t seconds) {
+    return gt_syscall(182, (uint64_t) handle, seconds, 0) == 0;
+}
+
 // 0 = connected, GT_SOCKET_WOULD_BLOCK = under way (poll for GT_POLL_OUT),
 // -1 = failed.
 static __attribute__((unused)) int gt_socket_connect_start(int handle, uint32_t ip, uint16_t port) {

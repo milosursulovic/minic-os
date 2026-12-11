@@ -41,7 +41,13 @@
 #define RTO_MAX 6000
 #define SYN_RETRIES 4             // 1+2+4+8 s, then the connect fails
 #define DATA_RETRIES 8
-#define TIME_WAIT_TICKS 100       // short: ports are random, reuse is rare
+#define TIME_WAIT_TICKS 6000      // 60 s (2 x a 30 s MSL); a full table reuses the oldest
+#define KEEPALIVE_INTERVAL 1000   // 10 s between unanswered probes
+#define KEEPALIVE_PROBES 5        // then the peer is gone
+#define PMTU_SLOTS 16
+#define PMTU_TICKS 60000          // a learned path MTU is kept 10 minutes (RFC 1191 suggests 10)
+#define PMTU_MIN_V4 576           // smaller reports are ignored: no forging a 68-byte MTU
+#define PMTU_MIN_V6 1280          // the IPv6 minimum link MTU
 #define FIN_WAIT_2_TICKS 6000     // an orphan whose peer never closes
 
 #define OOO_RANGES 8
@@ -126,6 +132,11 @@ typedef struct {
     uint32_t last_adv_wnd;
 
     uint64_t state_deadline;  // TIME_WAIT / FIN_WAIT_2 end
+
+    // Keepalive (RFC 1122 4.2.3.6): off unless the owner turns it on.
+    uint64_t keepalive_idle;  // ticks of silence before probing; 0 = off
+    uint64_t last_rx_tick;    // the last segment from the peer
+    uint8_t keepalive_sent;   // unanswered probes
 } tcb;
 
 typedef struct {
@@ -311,6 +322,22 @@ static void send_raw(const uint8_t* mac, uint8_t family, const uint8_t* src_ip, 
 // their length. A SYN offers MSS, window scaling and SACK (a SYN-ACK only
 // what the SYN offered); a later segment carries SACK blocks while data
 // is waiting beyond a hole.
+// Bytes of SACK option our non-SYN segments carry right now.
+static uint32_t sack_option_len(const tcb* t) {
+    if (!t->sack_ok || t->ooo_count == 0) {
+        return 0;
+    }
+    uint32_t blocks = t->ooo_count < SACK_BLOCKS_SENT ? t->ooo_count : SACK_BLOCKS_SENT;
+    return 4 + 8 * blocks;
+}
+
+// Data bytes one segment may carry: the MSS counts data only, so options
+// come out of it (RFC 6691) - else a full segment with SACK blocks would
+// not fit the path MTU.
+static uint32_t segment_data_max(const tcb* t) {
+    return t->mss - sack_option_len(t);
+}
+
 static uint32_t build_options(const tcb* t, uint8_t flags, uint8_t* out) {
     uint32_t n = 0;
     if (flags & FLAG_SYN) {
@@ -334,7 +361,7 @@ static uint32_t build_options(const tcb* t, uint8_t flags, uint8_t* out) {
         }
         return n;
     }
-    if (!t->sack_ok || t->ooo_count == 0) {
+    if (sack_option_len(t) == 0) {
         return 0;
     }
     // The range holding the newest out-of-order data first (RFC 2018 4).
@@ -425,8 +452,8 @@ static void output(tcb* t) {
             break;
         }
         uint32_t n = t->tx_len - offset;
-        if (n > t->mss) {
-            n = t->mss;
+        if (n > segment_data_max(t)) {
+            n = segment_data_max(t);
         }
         if (n > window - offset) {
             n = window - offset;
@@ -521,6 +548,23 @@ static uint16_t ephemeral_port(void) {
 }
 
 static tcb* alloc_tcb(void) {
+    // A full table gives up its oldest TIME_WAIT connection (what Linux
+    // does too): 60 s of TIME_WAIT per closed connection would otherwise
+    // starve a browser of slots.
+    bool any_free = false;
+    tcb* oldest = NULL;
+    for (int i = 0; i < TCP_MAX_CONNECTIONS; i++) {
+        tcb* t = &g_tcb[i];
+        any_free = any_free || t->state == TCP_STATE_FREE;
+        if (t->state == TCP_STATE_TIME_WAIT && !t->owned &&
+            (oldest == NULL || t->state_deadline < oldest->state_deadline)) {
+            oldest = t;
+        }
+    }
+    if (!any_free && oldest != NULL) {
+        oldest->state = TCP_STATE_FREE;
+        g_tcp_stats.time_wait_reused++;
+    }
     for (int i = 0; i < TCP_MAX_CONNECTIONS; i++) {
         tcb* t = &g_tcb[i];
         if (t->state == TCP_STATE_FREE) {
@@ -536,14 +580,82 @@ static tcb* alloc_tcb(void) {
             t->mss = DEFAULT_PEER_MSS;
             t->rto = RTO_INITIAL;
             t->ssthresh = 0xFFFFFFFF;
+            t->last_rx_tick = g_tick_count;
             return t;
         }
     }
     return NULL;
 }
 
+// Path MTUs learned from ICMP "fragmentation needed" / ICMPv6 "packet
+// too big" (RFC 1191 / RFC 8201), per destination: a new connection to
+// that host starts with segments that fit.
+typedef struct {
+    bool used;
+    uint8_t family;
+    uint8_t addr[16];
+    uint16_t mtu;
+    uint64_t expires;
+} pmtu_entry;
+
+static pmtu_entry g_pmtu[PMTU_SLOTS];
+
+static pmtu_entry* pmtu_find(uint8_t family, const uint8_t* addr) {
+    for (int i = 0; i < PMTU_SLOTS; i++) {
+        pmtu_entry* e = &g_pmtu[i];
+        if (e->used && e->family == family) {
+            bool same = true;
+            for (uint32_t k = 0; k < (family == 6 ? 16u : 4u); k++) {
+                same = same && e->addr[k] == addr[k];
+            }
+            if (same) {
+                return e;
+            }
+        }
+    }
+    return NULL;
+}
+
+static void pmtu_store(uint8_t family, const uint8_t* addr, uint16_t mtu) {
+    pmtu_entry* e = pmtu_find(family, addr);
+    if (e != NULL && g_tick_count < e->expires && mtu >= e->mtu) {
+        return;  // only ever lowered until it expires
+    }
+    if (e == NULL) {
+        e = &g_pmtu[0];
+        for (int i = 0; i < PMTU_SLOTS; i++) {
+            if (!g_pmtu[i].used || g_pmtu[i].expires < e->expires) {
+                e = &g_pmtu[i];
+                if (!e->used) {
+                    break;
+                }
+            }
+        }
+    }
+    e->used = true;
+    e->family = family;
+    for (int k = 0; k < 16; k++) {
+        e->addr[k] = k < (family == 6 ? 16 : 4) ? addr[k] : 0;
+    }
+    e->mtu = mtu;
+    e->expires = g_tick_count + PMTU_TICKS;
+}
+
+// The MSS a known path MTU allows, or 0.
+static uint16_t pmtu_mss(uint8_t family, const uint8_t* addr) {
+    pmtu_entry* e = pmtu_find(family, addr);
+    if (e == NULL || g_tick_count >= e->expires) {
+        return 0;
+    }
+    return (uint16_t) (e->mtu - (family == 6 ? 40 : 20) - 20);
+}
+
 static void set_peer_mss(tcb* t, uint16_t mss) {
     uint16_t ours = our_mss(t->family);
+    uint16_t path = pmtu_mss(t->family, t->remote_ip);
+    if (path != 0 && path < ours) {
+        ours = path;
+    }
     t->mss = mss == 0 ? DEFAULT_PEER_MSS : (mss > ours ? ours : mss);
     t->cwnd = (uint32_t) t->mss * INITIAL_CWND_SEGMENTS;
 }
@@ -821,8 +933,8 @@ static uint32_t resend_hole(tcb* t, uint32_t from) {
         return from;
     }
     uint32_t n = top - seq;
-    if (n > t->mss) {
-        n = t->mss;
+    if (n > segment_data_max(t)) {
+        n = segment_data_max(t);
     }
     for (int i = 0; i < t->sacked_count; i++) {  // stop at the next SACKed range
         if (seq_diff(t->sacked_start[i], seq) > 0 && seq_diff(t->sacked_start[i], seq + n) < 0) {
@@ -837,7 +949,7 @@ static uint32_t resend_hole(tcb* t, uint32_t from) {
 // The segment at snd_una again (fast retransmit).
 static void resend_first(tcb* t) {
     if (t->tx_len > 0) {
-        uint32_t n = t->tx_len < t->mss ? t->tx_len : t->mss;
+        uint32_t n = t->tx_len < segment_data_max(t) ? t->tx_len : segment_data_max(t);
         send_segment(t, t->snd_una, FLAG_ACK, 0, n);
     } else if (t->fin_out) {
         send_segment(t, t->fin_seq_out, FLAG_FIN | FLAG_ACK, 0, 0);
@@ -898,7 +1010,7 @@ static void process_ack(tcb* t, uint32_t ack, uint32_t window, uint32_t seq, uin
             t->recovery_point = t->snd_max;
             g_tcp_stats.fast_retransmits++;
             resend_first(t);
-            t->rexmit_next = t->snd_una + (t->tx_len < t->mss ? t->tx_len : t->mss);
+            t->rexmit_next = t->snd_una + (t->tx_len < segment_data_max(t) ? t->tx_len : segment_data_max(t));
         } else if (t->dupacks > 3) {
             t->cwnd += t->mss;  // each further dup ACK: a segment left the network
             if (t->in_recovery && t->sack_ok) {
@@ -1079,6 +1191,8 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
     if (!syn) {
         window <<= t->snd_wscale;
     }
+    t->last_rx_tick = g_tick_count;
+    t->keepalive_sent = 0;
 
     if (payload_len > 0 && g_tcp_debug_drop_every != 0 && ++g_data_segments_seen % g_tcp_debug_drop_every == 0) {
         g_tcp_stats.debug_dropped++;
@@ -1295,8 +1409,34 @@ void tcp_after_poll(void) {
         }
         if (t->rto_deadline != 0 && now >= t->rto_deadline) {
             on_rto(t);
+            continue;
+        }
+        // Keepalive: only an idle connection with nothing in flight (data
+        // in flight has its own retransmission timer).
+        bool idle_state = t->state == TCP_STATE_ESTABLISHED || t->state == TCP_STATE_CLOSE_WAIT;
+        if (t->keepalive_idle != 0 && idle_state && t->snd_max == t->snd_una &&
+            now - t->last_rx_tick >= t->keepalive_idle + (uint64_t) t->keepalive_sent * KEEPALIVE_INTERVAL) {
+            if (t->keepalive_sent >= KEEPALIVE_PROBES) {
+                g_tcp_stats.keepalive_timeouts++;
+                fail(t, TCP_ERR_TIMEOUT);  // the peer is gone
+                continue;
+            }
+            // RFC 1122 4.2.3.6: an old sequence number; any live peer
+            // answers it with an ACK.
+            send_segment(t, t->snd_una - 1, FLAG_ACK, 0, 0);
+            t->keepalive_sent++;
+            g_tcp_stats.keepalive_probes++;
         }
     }
+}
+
+void tcp_set_keepalive(int conn, uint64_t idle_ticks) {
+    uint64_t flags = net_lock();
+    if (valid(conn)) {
+        g_tcb[conn].keepalive_idle = idle_ticks;
+        g_tcb[conn].keepalive_sent = 0;
+    }
+    net_unlock(flags);
 }
 
 // ---------------------------------------------------------------------
@@ -1539,6 +1679,7 @@ static bool info_locked(int conn, tcp_info* out) {
     out->rx_queued = t->rx_len;
     out->tx_queued = t->tx_len;
     out->snd_wnd = t->snd_wnd;
+    out->mss = t->mss;
     out->snd_wscale = t->snd_wscale;
     out->rcv_wscale = t->rcv_wscale;
     out->sack_ok = t->sack_ok;
@@ -1636,38 +1777,46 @@ bool tcp_needs_service(void) {
     return false;
 }
 
-// ICMP / ICMPv6 Destination Unreachable about a segment we sent. `inner`
-// is the original IP header plus at least 8 bytes of our TCP header. A
+// ICMP / ICMPv6 Destination Unreachable about a segment we sent: a
 // connect fails at once instead of waiting out its SYN retries; on an
 // established connection only a hard error (protocol or port
-// unreachable) ends it, as RFC 1122 4.2.3.9 and RFC 5461 say. The
-// sequence number must be one we have in flight (RFC 5927), so an
-// off-path attacker can't reset connections with forged ICMP.
-void tcp_icmp_unreachable(uint8_t family, const uint8_t* inner, uint32_t inner_len, bool hard) {
+// unreachable) ends it, as RFC 1122 4.2.3.9 and RFC 5461 say.
+//
+// The connection an ICMP error is about: `inner` is the original IP header
+// plus at least 8 bytes of our TCP header. Only if the quoted sequence
+// number is one we have in flight (RFC 5927) - an off-path attacker can't
+// guess it, so can't reset connections or shrink their MSS. NULL if not.
+static tcb* icmp_quoted_tcb(uint8_t family, const uint8_t* inner, uint32_t inner_len) {
     uint32_t ip_len;
     const uint8_t* dst;
     if (family == 4) {
         if (inner_len < 20 || (inner[0] >> 4) != 4 || inner[9] != IP_PROTOCOL_TCP) {
-            return;
+            return NULL;
         }
         ip_len = (uint32_t) (inner[0] & 0x0F) * 4;
         dst = inner + 16;
     } else {
         if (inner_len < 40 || (inner[0] >> 4) != 6 || inner[6] != IP_PROTOCOL_TCP) {
-            return;
+            return NULL;
         }
         ip_len = 40;
         dst = inner + 24;
     }
     if (inner_len < ip_len + 8) {
-        return;
+        return NULL;
     }
     const uint8_t* seg = inner + ip_len;
-    uint16_t local_port = be16(seg);
-    uint16_t remote_port = be16(seg + 2);
+    tcb* t = find_tcb(family, dst, be16(seg + 2), be16(seg));
     uint32_t seq = be32(seg + 4);
-    tcb* t = find_tcb(family, dst, remote_port, local_port);
     if (t == NULL || seq_diff(seq, t->snd_una) < 0 || seq_diff(seq, t->snd_max) >= 0) {
+        return NULL;
+    }
+    return t;
+}
+
+void tcp_icmp_unreachable(uint8_t family, const uint8_t* inner, uint32_t inner_len, bool hard) {
+    tcb* t = icmp_quoted_tcb(family, inner, inner_len);
+    if (t == NULL) {
         return;
     }
     if (t->state == TCP_STATE_SYN_SENT) {
@@ -1676,5 +1825,38 @@ void tcp_icmp_unreachable(uint8_t family, const uint8_t* inner, uint32_t inner_l
     } else if (hard) {
         fail(t, TCP_ERR_RESET);
         g_tcp_stats.icmp_aborts++;
+    }
+}
+
+// ICMP "fragmentation needed" (v4 type 3 code 4, the next-hop MTU in the
+// message) or ICMPv6 "packet too big" about a segment we sent: our DF'd
+// segments don't fit some link on the path. The connection's MSS drops to
+// fit, the path MTU is remembered for new connections, and everything in
+// flight goes again at once (it was dropped). Same sequence check as for
+// unreachable messages; MTUs below the minimum are ignored, and a report
+// never raises a path MTU already learned (RFC 1191 6.3).
+void tcp_icmp_too_big(uint8_t family, const uint8_t* inner, uint32_t inner_len, uint32_t mtu) {
+    if ((family == 4 && mtu < PMTU_MIN_V4) || (family == 6 && mtu < PMTU_MIN_V6) || mtu > 65535) {
+        return;
+    }
+    tcb* t = icmp_quoted_tcb(family, inner, inner_len);
+    if (t == NULL) {
+        return;
+    }
+    pmtu_store(family, t->remote_ip, (uint16_t) mtu);
+    uint16_t mss = (uint16_t) (mtu - (family == 6 ? 40 : 20) - 20);
+    if (mss >= t->mss) {
+        return;  // already fits
+    }
+    t->mss = mss;
+    g_tcp_stats.pmtu_updates++;
+    // Resend everything in flight in the smaller size.
+    t->snd_nxt = t->snd_una;
+    t->fin_sent = false;
+    t->rto_deadline = 0;
+    t->rtt_active = false;
+    output(t);
+    if (t->rto_deadline == 0 && t->snd_max != t->snd_una) {
+        arm_rto(t);
     }
 }

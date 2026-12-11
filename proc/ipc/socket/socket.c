@@ -188,6 +188,18 @@ void socket_set_nonblocking(int socket_slot, bool on) {
     }
 }
 
+// TCP keepalive (RFC 1122 4.2.3.6): after `seconds` of silence from the
+// peer, probe it; no answer to 5 probes 10 s apart ends the connection
+// with a timeout. 0 turns it off. A STREAM socket with a connection only.
+bool socket_set_keepalive(int socket_slot, uint32_t seconds) {
+    if (!valid_slot(socket_slot) || g_sockets[socket_slot].type != SOCKET_TYPE_STREAM ||
+        g_sockets[socket_slot].conn < 0 || seconds > 7200 * 12) {
+        return false;
+    }
+    tcp_set_keepalive(g_sockets[socket_slot].conn, (uint64_t) seconds * 100);
+    return true;
+}
+
 // DGRAM sockets get a random local port on first use, like a real
 // stack's implicit bind on sendto()/connect().
 static bool ensure_dgram_bound(int socket_slot) {

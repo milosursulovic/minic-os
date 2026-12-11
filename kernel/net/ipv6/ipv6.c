@@ -98,34 +98,31 @@ void ipv6_build_header(uint8_t* out, uint8_t* src_ip6, uint8_t* dst_ip6, uint8_t
     }
 }
 
+// One's-complement sum of 16-bit big-endian words (an odd last byte is
+// padded with zero).
+static uint32_t sum_words(uint32_t sum, const uint8_t* data, uint32_t len) {
+    uint32_t i = 0;
+    for (; i + 1 < len; i += 2) {
+        sum += ((uint32_t) data[i] << 8) | data[i + 1];
+    }
+    if (i < len) {
+        sum += (uint32_t) data[i] << 8;
+    }
+    return (sum & 0xFFFF) + (sum >> 16);  // folded so it can't overflow across calls
+}
+
+// Summed in place over the pseudo-header (RFC 8200 8.1) and the segment -
+// no copy, so a segment of any length (a reassembled 64KB datagram) is fine.
 uint16_t ipv6_upper_layer_checksum(uint8_t* src_ip6, uint8_t* dst_ip6, uint8_t next_header, uint8_t* segment, uint16_t segment_len) {
-    uint8_t buf[1500];
-    int i = 0;
-    while (i < 16) {
-        buf[i] = src_ip6[i];
-        buf[16 + i] = dst_ip6[i];
-        i = i + 1;
+    uint8_t pseudo[8] = {0, 0, (uint8_t) (segment_len >> 8), (uint8_t) segment_len, 0, 0, 0, next_header};
+    uint32_t sum = sum_words(0, src_ip6, 16);
+    sum = sum_words(sum, dst_ip6, 16);
+    sum = sum_words(sum, pseudo, 8);
+    sum = sum_words(sum, segment, segment_len);
+    while ((sum >> 16) != 0) {
+        sum = (sum & 0xFFFF) + (sum >> 16);
     }
-    uint32_t len32 = segment_len;
-    buf[32] = (uint8_t) (len32 >> 24);
-    buf[33] = (uint8_t) (len32 >> 16);
-    buf[34] = (uint8_t) (len32 >> 8);
-    buf[35] = (uint8_t) (len32 & 0xFF);
-    buf[36] = 0;
-    buf[37] = 0;
-    buf[38] = 0;
-    buf[39] = next_header;
-    i = 0;
-    while (i < (int) segment_len) {
-        buf[40 + i] = segment[i];
-        i = i + 1;
-    }
-    uint32_t total_len = 40 + (uint32_t) segment_len;
-    if ((segment_len & 1) != 0) {
-        buf[40 + segment_len] = 0;
-        total_len = total_len + 1;
-    }
-    return ip_checksum(&buf[0], total_len);
+    return (uint16_t) (~sum & 0xFFFF);
 }
 
 void ipv6_solicited_node_multicast(uint8_t* target_ip6, uint8_t* out) {

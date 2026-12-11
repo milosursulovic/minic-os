@@ -178,7 +178,7 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         *result = ip_renew() ? 0 : (uint64_t) -1;
         return true;
     }
-    bool ours = (num >= 59 && num <= 63) || (num >= 119 && num <= 124) || (num >= 177 && num <= 181);
+    bool ours = (num >= 59 && num <= 63) || (num >= 119 && num <= 124) || (num >= 177 && num <= 182);
     if (!ours) {
         return false;
     }
@@ -314,6 +314,10 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     if (num == 178) {  // set_nonblocking(handle, on)
         socket_set_nonblocking(slot, a2 != 0);
         *result = 0;
+        return true;
+    }
+    if (num == 182) {  // set_keepalive(handle, seconds)
+        *result = socket_set_keepalive(slot, (uint32_t) a2) ? 0 : (uint64_t) -1;
         return true;
     }
     if (!user_ptr(a2)) {

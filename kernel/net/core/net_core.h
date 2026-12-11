@@ -37,7 +37,7 @@
 #define NET_FRAME_MAX 1518
 
 typedef struct {
-    uint64_t fragments;              // IPv4 fragments received
+    uint64_t fragments;              // IPv4 and IPv6 fragments received
     uint64_t reassembled;            // datagrams put back together
     uint64_t fragments_overlapping;  // datagrams dropped for overlapping fragments
     uint64_t fragments_timed_out;    // datagrams never completed

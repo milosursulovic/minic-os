@@ -81,6 +81,11 @@ void tcp_input(const uint8_t* frame, uint16_t len);
 void tcp_input6(const uint8_t* frame, uint16_t len);
 // net_core.c: an ICMP(v6) Destination Unreachable quoting our segment.
 void tcp_icmp_unreachable(uint8_t family, const uint8_t* inner, uint32_t inner_len, bool hard);
+// net_core.c: ICMP fragmentation needed / ICMPv6 packet too big (path MTU).
+void tcp_icmp_too_big(uint8_t family, const uint8_t* inner, uint32_t inner_len, uint32_t mtu);
+// Keepalive probes after idle_ticks of silence (0 = off, the default);
+// five unanswered ones, 10 s apart, end the connection with TCP_ERR_TIMEOUT.
+void tcp_set_keepalive(int conn, uint64_t idle_ticks);
 void tcp_after_poll(void);
 // net_task_entry(): whether any connection or listener exists.
 bool tcp_needs_service(void);
@@ -96,6 +101,10 @@ typedef struct {
     uint64_t debug_dropped;
     uint64_t icmp_aborts;      // connections ended by ICMP unreachable
     uint64_t sack_retransmits; // holes resent from the SACK scoreboard
+    uint64_t pmtu_updates;     // connections that shrank their MSS for a path MTU
+    uint64_t keepalive_probes;
+    uint64_t keepalive_timeouts;
+    uint64_t time_wait_reused; // TIME_WAIT slots taken for a new connection
 } tcp_stats_t;
 
 extern tcp_stats_t g_tcp_stats;
@@ -113,6 +122,7 @@ typedef struct {
     uint32_t rx_queued;
     uint32_t tx_queued;
     uint32_t snd_wnd;         // the peer's window, scaled, in bytes
+    uint16_t mss;             // segment size in use
     uint8_t snd_wscale;
     uint8_t rcv_wscale;
     bool sack_ok;

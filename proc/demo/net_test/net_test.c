@@ -711,6 +711,39 @@ static void cmd_udp6(const char* args) {
     gt_socket_close(sock);
 }
 
+// keepalive <ip>:<port>/<path>: connects to an HTTP server, turns
+// keepalive on at 1 s, stays silent for 5 s (the background net task
+// sends the probes; `tcpstat` shows how many), then makes a request on
+// the same connection - it must still be alive.
+static void cmd_keepalive(const char* target) {
+    uint32_t ip;
+    uint16_t port;
+    const char* path;
+    if (!parse_target(target, &ip, &port, &path)) {
+        print_line("bad target", "", 0);
+        return;
+    }
+    int sock = gt_socket_create(GT_SOCKET_STREAM);
+    if (sock < 0 || !gt_socket_connect(sock, ip, port)) {
+        print_line("keepalive: connect failed", "", 0);
+        return;
+    }
+    bool set = gt_socket_set_keepalive(sock, 1);
+    bool refused = !gt_socket_set_keepalive(-1, 1);
+    gt_sleep_ticks(500);
+    static char request[256];
+    build_request(request, sizeof(request), path);
+    int sent = gt_socket_send(sock, (const uint8_t*) request, (uint32_t) str_len(request));
+    static uint8_t buf[512];
+    int n = gt_socket_receive(sock, buf, sizeof(buf));
+    bool http = n >= 12 && buf[0] == 'H' && buf[1] == 'T' && buf[2] == 'T' && buf[3] == 'P' && buf[9] == '2';
+    print_line("keepalive: set ok=0x", "", set);
+    print_line("keepalive: bad handle refused=0x", "", refused);
+    print_line("keepalive: request after idle sent=0x", "", sent > 0);
+    print_line("keepalive: 2xx answer on the same connection=0x", "", http);
+    gt_socket_close(sock);
+}
+
 // Ticks per 5 RTC seconds, so tick counts above convert to real time.
 static void cmd_clock(void) {
     uint8_t h = 0, m = 0, s0 = 0, s = 0;
@@ -743,6 +776,8 @@ __attribute__((section(".text.start"))) void _start(void) {
         cmd_connect(args + 9, true);
     } else if (starts_with(args, "connect ")) {
         cmd_connect(args + 8, false);
+    } else if (starts_with(args, "keepalive ")) {
+        cmd_keepalive(args + 10);
     } else if (starts_with(args, "sockquota")) {
         cmd_sockquota();
     } else if (starts_with(args, "udpbig ")) {

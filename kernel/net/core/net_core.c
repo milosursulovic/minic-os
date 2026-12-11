@@ -76,41 +76,58 @@ static void check_unreachable(const uint8_t* frame, uint16_t len, bool ipv4, boo
         uint32_t ihl = (uint32_t) (frame[14] & 0x0F) * 4;
         uint32_t total = ((uint32_t) frame[16] << 8) | frame[17];
         if (ihl >= 20 && total >= ihl + 8 && 14 + total <= len && frame[14 + ihl] == 3) {
-            uint8_t code = frame[14 + ihl + 1];
-            tcp_icmp_unreachable(4, frame + 14 + ihl + 8, total - ihl - 8, code == 2 || code == 3);
+            const uint8_t* icmp = frame + 14 + ihl;
+            uint8_t code = icmp[1];
+            if (code == 4) {
+                // Fragmentation needed and DF set (RFC 1191): next-hop MTU at 6..7.
+                uint32_t mtu = ((uint32_t) icmp[6] << 8) | icmp[7];
+                tcp_icmp_too_big(4, icmp + 8, total - ihl - 8, mtu);
+            } else {
+                tcp_icmp_unreachable(4, icmp + 8, total - ihl - 8, code == 2 || code == 3);
+            }
         }
-    } else if (ipv6 && frame[14 + 6] == 58 && len >= 14 + 40 + 8 && frame[14 + 40] == 1) {
+    } else if (ipv6 && frame[14 + 6] == 58 && len >= 14 + 40 + 8) {
         uint32_t payload = ((uint32_t) frame[18] << 8) | frame[19];
+        const uint8_t* icmp = frame + 14 + 40;
         if (payload >= 8 && 14 + 40 + payload <= len) {
-            tcp_icmp_unreachable(6, frame + 14 + 40 + 8, payload - 8, frame[14 + 41] == 4);
+            if (icmp[0] == 1) {
+                tcp_icmp_unreachable(6, icmp + 8, payload - 8, icmp[1] == 4);
+            } else if (icmp[0] == 2) {
+                // Packet Too Big (RFC 8201): MTU at 4..7.
+                uint32_t mtu = ((uint32_t) icmp[4] << 24) | ((uint32_t) icmp[5] << 16) | ((uint32_t) icmp[6] << 8) | icmp[7];
+                tcp_icmp_too_big(6, icmp + 8, payload - 8, mtu);
+            }
         }
     }
 }
 
-// ---- IPv4 reassembly (RFC 791, RFC 815 hole tracking by 8-byte block) ----
+// ---- Reassembly: IPv4 (RFC 791) and IPv6 (RFC 8200 4.5), hole tracking
+// by 8-byte block (RFC 815) ----
 //
 // A datagram whose fragments overlap is dropped whole (the attacks that
-// rely on overlap - teardrop and friends - get nothing), and one that
-// isn't complete within REASSEMBLY_TICKS is forgotten.
+// rely on overlap - teardrop and friends - get nothing; RFC 5722 makes it
+// mandatory for IPv6), and one that isn't complete within
+// REASSEMBLY_TICKS is forgotten.
 
 #define REASSEMBLY_SLOTS 4
 #define REASSEMBLY_MAX (65535 - 14 - 60)  // payload: the whole frame must fit a uint16_t
-#define REASSEMBLY_TICKS 3000         // RFC 791 suggests 15 s; we allow 30
+#define REASSEMBLY_TICKS 3000         // RFC 791 suggests 15 s, RFC 8200 60 s; we allow 30
 #define REASSEMBLY_BLOCKS (REASSEMBLY_MAX / 8 + 1)
 
 typedef struct {
     bool used;
     bool broken;                      // overlapped: drop when it times out
-    uint8_t src[4];
-    uint8_t dst[4];
-    uint16_t id;
+    uint8_t family;                   // 4 or 6
+    uint8_t src[16];                  // IPv4 uses the first 4 bytes
+    uint8_t dst[16];
+    uint32_t id;                      // 16 bits for IPv4, 32 for IPv6
     uint8_t proto;
     uint64_t tick;
     uint32_t total;                   // payload length, known once the last fragment came
     uint32_t received;                // payload bytes received
     uint32_t max_end;                 // furthest payload byte received
     uint8_t header[14 + 60];          // ethernet + the first fragment's IP header
-    uint32_t header_len;              // of the IP header
+    uint32_t header_len;              // of the IP header (IPv6: the fixed 40 bytes)
     bool have_first;
     uint8_t blocks[REASSEMBLY_BLOCKS / 8 + 1];
     uint8_t payload[REASSEMBLY_MAX];
@@ -118,11 +135,24 @@ typedef struct {
 
 static reassembly g_reassembly[REASSEMBLY_SLOTS];
 static uint8_t g_reassembled[14 + 60 + REASSEMBLY_MAX];
+static uint8_t g_normalized[14 + 40 + REASSEMBLY_MAX];  // an IPv6 packet without its extension headers
+static bool g_dispatching_reassembled;
 net_stats_t g_net_stats;
 
 static void dispatch(const uint8_t* frame, uint16_t len);
 
-static reassembly* reassembly_slot(const uint8_t* ip) {
+static bool same_bytes(const uint8_t* a, const uint8_t* b, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (a[i] != b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static reassembly* reassembly_slot(uint8_t family, const uint8_t* src, const uint8_t* dst, uint32_t id,
+                                   uint8_t proto) {
+    uint32_t alen = family == 4 ? 4 : 16;
     reassembly* free_slot = NULL;
     for (int i = 0; i < REASSEMBLY_SLOTS; i++) {
         reassembly* r = &g_reassembly[i];
@@ -136,9 +166,8 @@ static reassembly* reassembly_slot(const uint8_t* ip) {
             }
             continue;
         }
-        if (r->id == ((ip[4] << 8) | ip[5]) && r->proto == ip[9] && r->src[0] == ip[12] && r->src[1] == ip[13] &&
-            r->src[2] == ip[14] && r->src[3] == ip[15] && r->dst[0] == ip[16] && r->dst[1] == ip[17] &&
-            r->dst[2] == ip[18] && r->dst[3] == ip[19]) {
+        if (r->family == family && r->id == id && r->proto == proto && same_bytes(r->src, src, alen) &&
+            same_bytes(r->dst, dst, alen)) {
             return r;
         }
     }
@@ -148,11 +177,12 @@ static reassembly* reassembly_slot(const uint8_t* ip) {
     reassembly* r = free_slot;
     r->used = true;
     r->broken = false;
-    r->id = (uint16_t) ((ip[4] << 8) | ip[5]);
-    r->proto = ip[9];
-    for (int k = 0; k < 4; k++) {
-        r->src[k] = ip[12 + k];
-        r->dst[k] = ip[16 + k];
+    r->family = family;
+    r->id = id;
+    r->proto = proto;
+    for (uint32_t k = 0; k < alen; k++) {
+        r->src[k] = src[k];
+        r->dst[k] = dst[k];
     }
     r->tick = g_tick_count;
     r->total = 0;
@@ -163,6 +193,93 @@ static reassembly* reassembly_slot(const uint8_t* ip) {
         r->blocks[k] = 0;
     }
     return r;
+}
+
+// One fragment's data at byte `offset` of the datagram. `header` (ethernet +
+// IP header, `header_len` bytes of IP) is kept from the offset-0 fragment.
+// True once the datagram is complete.
+static bool reassembly_add(reassembly* r, uint32_t offset, const uint8_t* data, uint32_t data_len, bool more,
+                           const uint8_t* header, uint32_t header_len) {
+    g_net_stats.fragments++;
+    if (r->broken) {
+        return false;
+    }
+    // Overlap with anything already here: drop the whole datagram.
+    uint32_t first_block = offset / 8;
+    uint32_t last_block = (offset + data_len + 7) / 8;
+    for (uint32_t b = first_block; b < last_block; b++) {
+        if (r->blocks[b / 8] & (1 << (b % 8))) {
+            r->broken = true;
+            g_net_stats.fragments_overlapping++;
+            return false;
+        }
+    }
+    if (!more) {
+        if (r->total != 0 || offset + data_len < r->max_end) {
+            r->broken = true;  // a second "last" fragment, or data past the end
+            return false;
+        }
+        r->total = offset + data_len;
+    } else if (r->total != 0 && offset + data_len > r->total) {
+        r->broken = true;
+        return false;
+    }
+    for (uint32_t b = first_block; b < last_block; b++) {
+        r->blocks[b / 8] |= (uint8_t) (1 << (b % 8));
+    }
+    for (uint32_t k = 0; k < data_len; k++) {
+        r->payload[offset + k] = data[k];
+    }
+    r->received += data_len;
+    if (offset + data_len > r->max_end) {
+        r->max_end = offset + data_len;
+    }
+    if (offset == 0) {
+        for (uint32_t k = 0; k < 14 + header_len; k++) {
+            r->header[k] = header[k];
+        }
+        r->header_len = header_len;
+        r->have_first = true;
+    }
+    return r->total != 0 && r->have_first && r->received == r->total;
+}
+
+// A complete datagram: one unfragmented frame, dispatched like any other.
+// Nothing inside it gets reassembled again (an IPv6 fragment header in a
+// reassembled datagram is refused), so this never recurses more than once.
+static void reassembly_finish(reassembly* r) {
+    uint32_t hl = r->header_len;
+    for (uint32_t k = 0; k < 14 + hl; k++) {
+        g_reassembled[k] = r->header[k];
+    }
+    uint8_t* out_ip = g_reassembled + 14;
+    uint32_t frame_len;
+    if (r->family == 4) {
+        uint32_t total = hl + r->total;
+        out_ip[2] = (uint8_t) (total >> 8);
+        out_ip[3] = (uint8_t) total;
+        out_ip[6] = 0;
+        out_ip[7] = 0;
+        out_ip[10] = 0;
+        out_ip[11] = 0;
+        uint16_t csum = ip_checksum(out_ip, hl);
+        out_ip[10] = (uint8_t) (csum >> 8);
+        out_ip[11] = (uint8_t) csum;
+        frame_len = 14 + total;
+    } else {
+        out_ip[4] = (uint8_t) (r->total >> 8);
+        out_ip[5] = (uint8_t) r->total;
+        out_ip[6] = r->proto;
+        frame_len = 14 + 40 + r->total;
+    }
+    for (uint32_t k = 0; k < r->total; k++) {
+        out_ip[hl + k] = r->payload[k];
+    }
+    r->used = false;
+    g_net_stats.reassembled++;
+    g_dispatching_reassembled = true;
+    dispatch(g_reassembled, (uint16_t) frame_len);
+    g_dispatching_reassembled = false;
 }
 
 static void reassemble(const uint8_t* frame, uint16_t len) {
@@ -179,76 +296,78 @@ static void reassemble(const uint8_t* frame, uint16_t len) {
     if ((more && (data_len == 0 || data_len % 8 != 0)) || offset + data_len > REASSEMBLY_MAX) {
         return;  // malformed or past the 64KB limit
     }
-    reassembly* r = reassembly_slot(ip);
-    if (r == NULL) {
+    reassembly* r = reassembly_slot(4, ip + 12, ip + 16, ((uint32_t) ip[4] << 8) | ip[5], ip[9]);
+    if (r != NULL && reassembly_add(r, offset, ip + ihl, data_len, more, frame, ihl)) {
+        reassembly_finish(r);
+    }
+}
+
+// ---- IPv6 extension headers (RFC 8200 4) ----
+//
+// Hop-by-Hop, Routing (segments left 0) and Destination Options are
+// skipped - none of their options is one we act on - and a Fragment header
+// sends the packet to reassembly. What reaches the protocols is always a
+// plain 40-byte header followed by the upper-layer data.
+
+static bool ipv6_extension_header(uint8_t next) {
+    return next == 0 || next == 43 || next == 44 || next == 60;
+}
+
+static void ipv6_extensions(const uint8_t* frame, uint16_t len) {
+    const uint8_t* ip = frame + 14;
+    uint32_t end = 40 + (((uint32_t) ip[4] << 8) | ip[5]);
+    if (14 + end > len) {
         return;
     }
-    g_net_stats.fragments++;
-    if (r->broken) {
-        return;
-    }
-    // Overlap with anything already here: drop the whole datagram.
-    uint32_t first_block = offset / 8;
-    uint32_t last_block = (offset + data_len + 7) / 8;
-    for (uint32_t b = first_block; b < last_block; b++) {
-        if (r->blocks[b / 8] & (1 << (b % 8))) {
-            r->broken = true;
-            g_net_stats.fragments_overlapping++;
+    uint8_t next = ip[6];
+    uint32_t off = 40;
+    bool first = true;
+    while (ipv6_extension_header(next)) {
+        if (off + 8 > end || (next == 0 && !first)) {
+            return;  // truncated, or Hop-by-Hop anywhere but first
+        }
+        first = false;
+        const uint8_t* h = ip + off;
+        if (next == 44) {
+            uint32_t offset = (((uint32_t) h[2] << 8) | h[3]) & 0xFFF8;
+            bool more = (h[3] & 1) != 0;
+            uint32_t data_len = end - off - 8;
+            if (offset == 0 && !more) {
+                next = h[0];  // atomic fragment (RFC 6946): an ordinary packet
+                off += 8;
+                continue;
+            }
+            if (g_dispatching_reassembled || (more && (data_len == 0 || data_len % 8 != 0)) ||
+                offset + data_len > REASSEMBLY_MAX) {
+                return;  // a fragment inside a reassembled datagram, malformed, or past 64KB
+            }
+            uint32_t id = ((uint32_t) h[4] << 24) | ((uint32_t) h[5] << 16) | ((uint32_t) h[6] << 8) | h[7];
+            reassembly* r = reassembly_slot(6, ip + 8, ip + 24, id, h[0]);
+            // The unfragmentable headers before this one are dropped with
+            // the rest: the reassembled packet keeps only the fixed header.
+            if (r != NULL && reassembly_add(r, offset, h + 8, data_len, more, frame, 40)) {
+                reassembly_finish(r);
+            }
             return;
         }
-    }
-    if (!more) {
-        if (r->total != 0 || offset + data_len < r->max_end) {
-            r->broken = true;  // a second "last" fragment, or data past the end
-            return;
+        uint32_t header_len = ((uint32_t) h[1] + 1) * 8;
+        if (off + header_len > end || (next == 43 && h[3] != 0)) {
+            return;  // truncated, or a route through us - we don't forward
         }
-        r->total = offset + data_len;
-    } else if (r->total != 0 && offset + data_len > r->total) {
-        r->broken = true;
-        return;
+        next = h[0];
+        off += header_len;
     }
-    for (uint32_t b = first_block; b < last_block; b++) {
-        r->blocks[b / 8] |= (uint8_t) (1 << (b % 8));
+    for (uint32_t k = 0; k < 14 + 40; k++) {
+        g_normalized[k] = frame[k];
     }
-    for (uint32_t k = 0; k < data_len; k++) {
-        r->payload[offset + k] = ip[ihl + k];
+    uint32_t payload = end - off;
+    g_normalized[14 + 4] = (uint8_t) (payload >> 8);
+    g_normalized[14 + 5] = (uint8_t) payload;
+    g_normalized[14 + 6] = next;
+    for (uint32_t k = 0; k < payload; k++) {
+        g_normalized[14 + 40 + k] = ip[off + k];
     }
-    r->received += data_len;
-    if (offset + data_len > r->max_end) {
-        r->max_end = offset + data_len;
-    }
-    if (offset == 0) {
-        for (uint32_t k = 0; k < 14 + ihl; k++) {
-            r->header[k] = frame[k];
-        }
-        r->header_len = ihl;
-        r->have_first = true;
-    }
-    if (r->total == 0 || !r->have_first || r->received != r->total) {
-        return;
-    }
-    // Complete: one unfragmented frame, dispatched like any other.
-    uint32_t hl = r->header_len;
-    for (uint32_t k = 0; k < 14 + hl; k++) {
-        g_reassembled[k] = r->header[k];
-    }
-    uint8_t* out_ip = g_reassembled + 14;
-    uint32_t total = hl + r->total;
-    out_ip[2] = (uint8_t) (total >> 8);
-    out_ip[3] = (uint8_t) total;
-    out_ip[6] = 0;
-    out_ip[7] = 0;
-    out_ip[10] = 0;
-    out_ip[11] = 0;
-    uint16_t csum = ip_checksum(out_ip, hl);
-    out_ip[10] = (uint8_t) (csum >> 8);
-    out_ip[11] = (uint8_t) csum;
-    for (uint32_t k = 0; k < r->total; k++) {
-        out_ip[hl + k] = r->payload[k];
-    }
-    r->used = false;
-    g_net_stats.reassembled++;
-    dispatch(g_reassembled, (uint16_t) (14 + total));
+    dispatch(g_normalized, (uint16_t) (14 + 40 + payload));
 }
 
 // UDP over IPv6 for a socket's port: the checksum is mandatory there
@@ -289,6 +408,10 @@ static void dispatch(const uint8_t* frame, uint16_t len) {
         return;  // a request for us, answered
     }
     bool ipv6 = len >= 54 && frame[12] == 0x86 && frame[13] == 0xDD && (frame[14] >> 4) == 6;
+    if (ipv6 && ipv6_extension_header(frame[14 + 6])) {
+        ipv6_extensions(frame, len);
+        return;
+    }
     if (ipv6 && frame[14 + 6] == 6) {
         tcp_input6(frame, len);
         return;

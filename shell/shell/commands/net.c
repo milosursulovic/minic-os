@@ -111,6 +111,10 @@ void cmd_tcpstat(void) {
     print_field(" debug_dropped=0x", g_tcp_stats.debug_dropped);
     print_field(" icmp_aborts=0x", g_tcp_stats.icmp_aborts);
     print_field(" sack_retransmits=0x", g_tcp_stats.sack_retransmits);
+    print_field(" pmtu_updates=0x", g_tcp_stats.pmtu_updates);
+    print_field(" keepalive_probes=0x", g_tcp_stats.keepalive_probes);
+    print_field(" keepalive_timeouts=0x", g_tcp_stats.keepalive_timeouts);
+    print_field(" time_wait_reused=0x", g_tcp_stats.time_wait_reused);
     print_both("\n");
 }
 

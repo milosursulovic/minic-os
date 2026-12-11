@@ -70,6 +70,8 @@ int socket_create_listener(uint16_t port, int owner);
 bool socket_bind(int socket_slot, uint16_t port);
 bool socket_listen(int socket_slot);
 void socket_set_nonblocking(int socket_slot, bool on);
+// Keepalive on a connected (or connecting) STREAM socket; 0 = off.
+bool socket_set_keepalive(int socket_slot, uint32_t seconds);
 // STREAM: 0 once connected, SOCKET_WOULD_BLOCK while a non-blocking
 // connect is under way (poll for SOCKET_POLL_OUT), -1 on failure.
 // DGRAM: records the default peer (0).
