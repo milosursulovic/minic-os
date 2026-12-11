@@ -56,17 +56,23 @@ bool syscall_core(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
             *result = (uint64_t) -1;
             return true;
         }
-        kernel_object* obj = &g_objects[g_handle_tables[caller_process][handle_idx].object_index];
+        int obj_index = g_handle_tables[caller_process][handle_idx].object_index;
+        kernel_object* obj = &g_objects[obj_index];
+        int rights = g_handle_tables[caller_process][handle_idx].rights;
         // A sandbox handle restricts its holder: closing it would lift the
         // restriction. It lives exactly as long as the process does.
         if (obj->type == OBJ_SANDBOX) {
             *result = (uint64_t) -1;
             return true;
         }
+        if (!handle_close(caller_process, handle_idx)) {
+            *result = 0;  // another handle still names the object: it stays
+            return true;
+        }
         if (obj->type == OBJ_COMPLETION_QUEUE) {
             cq_destroy(obj->data_index);  // the queue itself, not just its object entry
         }
-        if (obj->type == OBJ_PORT && (g_handle_tables[caller_process][handle_idx].rights & RIGHT_RECEIVE) != 0) {
+        if (obj->type == OBJ_PORT && (rights & RIGHT_RECEIVE) != 0) {
             int slot = port_resolve(obj->data_index);
             if (slot >= 0 && g_ports[slot].owner_process == caller_process) {
                 port_destroy(obj->data_index);  // the service closed its port: unregister the name
@@ -75,8 +81,7 @@ bool syscall_core(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
         if (obj->type == OBJ_SOCKET) {
             socket_close(obj->data_index);  // used to leak the socket slot (and its TCP connection)
         }
-        free_object(g_handle_tables[caller_process][handle_idx].object_index);
-        free_handle(caller_process, handle_idx);
+        free_object(obj_index);
         *result = 0;
         return true;
     }

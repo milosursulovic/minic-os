@@ -94,10 +94,26 @@ int alloc_handle(int process_index, int object_index, int rights) {
     return -1;
 }
 
-void free_handle(int process_index, int handle_index) {
+// An object lives as long as any handle, in any process, names it: syscall
+// 83/84 grants put one object behind several handles, and freeing it with
+// the first close let the slot be reused while the other handle still
+// pointed at it - that handle then reached whoever got the slot next (a
+// socket: someone else's TCP stream). The tables are counted, not a
+// stored count, so nothing can drift out of step (8 x 64 entries).
+bool handle_close(int process_index, int handle_index) {
     uint64_t saved_flags = disable_interrupts();
+    int object_index = g_handle_tables[process_index][handle_index].object_index;
     g_handle_tables[process_index][handle_index].used = false;
+    for (int p = 0; p < MAX_PROCESSES; p++) {
+        for (int h = 0; h < HANDLES_PER_PROCESS; h++) {
+            if (g_handle_tables[p][h].used && g_handle_tables[p][h].object_index == object_index) {
+                restore_interrupts(saved_flags);
+                return false;
+            }
+        }
+    }
     restore_interrupts(saved_flags);
+    return true;
 }
 
 int object_from_handle(int process_index, int handle_index, int type, int required_rights) {

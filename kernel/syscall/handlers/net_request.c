@@ -66,9 +66,10 @@ bool syscall_net_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, ui
         }
         net_ping_request_wait(slot);
         bool ok = g_net_ping_requests[slot].ok;
-        free_net_ping_request(slot);
-        free_object(obj_index);
-        free_handle(caller_process, handle_idx);
+        if (handle_close(caller_process, handle_idx)) {  // the last handle: the request goes
+            free_net_ping_request(slot);
+            free_object(obj_index);
+        }
         *result = (uint64_t) ok;
         return true;
     }
@@ -139,9 +140,10 @@ bool syscall_net_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, ui
                 i = i + 1;
             }
         }
-        free_net_ping_request(slot);
-        free_object(obj_index);
-        free_handle(caller_process, handle_idx);
+        if (handle_close(caller_process, handle_idx)) {  // the last handle: the request goes
+            free_net_ping_request(slot);
+            free_object(obj_index);
+        }
         *result = (uint64_t) ok;
         return true;
     }
@@ -223,9 +225,10 @@ bool syscall_net_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, ui
                 i = i + 1;
             }
         }
-        free_net_tcp_request(slot);
-        free_object(obj_index);
-        free_handle(caller_process, handle_idx);
+        if (handle_close(caller_process, handle_idx)) {  // the last handle: the request goes
+            free_net_tcp_request(slot);
+            free_object(obj_index);
+        }
         if (!ok) {
             *result = (uint64_t) -1;
             return true;

@@ -50,6 +50,7 @@ static __attribute__((unused)) uint64_t gt_thread_query(int handle, uint64_t fie
 // may run anywhere.
 #define GT_THREAD_AFFINITY 3   // gt_thread_query: the current mask
 #define GT_THREAD_ON_CPU 4     // gt_thread_query: CPU it runs on, -1 if none
+#define GT_THREAD_TASK_INDEX 5 // gt_thread_query: its task index (gt_handle_grant's target)
 #define GT_CPU_ANY 0xFFFFFFFFu
 
 static __attribute__((unused)) bool gt_thread_set_affinity(int handle, uint32_t cpu_mask) {

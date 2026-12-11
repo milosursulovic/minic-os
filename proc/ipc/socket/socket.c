@@ -77,6 +77,7 @@ static int alloc_slot(uint8_t type, uint8_t state, int owner) {
         if (!g_sockets[i].used) {
             socket_entry* s = &g_sockets[i];
             s->used = true;
+            s->generation++;
             s->type = type;
             s->state = state;
             s->nonblocking = false;
@@ -104,10 +105,16 @@ static void copy_ip(uint8_t* dst, const uint8_t* src) {
 }
 
 // Waits (polling the network) until the socket has one of `events`, or
-// timeout. The events present, 0 on timeout.
+// timeout. The events present, 0 on timeout, SOCKET_POLL_NVAL if another
+// thread closed the socket meanwhile - the slot may already be someone
+// else's, so the caller must not touch it again.
 static uint32_t wait_events(int socket_slot, uint32_t events, uint64_t timeout_ticks) {
     uint64_t start = g_tick_count;
+    uint32_t generation = g_sockets[socket_slot].generation;
     for (;;) {
+        if (!g_sockets[socket_slot].used || g_sockets[socket_slot].generation != generation) {
+            return SOCKET_POLL_NVAL;
+        }
         net_poll();
         uint32_t present = socket_events(socket_slot) & (events | SOCKET_POLL_ERR | SOCKET_POLL_HUP);
         if (present != 0) {
@@ -256,7 +263,9 @@ int socket_connect(int socket_slot, uint8_t* ip, uint16_t port) {
     if (s->nonblocking) {
         return SOCKET_WOULD_BLOCK;
     }
-    wait_events(socket_slot, SOCKET_POLL_OUT, CONNECT_TIMEOUT);
+    if (wait_events(socket_slot, SOCKET_POLL_OUT, CONNECT_TIMEOUT) & SOCKET_POLL_NVAL) {
+        return -1;  // closed by another thread, which released the connection
+    }
     settle_connect(s);
     if (s->state != SOCKET_STATE_CONNECTED) {
         tcp_abort(conn);
@@ -303,7 +312,9 @@ int socket_connect6(int socket_slot, const uint8_t* ip6, uint16_t port) {
     if (s->nonblocking) {
         return SOCKET_WOULD_BLOCK;
     }
-    wait_events(socket_slot, SOCKET_POLL_OUT, CONNECT_TIMEOUT);
+    if (wait_events(socket_slot, SOCKET_POLL_OUT, CONNECT_TIMEOUT) & SOCKET_POLL_NVAL) {
+        return -1;  // closed by another thread, which released the connection
+    }
     settle_connect(s);
     if (s->state != SOCKET_STATE_CONNECTED) {
         tcp_abort(conn);

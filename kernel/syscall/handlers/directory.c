@@ -105,9 +105,11 @@ bool syscall_directory(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint
             return true;
         }
         int slot = g_objects[obj_index].data_index;
-        bool ok = directory_object_close(slot);
-        free_object(obj_index);
-        free_handle(caller_process, handle_idx);
+        bool ok = true;
+        if (handle_close(caller_process, handle_idx)) {  // the last handle: the open file goes
+            ok = directory_object_close(slot);
+            free_object(obj_index);
+        }
         *result = ok ? 0 : (uint64_t) -1;
         return true;
     }

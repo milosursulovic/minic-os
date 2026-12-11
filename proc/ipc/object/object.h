@@ -110,7 +110,9 @@ void free_object(int object_index);
 // First allocation into a fresh table always lands in slot 0 - used for
 // "handle 0 = myself". rights is fixed forever at grant time.
 int alloc_handle(int process_index, int object_index, int rights);
-void free_handle(int process_index, int handle_index);
+// Frees the handle; true if it was the object's last one anywhere - the
+// caller then destroys the object (and whatever it owns) with free_object().
+bool handle_close(int process_index, int handle_index);
 // Resolves handle_index in process_index's own table: the object's
 // data_index if the handle is live, of `type`, and carries every bit of
 // `required_rights` - else -1.

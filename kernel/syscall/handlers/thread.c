@@ -170,7 +170,8 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         // thread_query(handle or THREAD_SELF, field): 0 = priority,
         // 1 = ticks_run (CPU time in timer ticks), 2 = state
         // (0 runnable, 1 blocked, 2 exited), 3 = CPU affinity mask,
-        // 4 = the CPU it's running on (-1 if none).
+        // 4 = the CPU it's running on (-1 if none), 5 = its task index
+        // (what handle_grant, syscall 83, takes as its target).
         int task_index = resolve_thread_handle(a1, RIGHT_QUERY);
         if (task_index < 0) {
             *result = (uint64_t) -1;
@@ -187,6 +188,8 @@ bool syscall_thread(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = t->affinity & g_online_cpu_mask;
         } else if (a2 == 4) {
             *result = (uint64_t) (int64_t) t->on_cpu;  // -1 = not running right now
+        } else if (a2 == 5) {
+            *result = (uint64_t) task_index;
         } else {
             *result = (uint64_t) -1;
         }

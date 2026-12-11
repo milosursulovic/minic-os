@@ -74,9 +74,10 @@ bool syscall_io_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uin
                 i = i + 1;
             }
         }
-        free_io_request(slot);
-        free_object(obj_index);
-        free_handle(caller_process, handle_idx);
+        if (handle_close(caller_process, handle_idx)) {  // the last handle: the request goes
+            free_io_request(slot);
+            free_object(obj_index);
+        }
         *result = (uint64_t) io_result;
         return true;
     }
@@ -141,9 +142,10 @@ bool syscall_io_request(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uin
         }
         io_request_wait(slot);
         int io_result = g_io_requests[slot].result;
-        free_io_request(slot);
-        free_object(obj_index);
-        free_handle(caller_process, handle_idx);
+        if (handle_close(caller_process, handle_idx)) {  // the last handle: the request goes
+            free_io_request(slot);
+            free_object(obj_index);
+        }
         *result = (uint64_t) io_result;
         return true;
     }

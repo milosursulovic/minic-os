@@ -744,6 +744,54 @@ static void cmd_keepalive(const char* target) {
     gt_socket_close(sock);
 }
 
+// sockshare: a socket's lifetime with more than one reference to it.
+//  1. Two handles to one socket (granted to ourselves): closing one leaves
+//     the socket alive - its port stays taken - until the other closes.
+//  2. A thread blocked in receive while another thread closes the socket
+//     and opens a new one (which takes the same slot): the receive ends
+//     at once instead of waiting on the new socket.
+static volatile int g_share_sock = -1;
+static volatile int64_t g_share_result;
+static volatile uint64_t g_share_ticks;
+static volatile bool g_share_done;
+
+static void share_receiver(void) {
+    uint8_t buf[64];
+    uint64_t start = gt_get_ticks();
+    g_share_result = gt_socket_receive(g_share_sock, buf, sizeof(buf));
+    g_share_ticks = gt_get_ticks() - start;
+    g_share_done = true;
+    gt_thread_exit();
+}
+
+static void cmd_sockshare(void) {
+    int h1 = gt_socket_create(GT_SOCKET_DGRAM);
+    bool bound = gt_socket_bind(h1, 40001);
+    int me = (int) gt_thread_query(GT_THREAD_SELF, GT_THREAD_TASK_INDEX);
+    int h2 = gt_handle_grant(h1, (uint64_t) me);
+    gt_socket_close(h1);
+    int h3 = gt_socket_create(GT_SOCKET_DGRAM);
+    bool taken = !gt_socket_bind(h3, 40001);
+    gt_socket_close(h2);
+    bool freed = gt_socket_bind(h3, 40001);
+    gt_socket_close(h3);
+    print_line("sockshare: second handle granted=0x", "", bound && h2 >= 0);
+    print_line("sockshare: port still taken after closing one handle=0x", "", taken);
+    print_line("sockshare: port free after closing the last=0x", "", freed);
+
+    g_share_sock = gt_socket_create(GT_SOCKET_DGRAM);
+    gt_socket_bind(g_share_sock, 40002);
+    int t = gt_thread_create((uint64_t) &share_receiver);
+    gt_sleep_ticks(50);  // the receiver is blocked by now
+    gt_socket_close(g_share_sock);
+    int other = gt_socket_create(GT_SOCKET_DGRAM);  // the lowest free slot: the one just closed
+    gt_socket_bind(other, 40003);
+    gt_thread_join(t);
+    gt_socket_close(other);
+    print_line("sockshare: receive ended by the close=0x", "", g_share_done && g_share_result < 0);
+    print_line("sockshare: receive ticks after start=0x", "", g_share_ticks);
+}
+
 // Ticks per 5 RTC seconds, so tick counts above convert to real time.
 static void cmd_clock(void) {
     uint8_t h = 0, m = 0, s0 = 0, s = 0;
@@ -778,6 +826,8 @@ __attribute__((section(".text.start"))) void _start(void) {
         cmd_connect(args + 8, false);
     } else if (starts_with(args, "keepalive ")) {
         cmd_keepalive(args + 10);
+    } else if (starts_with(args, "sockshare")) {
+        cmd_sockshare();
     } else if (starts_with(args, "sockquota")) {
         cmd_sockquota();
     } else if (starts_with(args, "udpbig ")) {

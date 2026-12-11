@@ -250,9 +250,10 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     }
     if (num == 63) {  // close
         int obj_index = g_handle_tables[caller_process][handle_idx].object_index;
-        socket_close(slot);
-        free_object(obj_index);
-        free_handle(caller_process, handle_idx);
+        if (handle_close(caller_process, handle_idx)) {  // the last handle: the socket goes
+            socket_close(slot);
+            free_object(obj_index);
+        }
         *result = 0;
         return true;
     }

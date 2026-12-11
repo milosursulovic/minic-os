@@ -42,7 +42,7 @@
 #define SOCKET_POLL_OUT 2    // can send (a connect finished, maybe with an error)
 #define SOCKET_POLL_ERR 4
 #define SOCKET_POLL_HUP 8
-#define SOCKET_POLL_NVAL 16  // not a socket (poll() only)
+#define SOCKET_POLL_NVAL 16  // not a socket (poll()), or closed while waiting
 
 typedef struct {
     bool used;
@@ -58,6 +58,7 @@ typedef struct {
     uint8_t peer_ip[4];
     uint8_t peer_ip6[16];
     uint16_t peer_port;
+    uint32_t generation;  // bumped on every allocation: a waiter can tell its slot was closed and reused
 } socket_entry;
 
 extern socket_entry g_sockets[SOCKET_SLOTS];

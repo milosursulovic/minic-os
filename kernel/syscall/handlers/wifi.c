@@ -65,9 +65,10 @@ bool syscall_wifi(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
             out_buf[i] = g_wifi_requests[slot].scan_results[i];
             i = i + 1;
         }
-        free_wifi_request(slot);
-        free_object(obj_index);
-        free_handle(caller_process, handle_idx);
+        if (handle_close(caller_process, handle_idx)) {  // the last handle: the request goes
+            free_wifi_request(slot);
+            free_object(obj_index);
+        }
         *result = (uint64_t) n;
         return true;
     }
@@ -129,9 +130,10 @@ bool syscall_wifi(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t*
         int slot = g_objects[obj_index].data_index;
         wifi_request_wait(slot);
         wifi_state state = g_wifi_requests[slot].connect_result;
-        free_wifi_request(slot);
-        free_object(obj_index);
-        free_handle(caller_process, handle_idx);
+        if (handle_close(caller_process, handle_idx)) {  // the last handle: the request goes
+            free_wifi_request(slot);
+            free_object(obj_index);
+        }
         *result = (uint64_t) state;
         return true;
     }

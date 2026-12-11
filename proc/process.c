@@ -364,7 +364,9 @@ void process_release_handles(int process_index) {
     int h = 0;
     while (h < HANDLES_PER_PROCESS) {
         handle* hd = &g_handle_tables[process_index][h];
-        if (hd->used) {
+        // Only an object no other process holds a handle to goes with this
+        // one (a granted socket, shared memory, ... outlives its creator).
+        if (hd->used && handle_close(process_index, h)) {
             if (g_objects[hd->object_index].type == OBJ_SANDBOX) {
                 sandbox_policy_free(g_objects[hd->object_index].data_index);
             }
@@ -379,7 +381,6 @@ void process_release_handles(int process_index) {
                 socket_abort(g_objects[hd->object_index].data_index);
             }
             free_object(hd->object_index);
-            free_handle(process_index, h);
         }
         h = h + 1;
     }

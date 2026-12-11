@@ -128,8 +128,9 @@ bool syscall_device(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             *result = (uint64_t) -1;
             return true;
         }
-        free_object(obj_index);
-        free_handle(caller_process, handle_idx);
+        if (handle_close(caller_process, handle_idx)) {
+            free_object(obj_index);
+        }
         *result = 0;
         return true;
     }
