@@ -26,6 +26,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../../gui_toolkit.h"
+#include "../../lib/inflate/gzip.h"
 #include "../../lib/inflate/inflate.h"
 #include "deflate.h"
 
@@ -220,26 +221,6 @@ static void wr16(uint8_t* p, uint32_t v) {
 static void wr32(uint8_t* p, uint32_t v) {
     wr16(p, v);
     wr16(p + 2, v >> 16);
-}
-
-// CRC-32 (the standard reflected polynomial 0xEDB88320) - ZIP and gzip.
-static uint32_t g_crc_table[256];
-
-static uint32_t crc32_of(const uint8_t* data, uint32_t len) {
-    if (g_crc_table[1] == 0) {
-        for (uint32_t n = 0; n < 256; n++) {
-            uint32_t c = n;
-            for (int k = 0; k < 8; k++) {
-                c = (c & 1u) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            }
-            g_crc_table[n] = c;
-        }
-    }
-    uint32_t c = 0xFFFFFFFFu;
-    for (uint32_t i = 0; i < len; i++) {
-        c = g_crc_table[(c ^ data[i]) & 0xFFu] ^ (c >> 8);
-    }
-    return c ^ 0xFFFFFFFFu;
 }
 
 static void* map_bytes(uint64_t bytes) {
@@ -504,53 +485,21 @@ static bool looks_like_tar(const uint8_t* buf, uint32_t size) {
     return size >= 512 && tar_header_ok(buf);
 }
 
-// gzip (RFC 1952) -> g_data, checked against the trailer's CRC and size.
+// gzip (RFC 1952) -> g_data, checked against the trailer's CRC and size
+// (proc/lib/inflate/gzip.c).
 static bool gunzip(char* stored_name, uint32_t name_max) {
-    if (g_file_size < 18 || g_file[0] != 0x1F || g_file[1] != 0x8B || g_file[2] != 8) {
+    gzip_member m;
+    if (!gzip_parse(g_file, g_file_size, &m) || m.size > MAX_DATA_BYTES) {  // ISIZE is mod 2^32 - fine below 4GB
         return false;
     }
-    uint8_t flags = g_file[3];
-    uint32_t p = 10;
-    if (flags & 4) {  // FEXTRA
-        p += 2 + rd16(&g_file[p]);
-    }
-    stored_name[0] = '\0';
-    if (flags & 8) {  // FNAME
-        uint32_t k = 0;
-        while (p < g_file_size && g_file[p] != 0) {
-            if (k + 1 < name_max) {
-                stored_name[k++] = (char) g_file[p];
-            }
-            p++;
-        }
-        stored_name[k] = '\0';
-        p++;
-    }
-    if (flags & 16) {  // FCOMMENT
-        while (p < g_file_size && g_file[p] != 0) {
-            p++;
-        }
-        p++;
-    }
-    if (flags & 2) {  // FHCRC
-        p += 2;
-    }
-    if ((uint64_t) p + 8 > g_file_size) {
-        return false;
-    }
-    uint32_t want_crc = rd32(&g_file[g_file_size - 8]);
-    uint32_t want_size = rd32(&g_file[g_file_size - 4]);  // mod 2^32 - fine below 4GB
-    if (want_size > MAX_DATA_BYTES) {
-        return false;
-    }
-    g_data_bytes = (uint64_t) want_size + 1;
+    copy_text(stored_name, m.name, name_max);
+    g_data_bytes = (uint64_t) m.size + 1;
     g_data = (uint8_t*) map_bytes(g_data_bytes);
     if (g_data == NULL) {
         return false;
     }
     uint32_t out = 0;
-    if (!inflate(&g_file[p], g_file_size - 8 - p, g_data, want_size, &out) || out != want_size
-        || crc32_of(g_data, out) != want_crc) {
+    if (!gzip_decode(g_file, g_file_size, g_data, m.size, &out)) {
         return false;
     }
     g_data_size = out;
@@ -683,7 +632,7 @@ static const uint8_t* entry_data(const entry* e, uint64_t* bytes_out, const char
         *why = "unsupported compression";
         return NULL;
     }
-    if (crc32_of(out, e->size) != e->crc) {
+    if (crc32_update(0, out, e->size) != e->crc) {
         if (*bytes_out != 0) {
             unmap_bytes((void*) out, *bytes_out);
         }
@@ -958,7 +907,7 @@ static bool compress_to_zip(const char* path) {
                 break;
             }
             it->size = got;
-            crc = crc32_of(data, got);
+            crc = crc32_update(0, data, got);
             uint32_t clen = 0;
             if (got > 0 && deflate_compress(st, data, got, &out[data_pos], got, &clen) && clen < got) {
                 method = 8;

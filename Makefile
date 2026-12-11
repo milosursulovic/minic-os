@@ -225,7 +225,7 @@ $(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
 # <name>_EXTRA_OBJS adds objects beyond the program's own .c file and the
 # runtime.
 # Shared libraries a program links (proc/lib/, the same sources the kernel builds).
-INFLATE_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/inflate/inflate.o
+INFLATE_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/inflate/inflate.o $(BUILD_DIR)/user/proc/lib/inflate/gzip.o
 PNG_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/png/png_core.o $(INFLATE_LIB_OBJS)
 TTF_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/ttf/ttf.o
 USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test net_test gfx_test app_test
