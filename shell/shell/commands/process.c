@@ -4,6 +4,7 @@
 #include "../../../kernel/drivers/io/io.h"
 #include "../../../kernel/lib/strings.h"
 #include "../../../kernel/isr/isr.h"
+#include "../../../kernel/syscall/syslat.h"
 #include "../../../kernel/sched/task.h"
 #include "../../../proc/process.h"
 #include "../../../proc/ipc/object/object.h"
@@ -357,10 +358,13 @@ void cmd_apptest(void) {
 }
 
 // The browser driven over its port through a list of loads (the browser
-// keeps running afterwards).
+// keeps running afterwards). Prints how long syscalls held a CPU during
+// the run (kernel/syscall/syslat.h) - the browser plan's risk 3.
 void cmd_browsertest(const char* args) {
+    syslat_reset();
     run_test_program_for(&g_browser_test_prog_start, &g_browser_test_prog_end, "browsertest", "BROWSER_ARGS", args,
                          NULL, 120000);
+    syslat_report();
 }
 
 void cmd_gfxtest_ring3(void) {

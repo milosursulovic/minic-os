@@ -9,6 +9,7 @@
 #include "../sched/task.h"
 #include "../../proc/process.h"
 #include "user_ptr.h"
+#include "syslat.h"
 #include "../security/sandbox/sandbox.h"
 #include "handlers/core.h"
 #include "handlers/process.h"
@@ -135,8 +136,11 @@ static uint64_t syscall_dispatch_locked(uint64_t num, uint64_t a1, uint64_t a2, 
 // big kernel lock (kernel/smp/smp.h).
 uint64_t syscall_dispatch(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3) {
     bool took = bkl_enter();
+    task* self = &g_tasks[g_current_task];
+    syslat_enter(self, num);
     uint64_t result = syscall_dispatch_locked(num, a1, a2, a3);
     process_kill_if_faulted();  // the call faulted on one of its buffers
+    syslat_leave(self);
     bkl_exit(took);
     return result;
 }

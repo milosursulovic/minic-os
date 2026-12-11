@@ -46,6 +46,12 @@ typedef struct {
     // not per process: another thread's tick must not kill the process
     // while this one is still inside the kernel holding resources.
     bool fault_kill;
+    // Inside a syscall, which one, and when it last got the CPU (TSC) -
+    // kernel/syscall/syslat.h times how long a syscall holds a CPU.
+    bool in_syscall;
+    uint32_t syscall_num;
+    bool syscall_resumed;  // the current stretch began in yield(), not at entry
+    uint64_t syscall_stretch_start;
     // The path of the syscall this task is in, copied out of its process
     // at syscall entry - kernel/syscall/syscall.h's syscall_path().
     char syscall_path[SYSCALL_PATH_MAX];

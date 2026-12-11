@@ -10,6 +10,7 @@
 #include "../mm/frames/frames.h"
 #include "../mm/paging/paging.h"
 #include "../sched/task.h"
+#include "../syscall/syslat.h"
 #include "../lib/strings.h"
 #include "../audio/audio.h"
 
@@ -306,10 +307,18 @@ void bkl_yield_point(void) {
     // behind ours on this same CPU and spin forever.
     uint64_t flags = disable_interrupts();
     cpu_state* c = &g_cpus[cpu_index()];
+    // The wait for the lock is the other CPU's stretch, timed there.
+    task* self = c->current_task >= 0 ? &g_tasks[c->current_task] : NULL;
+    if (self) {
+        syslat_switch_out(self);
+    }
     c->holds_bkl = false;
     bkl_release();
     bkl_spin(c);
     c->holds_bkl = true;
+    if (self) {
+        syslat_switch_in(self);
+    }
     restore_interrupts(flags);
 }
 

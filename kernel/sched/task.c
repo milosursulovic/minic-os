@@ -8,6 +8,7 @@
 #include "../mm/frames/frames.h"
 #include "../mm/paging/paging.h"
 #include "../isr/isr.h"
+#include "../syscall/syslat.h"
 #include "../../proc/ipc/channel/channel.h"
 #include "../../proc/ipc/io_request/io_request.h"
 #include "../../proc/ipc/net_request/net_request.h"
@@ -127,6 +128,7 @@ int create_task_with_cr3(void (*entry)(void), uint64_t cr3) {
     t->on_cpu = -1;
     t->is_idle = false;
     t->fault_kill = false;
+    t->in_syscall = false;  // a task that exited inside a syscall left it set
     return index;
 }
 
@@ -224,8 +226,10 @@ void yield(void) {
     // ring3 state - and from here on, next's.
     fpu_save(prev_task->fpu_state);
     fpu_restore(next_task->fpu_state);
+    syslat_switch_out(prev_task);
     switch_context(&prev_task->saved_rsp, next_task->saved_rsp);
     // Resumes here once some other task switches back.
+    syslat_switch_in(prev_task);
 }
 
 bool task_switch_wanted(int cpu) {
