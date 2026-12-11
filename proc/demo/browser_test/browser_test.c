@@ -1,0 +1,187 @@
+// The browser (proc/apps/browser) driven over its app port, spawned by
+// the shell's `browsertest`, which passes its arguments in BROWSER_ARGS:
+//
+//   browsertest suite        every case of tools/browser_test/server.py,
+//                            served by the host (10.0.2.2) on 8100 (http),
+//                            8443 (https, test PKI) and 8444 (expired cert)
+//   browsertest <url>...     just these
+//
+// For each URL it prints the browser's own `check` line - status,
+// redirects, head/body/wire byte counts and the SHA-256 of the header
+// block and of the decoded body - or the error's name, plus the final URL.
+// tools/browser_test/run.sh fetches the same URLs with curl on the host and
+// compares the lines.
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "../../gui_toolkit.h"
+
+#define APP_BROWSER 15
+#define LOAD_TICKS 12000
+
+static char g_line[512];
+
+static size_t text_len(const char* s) {
+    size_t n = 0;
+    while (s[n]) {
+        n++;
+    }
+    return n;
+}
+
+static void join(char* out, size_t cap, const char* a, const char* b, const char* c, const char* d) {
+    const char* parts[4] = {a, b, c, d};
+    size_t n = 0;
+    for (int i = 0; i < 4; i++) {
+        for (const char* p = parts[i]; p && *p && n + 1 < cap; p++) {
+            out[n++] = *p;
+        }
+    }
+    out[n] = 0;
+}
+
+static bool starts_with(const char* s, const char* prefix) {
+    while (*prefix) {
+        if (*s++ != *prefix++) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static int send(const char* msg, char* reply, uint32_t cap) {
+    int n = gt_app_send("browser", msg, (uint32_t) text_len(msg), reply, cap - 1);
+    reply[n < 0 ? 0 : n] = 0;
+    return n;
+}
+
+// Waits until the browser's port answers (it was just started).
+static bool browser_ready(void) {
+    char reply[64];
+    uint64_t start = gt_get_ticks();
+    while (gt_get_ticks() - start < 3000) {
+        if (send("state", reply, sizeof(reply)) >= 0) {
+            return true;
+        }
+        gt_sleep_ticks(10);
+    }
+    return false;
+}
+
+static bool wait_done(void) {
+    char reply[64];
+    uint64_t start = gt_get_ticks();
+    while (gt_get_ticks() - start < LOAD_TICKS) {
+        send("state", reply, sizeof(reply));
+        if (starts_with(reply, "done")) {
+            return true;
+        }
+        gt_sleep_ticks(5);
+    }
+    return false;
+}
+
+// The kernel appends the value in hex: " end=0x0" marks where the line ends.
+static void print_line(void) {
+    size_t n = text_len(g_line);
+    join(g_line + n, sizeof(g_line) - n, " end=0x", NULL, NULL, NULL);
+    gt_debug_print(g_line, 0);
+}
+
+static void run(const char* url, bool stop_early) {
+    char msg[300];
+    char reply[260];
+    join(msg, sizeof(msg), "load ", url, NULL, NULL);
+    send(msg, reply, sizeof(reply));
+    if (stop_early) {
+        gt_sleep_ticks(50);
+        send("stop", reply, sizeof(reply));
+    }
+    if (!wait_done()) {
+        join(g_line, sizeof(g_line), "browser: ", url, " => no answer", NULL);
+        print_line();
+        return;
+    }
+    send("check", reply, sizeof(reply));
+    join(g_line, sizeof(g_line), "browser: ", url, " => ", reply);
+    print_line();
+    if (!starts_with(reply, "error")) {
+        send("url", reply, sizeof(reply));
+        join(g_line, sizeof(g_line), "browser: ", url, " final=", reply);
+        print_line();
+        send("timing", reply, sizeof(reply));
+        join(g_line, sizeof(g_line), "browser: ", url, " ticks=", reply);
+        print_line();
+    }
+}
+
+// Paths on the test server - the same list as tools/browser_test/run.sh.
+static const char suite_http[] =
+    "/plain /chunked /gzip /gzip-chunked /deflate /big /binary /utf8 /lf /interim /close /redirect/3 "
+    "/redirect-rel/a/b /notfound /empty /loop /truncated /badchunk /badlength /dot/../plain?x=1 ";
+static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http ";
+
+static void run_list(const char* base, const char* list) {
+    char path[96];
+    const char* p = list;
+    while (*p) {
+        size_t n = 0;
+        while (*p && *p != ' ' && n + 1 < sizeof(path)) {
+            path[n++] = *p++;
+        }
+        path[n] = 0;
+        while (*p == ' ') {
+            p++;
+        }
+        if (n) {
+            char url[160];
+            join(url, sizeof(url), base, path, NULL, NULL);
+            run(url, false);
+        }
+    }
+}
+
+__attribute__((section(".text.start"))) void _start(void) {
+    char args[400];
+    if (gt_env_get("BROWSER_ARGS", args, sizeof(args)) < 0) {
+        args[0] = 0;
+    }
+    char reply[64];
+    if (send("state", reply, sizeof(reply)) < 0) {
+        gt_spawn_app(APP_BROWSER);
+    }
+    if (!browser_ready()) {
+        gt_debug_print("browser: the app didn't start", 0);
+        gt_syscall(12, 0, 0, 0);
+    }
+    if (starts_with(args, "suite")) {
+        send("testroots", reply, sizeof(reply));
+        run_list("http://10.0.2.2:8100", suite_http);
+        run_list("https://10.0.2.2:8443", suite_https);
+        run("http://10.0.2.2:8100/stall", true);     // Stop in the middle of a response
+        run("http://10.0.2.2:8199/", false);         // nothing listens: refused
+        run("http://no-such-host.invalid/", false);  // NXDOMAIN
+        run("https://10.0.2.2:8444/plain", false);   // expired certificate
+        run("ftp://10.0.2.2/", false);               // not ours
+    } else {
+        char* p = args;
+        while (*p) {
+            while (*p == ' ') {
+                p++;
+            }
+            char* start = p;
+            while (*p && *p != ' ') {
+                p++;
+            }
+            if (*p) {
+                *p++ = 0;
+            }
+            if (*start) {
+                run(start, false);
+            }
+        }
+    }
+    gt_debug_print("browser: finished", 0);
+    gt_syscall(12, 0, 0, 0);
+}

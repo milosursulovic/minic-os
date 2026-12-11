@@ -63,7 +63,7 @@ DEPFLAGS = -MMD -MP -MT $@ -MF $(basename $@).d
 ASM_SRCS := kernel/boot/boot.s kernel/isr/interrupts.s kernel/sched/switch.s kernel/syscall/usermode.s kernel/sched/fork_enter_ring3.s kernel/smp/ap_trampoline.s
 ASM_OBJS := $(addprefix $(BUILD_DIR)/,$(ASM_SRCS:.s=.o))
 
-C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/demo/net_test/*' -not -path './proc/demo/gfx_test/*' -not -path './proc/demo/app_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
+C_SRCS := $(patsubst ./%,%,$(shell find . -name '*.c' -not -path './proc/demo/ring3prog/*' -not -path './proc/demo/init/init.c' -not -path './proc/demo/hello_service/hello_service.c' -not -path './proc/demo/ustack_test/ustack_test.c' -not -path './proc/demo/fpu_test/*' -not -path './proc/demo/rng_test/*' -not -path './proc/demo/wp_test/*' -not -path './proc/demo/crypto_test/*' -not -path './proc/demo/tls_test/*' -not -path './proc/demo/net_test/*' -not -path './proc/demo/gfx_test/*' -not -path './proc/demo/app_test/*' -not -path './proc/demo/browser_test/*' -not -path './proc/lib/*' -not -path './proc/services/*' -not -path './proc/apps/*' -not -path './proc/packages/*' -not -path './proc/runtime/*' -not -path './.claude/*' -not -path './tools/*'))
 # Shared with ring3 (P8: one source, never a copy): the crypto and TLS
 # libraries (kernel/net/tls/ktls.c's https), inflate, PNG, TrueType and HTTP (kernel/net/http)
 # (kernel/gfx/png, kernel/gfx/ttf), built a second time through the kernel pipeline - at -O2, since
@@ -229,7 +229,7 @@ $(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
 INFLATE_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/inflate/inflate.o $(BUILD_DIR)/user/proc/lib/inflate/gzip.o
 PNG_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/png/png_core.o $(INFLATE_LIB_OBJS)
 TTF_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/ttf/ttf.o
-USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test net_test gfx_test app_test
+USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test net_test gfx_test app_test browser_test
 
 # The userland crypto library: proc/lib/crypto/ plus the two kernel
 # sources it shares (portable, also built into the host tools).
@@ -266,7 +266,11 @@ USER_DEMO_BLOBS := $(foreach d,$(USER_DEMO_NAMES),$(BUILD_DIR)/proc/demo/$(d)/$(
 # gui_app_bounds(), desktop_shell.c's MENU dropdown).
 image_viewer_EXTRA_OBJS := $(PNG_LIB_OBJS)
 archive_EXTRA_OBJS := $(INFLATE_LIB_OBJS)
-APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software media_player
+# The browser (proc/apps/browser/): HTTP/HTTPS through proc/lib/http and
+# proc/lib/tls, gzip/deflate through proc/lib/inflate.
+HTTP_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/http/http.o $(BUILD_DIR)/user/proc/lib/http/url.o
+browser_EXTRA_OBJS := $(HTTP_LIB_OBJS) $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS) $(INFLATE_LIB_OBJS)
+APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software media_player browser
 
 define APP_RULES
 $(1)_APP_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/$(1)/*.c)) $$($(1)_EXTRA_OBJS)

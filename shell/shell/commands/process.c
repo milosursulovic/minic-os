@@ -32,6 +32,8 @@ extern uint8_t g_net_test_prog_start;
 extern uint8_t g_net_test_prog_end;
 extern uint8_t g_gfx_test_prog_start;
 extern uint8_t g_gfx_test_prog_end;
+extern uint8_t g_browser_test_prog_start;
+extern uint8_t g_browser_test_prog_end;
 extern uint8_t g_app_test_prog_start;
 extern uint8_t g_app_test_prog_end;
 extern uint8_t g_wp_test_prog_start;
@@ -352,6 +354,13 @@ void cmd_nettest(const char* args) {
 // keep running afterwards, like any app opened from the File Manager).
 void cmd_apptest(void) {
     run_test_program_for(&g_app_test_prog_start, &g_app_test_prog_end, "apptest", "APP_MODE", "", NULL, 6000);
+}
+
+// The browser driven over its port through a list of loads (the browser
+// keeps running afterwards).
+void cmd_browsertest(const char* args) {
+    run_test_program_for(&g_browser_test_prog_start, &g_browser_test_prog_end, "browsertest", "BROWSER_ARGS", args,
+                         NULL, 120000);
 }
 
 void cmd_gfxtest_ring3(void) {

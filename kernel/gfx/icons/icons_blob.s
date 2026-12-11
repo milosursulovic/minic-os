@@ -133,3 +133,8 @@ g_icon_player_end:
 g_icon_audio_start:
 .incbin "../../../assets/icons/audio.png"
 g_icon_audio_end:
+.global g_icon_browser_start
+.global g_icon_browser_end
+g_icon_browser_start:
+.incbin "../../../assets/icons/browser.png"
+g_icon_browser_end:

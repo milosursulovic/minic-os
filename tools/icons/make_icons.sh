@@ -40,6 +40,7 @@ archive:apps/ark
 software:apps/system-software-install
 player:apps/audio-player
 audio:mimetypes/audio-x-generic
+browser:apps/web-browser
 "
 
 for entry in $ICONS; do
