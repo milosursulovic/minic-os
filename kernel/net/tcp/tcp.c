@@ -50,6 +50,7 @@
 #define PMTU_MIN_V4 576           // smaller reports are ignored: no forging a 68-byte MTU
 #define PMTU_MIN_V6 1280          // the IPv6 minimum link MTU
 #define FIN_WAIT_2_TICKS 6000     // an orphan whose peer never closes
+#define ORPHAN_TICKS 6000         // any closed-by-us connection still unfinished after 60 s is reset
 
 #define OOO_RANGES 8
 #define LISTEN_BACKLOG 8
@@ -133,6 +134,7 @@ typedef struct {
     uint32_t last_adv_wnd;
 
     uint64_t state_deadline;  // TIME_WAIT / FIN_WAIT_2 end
+    uint64_t orphan_deadline; // closed by its owner: reset if still not finished by then (0 = owned)
 
     // Keepalive (RFC 1122 4.2.3.6): off unless the owner turns it on.
     uint64_t keepalive_idle;  // ticks of silence before probing; 0 = off
@@ -1416,6 +1418,12 @@ void tcp_after_poll(void) {
             }
             continue;
         }
+        if (!t->owned && t->orphan_deadline != 0 && now >= t->orphan_deadline && t->state != TCP_STATE_TIME_WAIT) {
+            g_tcp_stats.orphans_reset++;
+            send_reset(t);
+            free_tcb(t);
+            continue;
+        }
         if (t->rto_deadline != 0 && now >= t->rto_deadline) {
             on_rto(t);
             continue;
@@ -1593,6 +1601,10 @@ static void close_locked(int conn) {
         t->state = TCP_STATE_LAST_ACK;
         t->fin_queued = true;
     }
+    // Nobody waits on it any more: a peer that never opens its window
+    // (zero-window probes don't count as retries) or never ACKs our FIN
+    // must not hold the slot forever - 48 such peers would block all TCP.
+    t->orphan_deadline = g_tick_count + ORPHAN_TICKS;
     output(t);
 }
 

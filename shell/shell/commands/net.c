@@ -115,6 +115,7 @@ void cmd_tcpstat(void) {
     print_field(" keepalive_probes=0x", g_tcp_stats.keepalive_probes);
     print_field(" keepalive_timeouts=0x", g_tcp_stats.keepalive_timeouts);
     print_field(" time_wait_reused=0x", g_tcp_stats.time_wait_reused);
+    print_field(" orphans_reset=0x", g_tcp_stats.orphans_reset);
     print_both("\n");
 }
 

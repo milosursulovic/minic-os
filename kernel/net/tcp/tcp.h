@@ -105,6 +105,7 @@ typedef struct {
     uint64_t keepalive_probes;
     uint64_t keepalive_timeouts;
     uint64_t time_wait_reused; // TIME_WAIT slots taken for a new connection
+    uint64_t orphans_reset;    // closed connections the peer never let finish in 60 s
 } tcp_stats_t;
 
 extern tcp_stats_t g_tcp_stats;

@@ -1133,6 +1133,38 @@ static void test_tiny_mss(void) {
     tcp_abort(c);
 }
 
+// A peer that closes its window and never opens it again: a connection
+// we closed with data still queued only sends zero-window probes (never
+// a failure), so without a limit the slot was held forever.
+static void test_zero_window_orphan(void) {
+    static const uint8_t mss_only[4] = {2, 4, 0x05, 0xB4};
+    uint8_t f[256];
+    learn_gateway();
+    uint32_t iss;
+    uint16_t port;
+    uint32_t peer = 60000;
+    int c = handshake(mss_only, 4, peer, &iss, &port);
+    inject(f, tcp_full(f, port, peer + 1, iss + 1, 0x10, 0, NULL, 0, NULL, 0));  // window 0
+    drain();
+    static uint8_t data[3000];
+    memset(data, 'w', sizeof(data));
+    tcp_send(c, data, sizeof(data));
+    tcp_close(c);
+    uint64_t resets = g_tcp_stats.orphans_reset;
+    tcp_info info;
+    bool alive_at_59 = false;
+    for (int s = 1; s <= 61; s++) {
+        g_tick_count += 100;
+        net_poll();
+        if (s == 59) {
+            alive_at_59 = tcp_connection_info(c, &info) && info.state == TCP_STATE_FIN_WAIT_1;
+        }
+    }
+    check("zero-window orphan: still trying at 59 s", alive_at_59);
+    check("zero-window orphan: reset and freed after 60 s",
+          !tcp_connection_info(c, &info) && g_tcp_stats.orphans_reset == resets + 1);
+}
+
 int main(void) {
     ensure_ip_configured();
     ipv6_init_link_local();
@@ -1145,6 +1177,7 @@ int main(void) {
     test_tiny_mss();
     test_keepalive();
     test_time_wait();
+    test_zero_window_orphan();
     test_ipv6_extensions();
     printf("failures: %d\n", g_failures);
     return g_failures != 0;
