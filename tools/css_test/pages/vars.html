@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+:root { --main: rgb(10, 20, 30); --gap: 8px; --size: 2; --empty: ; --list: 1px 2px 3px 4px; --font: italic bold 20px/1.5 serif; }
+p { color: var(--main); margin-top: var(--gap); }
+.fallback { color: var(--missing, rgb(1, 2, 3)); }
+.nested-fb { color: var(--missing, var(--also-missing, rgb(4, 5, 6))); }
+.invalid { color: var(--gap); }
+.calc { padding-left: calc(var(--gap) * var(--size)); }
+.short { margin: var(--list); }
+.fontv { font: var(--font); }
+.cycle { --a: var(--b); --b: var(--a); color: var(--a, rgb(7, 8, 9)); }
+.self { --s: var(--s) 1px; margin-left: var(--s, 6px); }
+.local { --main: rgb(100, 0, 0); }
+.local p { border-top-style: solid; border-top-color: var(--main); }
+.inh { --gap: 20px; }
+.uses-empty { margin-bottom: var(--empty) 5px; }
+.case { --Case: 3px; padding-top: var(--Case); padding-bottom: var(--case, 9px); }
+@property --reg { syntax: "<length>"; inherits: false; initial-value: 13px; }
+.reg { --reg: 4px; }
+.reg p { padding-right: var(--reg); }
+@property --reginh { syntax: "*"; inherits: true; }
+.wide { --gap: initial; margin-top: var(--gap, 17px); }
+.wide2 { --gap: inherit; }
+.deep { --x1: var(--x0) var(--x0); --x2: var(--x1) var(--x1); --x0: 1px; }
+.deep p { word-spacing: var(--x0); }
+.inherit-kw { margin-left: var(--k, inherit); }
+.important { --imp: 1px !important; --imp: 2px; padding-left: var(--imp); }
+</style>
+</head>
+<body>
+<p>main</p><p class="fallback">fb</p><p class="nested-fb">nfb</p><p class="invalid">invalid</p>
+<p class="calc">calc</p><p class="short">short</p><p class="fontv">font</p><p class="cycle">cycle</p>
+<p class="self">self</p><div class="local"><p>local</p></div><div class="inh"><p>inh</p></div>
+<p class="uses-empty">empty</p><p class="case">case</p>
+<div class="reg"><p>reg</p></div><p class="wide">wide</p><div class="inh"><p class="wide2">wide2</p></div>
+<div class="deep"><p>deep</p></div><div style="margin-left: 3px"><p class="inherit-kw">kw</p></div>
+<p class="important">important</p>
+<p style="--inline: rgb(11, 12, 13); color: var(--inline)">inline var</p>
+</body>
+</html>

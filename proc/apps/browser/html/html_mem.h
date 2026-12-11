@@ -23,6 +23,7 @@ typedef struct {
     uint8_t* p;
     uint32_t len;
     uint32_t cap;
+    bool failed;  // sticky: some append ran out of memory (and was dropped)
 } hbuf;
 
 bool hbuf_reserve(hbuf* b, uint32_t extra);
@@ -40,7 +41,8 @@ void hbuf_free(hbuf* b);
 #define HBUF_PTRS(b, type) ((type*) (b)->p)
 #define HBUF_PTR_LEN(b) ((b)->len / sizeof(void*))
 
-// Bump allocation in chunks; arena_free() returns every chunk.
+// Bump allocation in chunks that grow with the arena (log-many chunks);
+// arena_free() returns every chunk.
 typedef struct arena_chunk arena_chunk;
 typedef struct {
     arena_chunk* chunks;

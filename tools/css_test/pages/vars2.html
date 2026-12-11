@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html><head><title>vars2</title>
+<style>
+@property --ni { syntax: "<length>"; inherits: false; initial-value: 7px; }
+@property --ii { syntax: "<length>"; inherits: true; initial-value: 9px; }
+:root { --a: 1px; --b: var(--a); --c: 3px; --ni: 30px; --ii: 40px; }
+/* every element sets the same values (one shared map) and some with var() */
+* { --tw-x: 0; --tw-ring: var(--c); }
+p { margin-left: var(--tw-ring); padding-left: var(--b); }
+/* non-inheriting registered: declared on an ancestor, read below */
+.ni { --ni: 50px; --own: 2px; }
+.ni p { margin-top: var(--ni); margin-bottom: var(--ii); }
+.ni > div > p { padding-top: var(--own); }
+/* inherit / initial / unset on customs over a shared base */
+.kw { --c: 11px; }
+.kw .i { --c: inherit; margin-right: var(--c); }
+.kw .n { --c: initial; margin-right: var(--c, 13px); }
+.kw .u { --ni: unset; --ii: unset; padding-right: var(--ni); padding-bottom: var(--ii); }
+/* a cycle among own entries, the base untouched */
+.cyc { --c: var(--d); --d: var(--c); border-left: var(--c, 4px) solid; border-right: var(--a) solid; }
+/* a chain past the own-entry limit (flattening) */
+.l0 { --v0: 1px; }
+.l1 { --v1: 2px; }
+.l2 { --v2: 3px; }
+.l3 { --v3: 4px; }
+.l4 { --v4: 5px; }
+.l5 { --v5: 6px; }
+.l6 { --v6: 7px; }
+.l7 { --v7: 8px; }
+.l8 { --v8: 9px; }
+.l9 { --v9: 10px; }
+.l10 { --v10: 11px; }
+.l11 { --v11: 12px; }
+.l12 { --v12: 13px; }
+.l13 { --v13: 14px; }
+.l14 { --v14: 15px; }
+.l15 { --v15: 16px; }
+.l16 { --v16: 17px; }
+.l17 { --v17: 18px; }
+.l18 { --v18: 19px; }
+.l19 { --v19: 20px; }
+.l20 { --v20: 21px; }
+.l21 { --v21: 22px; }
+.l22 { --v22: 23px; }
+.l23 { --v23: 24px; }
+.l24 { --v24: 25px; }
+.l25 { --v25: 26px; }
+.l26 { --v26: 27px; }
+.l27 { --v27: 28px; }
+.l28 { --v28: 29px; }
+.l29 { --v29: 30px; }
+.l30 { --v30: 31px; }
+.l31 { --v31: 32px; }
+.l32 { --v32: 33px; }
+.l33 { --v33: 34px; }
+.l34 { --v34: 35px; }
+.l35 { --v35: 36px; }
+.l36 { --v36: 37px; }
+.l37 { --v37: 38px; }
+.l38 { --v38: 39px; }
+.l39 { --v39: 40px; }
+.l40 { --v40: 41px; }
+.l41 { --v41: 42px; }
+.l42 { --v42: 43px; }
+.l43 { --v43: 44px; }
+.l44 { --v44: 45px; }
+.l45 { --v45: 46px; }
+.l46 { --v46: 47px; }
+.l47 { --v47: 48px; }
+.l48 { --v48: 49px; }
+.l49 { --v49: 50px; }
+.l50 { --v50: 51px; }
+.l51 { --v51: 52px; }
+.l52 { --v52: 53px; }
+.l53 { --v53: 54px; }
+.l54 { --v54: 55px; }
+.l55 { --v55: 56px; }
+.l56 { --v56: 57px; }
+.l57 { --v57: 58px; }
+.l58 { --v58: 59px; }
+.l59 { --v59: 60px; }
+.l60 { --v60: 61px; }
+.l61 { --v61: 62px; }
+.l62 { --v62: 63px; }
+.l63 { --v63: 64px; }
+.l64 { --v64: 65px; }
+.l65 { --v65: 66px; }
+.l66 { --v66: 67px; }
+.l67 { --v67: 68px; }
+.l68 { --v68: 69px; }
+.l69 { --v69: 70px; }
+.l70 { --v70: 71px; }
+.l71 { --v71: 72px; }
+.l72 { --v72: 73px; }
+.l73 { --v73: 74px; }
+.l74 { --v74: 75px; }
+.l75 { --v75: 76px; }
+.l76 { --v76: 77px; }
+.l77 { --v77: 78px; }
+.l78 { --v78: 79px; }
+.l79 { --v79: 80px; }
+.end { margin-left: var(--v0); margin-right: var(--v40); margin-top: var(--v79); padding-left: var(--a);
+       padding-right: var(--tw-ring); border-top: var(--ni) solid; }
+</style></head>
+<body>
+<p>root</p>
+<div class="ni"><p>a</p><div><p>b</p></div></div>
+<div class="kw"><p class="i">i</p><p class="n">n</p><p class="u">u</p></div>
+<p class="cyc">cyc</p>
+<div class="l0"><div class="l1"><div class="l2"><div class="l3"><div class="l4"><div class="l5"><div class="l6"><div class="l7"><div class="l8"><div class="l9"><div class="l10"><div class="l11"><div class="l12"><div class="l13"><div class="l14"><div class="l15"><div class="l16"><div class="l17"><div class="l18"><div class="l19"><div class="l20"><div class="l21"><div class="l22"><div class="l23"><div class="l24"><div class="l25"><div class="l26"><div class="l27"><div class="l28"><div class="l29"><div class="l30"><div class="l31"><div class="l32"><div class="l33"><div class="l34"><div class="l35"><div class="l36"><div class="l37"><div class="l38"><div class="l39"><div class="l40"><div class="l41"><div class="l42"><div class="l43"><div class="l44"><div class="l45"><div class="l46"><div class="l47"><div class="l48"><div class="l49"><div class="l50"><div class="l51"><div class="l52"><div class="l53"><div class="l54"><div class="l55"><div class="l56"><div class="l57"><div class="l58"><div class="l59"><div class="l60"><div class="l61"><div class="l62"><div class="l63"><div class="l64"><div class="l65"><div class="l66"><div class="l67"><div class="l68"><div class="l69"><div class="l70"><div class="l71"><div class="l72"><div class="l73"><div class="l74"><div class="l75"><div class="l76"><div class="l77"><div class="l78"><div class="l79"><p class="end">end</p></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div>
+</body></html>

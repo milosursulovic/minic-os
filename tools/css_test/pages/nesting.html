@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+.card {
+  color: rgb(1, 1, 1);
+  .title { font-weight: 700; color: rgb(2, 2, 2); }
+  & .body { padding-left: 3px; }
+  > p { margin-top: 4px; }
+  &.active { border-top-style: solid; }
+  &:hover { color: red; }
+  .wrap & { margin-left: 5px; }
+  + .card { margin-top: 6px; }
+  padding-top: 7px;
+  @media (min-width: 1px) { padding-bottom: 8px; .deep { color: rgb(9, 9, 9); } }
+  & & { padding-right: 10px; }
+  :is(h2, h3) { text-transform: uppercase; }
+}
+#id, .cls {
+  span { color: rgb(11, 11, 11); }
+}
+ul { li { & + li { margin-top: 12px; } } }
+.a { .b { .c { color: rgb(13, 13, 13); } } }
+.weird { color: rgb(14, 14, 14); bogus: 1; .x { color: rgb(15, 15, 15) } }
+</style>
+</head>
+<body>
+<div class="card active"><h2 class="title">title</h2><div class="body">body<p>deep p</p><span class="deep">deep</span></div><p>direct</p>
+  <div class="card">inner card</div></div>
+<div class="card">second</div>
+<div class="wrap"><div class="card">wrapped</div></div>
+<div id="id"><span>id span</span></div><div class="cls"><span>cls span</span></div>
+<ul><li>one</li><li>two</li><li>three</li></ul>
+<div class="a"><div class="b"><div class="c">abc</div></div></div>
+<div class="weird">weird<p class="x">x</p></div>
+</body>
+</html>

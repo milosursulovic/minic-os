@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+@media screen { .s { margin-top: 1px; } }
+@media print { .s { margin-top: 2px; } }
+@media all and (min-width: 500px) { .w { margin-left: 3px; } }
+@media (max-width: 500px) { .w { margin-left: 4px; } }
+@media (width >= 600px) and (height > 300px) { .r { padding-left: 5px; } }
+@media (400px < width < 700px) { .r2 { padding-left: 6px; } }
+@media not print { .n { padding-right: 7px; } }
+@media not all and (monochrome) { .n2 { padding-right: 8px; } }
+@media (orientation: landscape) { .o { padding-top: 9px; } }
+@media (orientation: portrait) { .o { padding-top: 10px; } }
+@media (prefers-color-scheme: dark) { .pc { color: white; } }
+@media (prefers-color-scheme: light) { .pc { color: rgb(1, 1, 1); } }
+@media (hover: hover) and (pointer: fine) { .h { padding-bottom: 11px; } }
+@media (min-resolution: 2dppx) { .res { padding-bottom: 12px; } }
+@media (aspect-ratio > 1/1) { .ar { border-top-style: solid; } }
+@media (color) { .c { border-left-style: solid; } }
+@media (unknown-feature: 1) { .u { color: red; } }
+@media screen, print { .l { margin-right: 13px; } }
+@media only screen and (min-width: 100px) { .on { margin-bottom: 14px; } }
+@media (min-width: 30em) { .em { padding-left: 15px; } }
+@media ((min-width: 100px) or (max-width: 10px)) and (not (grid)) { .x { padding-left: 16px; } }
+@media garbage!! { .g { color: red; } }
+@media screen and (max-width: 100px), (min-width: 200px) { .comma { padding-left: 17px; } }
+@supports (display: flex) { .sup { margin-top: 18px; } }
+@supports (display: nonsense) { .sup2 { color: red; } }
+@supports not (display: nonsense) { .sup3 { margin-top: 19px; } }
+@supports (color: red) and (margin: 0) { .sup4 { margin-top: 20px; } }
+@supports (nonsense-prop: 1) or (margin: 1px) { .sup5 { margin-top: 21px; } }
+@supports selector(:has(a)) { .sup6 { margin-top: 22px; } }
+@supports selector(:nonsense) { .sup7 { color: red; } }
+@supports (--custom: anything) { .sup8 { margin-top: 23px; } }
+@media screen { @media (min-width: 1px) { .nest { margin-top: 24px; } } }
+</style>
+<style media="print">.ma { color: red; }</style>
+<style media="screen and (min-width: 100px)">.mb { margin-top: 25px; }</style>
+<style media="(max-width: 10px)">.mc { color: red; }</style>
+<style type="text/plain">.td { color: red; }</style>
+</head>
+<body>
+<p class="s">s</p><p class="w">w</p><p class="r">r</p><p class="r2">r2</p><p class="n">n</p><p class="n2">n2</p>
+<p class="o">o</p><p class="pc">pc</p><p class="h">h</p><p class="res">res</p><p class="ar">ar</p><p class="c">c</p>
+<p class="u">u</p><p class="l">l</p><p class="on">on</p><p class="em">em</p><p class="x">x</p><p class="g">g</p>
+<p class="comma">comma</p>
+<p class="sup">sup</p><p class="sup2">sup2</p><p class="sup3">sup3</p><p class="sup4">sup4</p><p class="sup5">sup5</p>
+<p class="sup6">sup6</p><p class="sup7">sup7</p><p class="sup8">sup8</p><p class="nest">nest</p>
+<p class="ma">ma</p><p class="mb">mb</p><p class="mc">mc</p><p class="td">td</p>
+</body>
+</html>

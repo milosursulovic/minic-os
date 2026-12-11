@@ -23,6 +23,7 @@ bool hbuf_reserve(hbuf* b, uint32_t extra) {
         return true;
     }
     if (need > 0x7FFFFFFFu) {
+        b->failed = true;
         return false;
     }
     uint64_t cap = b->cap ? b->cap : 4096;
@@ -31,6 +32,7 @@ bool hbuf_reserve(hbuf* b, uint32_t extra) {
     }
     uint8_t* p = (uint8_t*) html_pages_alloc(cap);
     if (p == NULL) {
+        b->failed = true;
         return false;
     }
     if (b->p != NULL) {
@@ -101,6 +103,7 @@ void hbuf_free(hbuf* b) {
     b->p = NULL;
     b->len = 0;
     b->cap = 0;
+    b->failed = false;
 }
 
 // ---- arena ----
@@ -119,7 +122,13 @@ void* arena_alloc(arena* a, uint64_t size) {
         size = 8;
     }
     if (size > a->left) {
+        // Each chunk at least half of what the arena holds: the number of
+        // chunks (one mapping each in the browser, of 256 per process)
+        // grows with the log of the size, at most a third left unused.
         uint64_t chunk = ARENA_CHUNK_MIN;
+        while (chunk < a->total / 2) {
+            chunk *= 2;
+        }
         while (chunk - ARENA_HEADER < size) {
             chunk *= 2;
         }

@@ -1,0 +1,4321 @@
+viewport 784 505
+0 html display: block
+0 html position: static
+0 html float: none
+0 html clear: none
+0 html visibility: visible
+0 html margin-top: 0px
+0 html margin-right: 0px
+0 html margin-bottom: 0px
+0 html margin-left: 0px
+0 html padding-top: 0px
+0 html padding-right: 0px
+0 html padding-bottom: 0px
+0 html padding-left: 0px
+0 html border-top-width: 0px
+0 html border-right-width: 0px
+0 html border-bottom-width: 0px
+0 html border-left-width: 0px
+0 html border-top-style: none
+0 html border-right-style: none
+0 html border-bottom-style: none
+0 html border-left-style: none
+0 html border-top-color: rgb(0, 0, 0)
+0 html border-right-color: rgb(0, 0, 0)
+0 html border-bottom-color: rgb(0, 0, 0)
+0 html border-left-color: rgb(0, 0, 0)
+0 html box-sizing: content-box
+0 html overflow-x: visible
+0 html overflow-y: visible
+0 html z-index: auto
+0 html cursor: auto
+0 html direction: ltr
+0 html unicode-bidi: normal
+0 html color: rgb(0, 0, 0)
+0 html background-color: rgba(0, 0, 0, 0)
+0 html font-family: "Times New Roman"
+0 html font-size: 16px
+0 html font-style: normal
+0 html font-weight: 400
+0 html line-height: normal
+0 html text-align: start
+0 html text-decoration-line: none
+0 html text-decoration-style: solid
+0 html text-decoration-color: rgb(0, 0, 0)
+0 html text-transform: none
+0 html text-indent: 0px
+0 html text-overflow: clip
+0 html white-space: normal
+0 html word-break: normal
+0 html overflow-wrap: normal
+0 html vertical-align: baseline
+0 html letter-spacing: normal
+0 html word-spacing: 0px
+0 html opacity: 1
+0 html content: normal
+0 html list-style-type: disc
+0 html list-style-position: outside
+0 html border-collapse: separate
+0 html border-spacing: 0px
+0 html caption-side: top
+0 html table-layout: auto
+0 html empty-cells: show
+0 html outline-width: 3px
+0 html outline-style: none
+0 html outline-color: rgb(0, 0, 0)
+0 html flex-direction: row
+0 html flex-wrap: nowrap
+0 html justify-content: normal
+0 html align-items: normal
+0 html align-self: auto
+0 html align-content: normal
+0 html flex-grow: 0
+0 html flex-shrink: 1
+0 html flex-basis: auto
+0 html order: 0
+0 html row-gap: normal
+0 html column-gap: normal
+0 html min-width: 0px
+0 html min-height: 0px
+0 html max-width: none
+0 html max-height: none
+1 head display: none
+1 head position: static
+1 head float: none
+1 head clear: none
+1 head visibility: visible
+1 head margin-top: 0px
+1 head margin-right: 0px
+1 head margin-bottom: 0px
+1 head margin-left: 0px
+1 head padding-top: 0px
+1 head padding-right: 0px
+1 head padding-bottom: 0px
+1 head padding-left: 0px
+1 head border-top-width: 0px
+1 head border-right-width: 0px
+1 head border-bottom-width: 0px
+1 head border-left-width: 0px
+1 head border-top-style: none
+1 head border-right-style: none
+1 head border-bottom-style: none
+1 head border-left-style: none
+1 head border-top-color: rgb(0, 0, 0)
+1 head border-right-color: rgb(0, 0, 0)
+1 head border-bottom-color: rgb(0, 0, 0)
+1 head border-left-color: rgb(0, 0, 0)
+1 head box-sizing: content-box
+1 head overflow-x: visible
+1 head overflow-y: visible
+1 head z-index: auto
+1 head cursor: auto
+1 head direction: ltr
+1 head unicode-bidi: normal
+1 head color: rgb(0, 0, 0)
+1 head background-color: rgba(0, 0, 0, 0)
+1 head font-family: "Times New Roman"
+1 head font-size: 16px
+1 head font-style: normal
+1 head font-weight: 400
+1 head line-height: normal
+1 head text-align: start
+1 head text-decoration-line: none
+1 head text-decoration-style: solid
+1 head text-decoration-color: rgb(0, 0, 0)
+1 head text-transform: none
+1 head text-indent: 0px
+1 head text-overflow: clip
+1 head white-space: normal
+1 head word-break: normal
+1 head overflow-wrap: normal
+1 head vertical-align: baseline
+1 head letter-spacing: normal
+1 head word-spacing: 0px
+1 head opacity: 1
+1 head content: normal
+1 head list-style-type: disc
+1 head list-style-position: outside
+1 head border-collapse: separate
+1 head border-spacing: 0px
+1 head caption-side: top
+1 head table-layout: auto
+1 head empty-cells: show
+1 head outline-width: 3px
+1 head outline-style: none
+1 head outline-color: rgb(0, 0, 0)
+1 head flex-direction: row
+1 head flex-wrap: nowrap
+1 head justify-content: normal
+1 head align-items: normal
+1 head align-self: auto
+1 head align-content: normal
+1 head flex-grow: 0
+1 head flex-shrink: 1
+1 head flex-basis: auto
+1 head order: 0
+1 head row-gap: normal
+1 head column-gap: normal
+1 head min-width: 0px
+1 head min-height: 0px
+1 head max-width: none
+1 head max-height: none
+2 style display: none
+2 style position: static
+2 style float: none
+2 style clear: none
+2 style visibility: visible
+2 style margin-top: 0px
+2 style margin-right: 0px
+2 style margin-bottom: 0px
+2 style margin-left: 0px
+2 style padding-top: 0px
+2 style padding-right: 0px
+2 style padding-bottom: 0px
+2 style padding-left: 0px
+2 style border-top-width: 0px
+2 style border-right-width: 0px
+2 style border-bottom-width: 0px
+2 style border-left-width: 0px
+2 style border-top-style: none
+2 style border-right-style: none
+2 style border-bottom-style: none
+2 style border-left-style: none
+2 style border-top-color: rgb(0, 0, 0)
+2 style border-right-color: rgb(0, 0, 0)
+2 style border-bottom-color: rgb(0, 0, 0)
+2 style border-left-color: rgb(0, 0, 0)
+2 style box-sizing: content-box
+2 style overflow-x: visible
+2 style overflow-y: visible
+2 style z-index: auto
+2 style cursor: auto
+2 style direction: ltr
+2 style unicode-bidi: normal
+2 style color: rgb(0, 0, 0)
+2 style background-color: rgba(0, 0, 0, 0)
+2 style font-family: "Times New Roman"
+2 style font-size: 16px
+2 style font-style: normal
+2 style font-weight: 400
+2 style line-height: normal
+2 style text-align: start
+2 style text-decoration-line: none
+2 style text-decoration-style: solid
+2 style text-decoration-color: rgb(0, 0, 0)
+2 style text-transform: none
+2 style text-indent: 0px
+2 style text-overflow: clip
+2 style white-space: normal
+2 style word-break: normal
+2 style overflow-wrap: normal
+2 style vertical-align: baseline
+2 style letter-spacing: normal
+2 style word-spacing: 0px
+2 style opacity: 1
+2 style content: normal
+2 style list-style-type: disc
+2 style list-style-position: outside
+2 style border-collapse: separate
+2 style border-spacing: 0px
+2 style caption-side: top
+2 style table-layout: auto
+2 style empty-cells: show
+2 style outline-width: 3px
+2 style outline-style: none
+2 style outline-color: rgb(0, 0, 0)
+2 style flex-direction: row
+2 style flex-wrap: nowrap
+2 style justify-content: normal
+2 style align-items: normal
+2 style align-self: auto
+2 style align-content: normal
+2 style flex-grow: 0
+2 style flex-shrink: 1
+2 style flex-basis: auto
+2 style order: 0
+2 style row-gap: normal
+2 style column-gap: normal
+2 style min-width: 0px
+2 style min-height: 0px
+2 style max-width: none
+2 style max-height: none
+3 body display: block
+3 body position: static
+3 body float: none
+3 body clear: none
+3 body visibility: visible
+3 body margin-top: 8px
+3 body margin-right: 8px
+3 body margin-bottom: 8px
+3 body margin-left: 8px
+3 body padding-top: 0px
+3 body padding-right: 0px
+3 body padding-bottom: 0px
+3 body padding-left: 0px
+3 body border-top-width: 0px
+3 body border-right-width: 0px
+3 body border-bottom-width: 0px
+3 body border-left-width: 0px
+3 body border-top-style: none
+3 body border-right-style: none
+3 body border-bottom-style: none
+3 body border-left-style: none
+3 body border-top-color: rgb(0, 0, 0)
+3 body border-right-color: rgb(0, 0, 0)
+3 body border-bottom-color: rgb(0, 0, 0)
+3 body border-left-color: rgb(0, 0, 0)
+3 body box-sizing: content-box
+3 body overflow-x: visible
+3 body overflow-y: visible
+3 body z-index: auto
+3 body cursor: auto
+3 body direction: ltr
+3 body unicode-bidi: normal
+3 body color: rgb(0, 0, 0)
+3 body background-color: rgba(0, 0, 0, 0)
+3 body font-family: "Times New Roman"
+3 body font-size: 16px
+3 body font-style: normal
+3 body font-weight: 400
+3 body line-height: normal
+3 body text-align: start
+3 body text-decoration-line: none
+3 body text-decoration-style: solid
+3 body text-decoration-color: rgb(0, 0, 0)
+3 body text-transform: none
+3 body text-indent: 0px
+3 body text-overflow: clip
+3 body white-space: normal
+3 body word-break: normal
+3 body overflow-wrap: normal
+3 body vertical-align: baseline
+3 body letter-spacing: normal
+3 body word-spacing: 0px
+3 body opacity: 1
+3 body content: normal
+3 body list-style-type: disc
+3 body list-style-position: outside
+3 body border-collapse: separate
+3 body border-spacing: 0px
+3 body caption-side: top
+3 body table-layout: auto
+3 body empty-cells: show
+3 body outline-width: 3px
+3 body outline-style: none
+3 body outline-color: rgb(0, 0, 0)
+3 body flex-direction: row
+3 body flex-wrap: nowrap
+3 body justify-content: normal
+3 body align-items: normal
+3 body align-self: auto
+3 body align-content: normal
+3 body flex-grow: 0
+3 body flex-shrink: 1
+3 body flex-basis: auto
+3 body order: 0
+3 body row-gap: normal
+3 body column-gap: normal
+3 body min-width: 0px
+3 body min-height: 0px
+3 body max-width: none
+3 body max-height: none
+4 span display: block
+4 span position: static
+4 span float: left
+4 span clear: none
+4 span visibility: visible
+4 span margin-top: 0px
+4 span margin-right: 0px
+4 span margin-bottom: 0px
+4 span margin-left: 0px
+4 span padding-top: 0px
+4 span padding-right: 0px
+4 span padding-bottom: 0px
+4 span padding-left: 0px
+4 span border-top-width: 0px
+4 span border-right-width: 0px
+4 span border-bottom-width: 0px
+4 span border-left-width: 0px
+4 span border-top-style: none
+4 span border-right-style: none
+4 span border-bottom-style: none
+4 span border-left-style: none
+4 span border-top-color: rgb(0, 0, 0)
+4 span border-right-color: rgb(0, 0, 0)
+4 span border-bottom-color: rgb(0, 0, 0)
+4 span border-left-color: rgb(0, 0, 0)
+4 span box-sizing: content-box
+4 span overflow-x: visible
+4 span overflow-y: visible
+4 span z-index: auto
+4 span cursor: auto
+4 span direction: ltr
+4 span unicode-bidi: normal
+4 span color: rgb(0, 0, 0)
+4 span background-color: rgba(0, 0, 0, 0)
+4 span font-family: "Times New Roman"
+4 span font-size: 16px
+4 span font-style: normal
+4 span font-weight: 400
+4 span line-height: normal
+4 span text-align: start
+4 span text-decoration-line: none
+4 span text-decoration-style: solid
+4 span text-decoration-color: rgb(0, 0, 0)
+4 span text-transform: none
+4 span text-indent: 0px
+4 span text-overflow: clip
+4 span white-space: normal
+4 span word-break: normal
+4 span overflow-wrap: normal
+4 span vertical-align: baseline
+4 span letter-spacing: normal
+4 span word-spacing: 0px
+4 span opacity: 1
+4 span content: normal
+4 span list-style-type: disc
+4 span list-style-position: outside
+4 span border-collapse: separate
+4 span border-spacing: 0px
+4 span caption-side: top
+4 span table-layout: auto
+4 span empty-cells: show
+4 span outline-width: 3px
+4 span outline-style: none
+4 span outline-color: rgb(0, 0, 0)
+4 span flex-direction: row
+4 span flex-wrap: nowrap
+4 span justify-content: normal
+4 span align-items: normal
+4 span align-self: auto
+4 span align-content: normal
+4 span flex-grow: 0
+4 span flex-shrink: 1
+4 span flex-basis: auto
+4 span order: 0
+4 span row-gap: normal
+4 span column-gap: normal
+4 span min-width: 0px
+4 span min-height: 0px
+4 span max-width: none
+4 span max-height: none
+5 span display: block
+5 span position: static
+5 span float: right
+5 span clear: none
+5 span visibility: visible
+5 span margin-top: 0px
+5 span margin-right: 0px
+5 span margin-bottom: 0px
+5 span margin-left: 0px
+5 span padding-top: 0px
+5 span padding-right: 0px
+5 span padding-bottom: 0px
+5 span padding-left: 0px
+5 span border-top-width: 0px
+5 span border-right-width: 0px
+5 span border-bottom-width: 0px
+5 span border-left-width: 0px
+5 span border-top-style: none
+5 span border-right-style: none
+5 span border-bottom-style: none
+5 span border-left-style: none
+5 span border-top-color: rgb(0, 0, 0)
+5 span border-right-color: rgb(0, 0, 0)
+5 span border-bottom-color: rgb(0, 0, 0)
+5 span border-left-color: rgb(0, 0, 0)
+5 span box-sizing: content-box
+5 span overflow-x: visible
+5 span overflow-y: visible
+5 span z-index: auto
+5 span cursor: auto
+5 span direction: ltr
+5 span unicode-bidi: normal
+5 span color: rgb(0, 0, 0)
+5 span background-color: rgba(0, 0, 0, 0)
+5 span font-family: "Times New Roman"
+5 span font-size: 16px
+5 span font-style: normal
+5 span font-weight: 400
+5 span line-height: normal
+5 span text-align: start
+5 span text-decoration-line: none
+5 span text-decoration-style: solid
+5 span text-decoration-color: rgb(0, 0, 0)
+5 span text-transform: none
+5 span text-indent: 0px
+5 span text-overflow: clip
+5 span white-space: normal
+5 span word-break: normal
+5 span overflow-wrap: normal
+5 span vertical-align: baseline
+5 span letter-spacing: normal
+5 span word-spacing: 0px
+5 span opacity: 1
+5 span content: normal
+5 span list-style-type: disc
+5 span list-style-position: outside
+5 span border-collapse: separate
+5 span border-spacing: 0px
+5 span caption-side: top
+5 span table-layout: auto
+5 span empty-cells: show
+5 span outline-width: 3px
+5 span outline-style: none
+5 span outline-color: rgb(0, 0, 0)
+5 span flex-direction: row
+5 span flex-wrap: nowrap
+5 span justify-content: normal
+5 span align-items: normal
+5 span align-self: auto
+5 span align-content: normal
+5 span flex-grow: 0
+5 span flex-shrink: 1
+5 span flex-basis: auto
+5 span order: 0
+5 span row-gap: normal
+5 span column-gap: normal
+5 span min-width: 0px
+5 span min-height: 0px
+5 span max-width: none
+5 span max-height: none
+6 span display: block
+6 span position: absolute
+6 span float: none
+6 span clear: none
+6 span visibility: visible
+6 span margin-top: 0px
+6 span margin-right: 0px
+6 span margin-bottom: 0px
+6 span margin-left: 0px
+6 span padding-top: 0px
+6 span padding-right: 0px
+6 span padding-bottom: 0px
+6 span padding-left: 0px
+6 span border-top-width: 0px
+6 span border-right-width: 0px
+6 span border-bottom-width: 0px
+6 span border-left-width: 0px
+6 span border-top-style: none
+6 span border-right-style: none
+6 span border-bottom-style: none
+6 span border-left-style: none
+6 span border-top-color: rgb(0, 0, 0)
+6 span border-right-color: rgb(0, 0, 0)
+6 span border-bottom-color: rgb(0, 0, 0)
+6 span border-left-color: rgb(0, 0, 0)
+6 span box-sizing: content-box
+6 span overflow-x: visible
+6 span overflow-y: visible
+6 span z-index: auto
+6 span cursor: auto
+6 span direction: ltr
+6 span unicode-bidi: normal
+6 span color: rgb(0, 0, 0)
+6 span background-color: rgba(0, 0, 0, 0)
+6 span font-family: "Times New Roman"
+6 span font-size: 16px
+6 span font-style: normal
+6 span font-weight: 400
+6 span line-height: normal
+6 span text-align: start
+6 span text-decoration-line: none
+6 span text-decoration-style: solid
+6 span text-decoration-color: rgb(0, 0, 0)
+6 span text-transform: none
+6 span text-indent: 0px
+6 span text-overflow: clip
+6 span white-space: normal
+6 span word-break: normal
+6 span overflow-wrap: normal
+6 span vertical-align: baseline
+6 span letter-spacing: normal
+6 span word-spacing: 0px
+6 span opacity: 1
+6 span content: normal
+6 span list-style-type: disc
+6 span list-style-position: outside
+6 span border-collapse: separate
+6 span border-spacing: 0px
+6 span caption-side: top
+6 span table-layout: auto
+6 span empty-cells: show
+6 span outline-width: 3px
+6 span outline-style: none
+6 span outline-color: rgb(0, 0, 0)
+6 span flex-direction: row
+6 span flex-wrap: nowrap
+6 span justify-content: normal
+6 span align-items: normal
+6 span align-self: auto
+6 span align-content: normal
+6 span flex-grow: 0
+6 span flex-shrink: 1
+6 span flex-basis: auto
+6 span order: 0
+6 span row-gap: normal
+6 span column-gap: normal
+6 span min-width: 0px
+6 span min-height: 0px
+6 span max-width: none
+6 span max-height: none
+7 span display: table
+7 span position: fixed
+7 span float: none
+7 span clear: none
+7 span visibility: visible
+7 span margin-top: 0px
+7 span margin-right: 0px
+7 span margin-bottom: 0px
+7 span margin-left: 0px
+7 span padding-top: 0px
+7 span padding-right: 0px
+7 span padding-bottom: 0px
+7 span padding-left: 0px
+7 span border-top-width: 0px
+7 span border-right-width: 0px
+7 span border-bottom-width: 0px
+7 span border-left-width: 0px
+7 span border-top-style: none
+7 span border-right-style: none
+7 span border-bottom-style: none
+7 span border-left-style: none
+7 span border-top-color: rgb(0, 0, 0)
+7 span border-right-color: rgb(0, 0, 0)
+7 span border-bottom-color: rgb(0, 0, 0)
+7 span border-left-color: rgb(0, 0, 0)
+7 span box-sizing: content-box
+7 span overflow-x: visible
+7 span overflow-y: visible
+7 span z-index: auto
+7 span cursor: auto
+7 span direction: ltr
+7 span unicode-bidi: normal
+7 span color: rgb(0, 0, 0)
+7 span background-color: rgba(0, 0, 0, 0)
+7 span font-family: "Times New Roman"
+7 span font-size: 16px
+7 span font-style: normal
+7 span font-weight: 400
+7 span line-height: normal
+7 span text-align: start
+7 span text-decoration-line: none
+7 span text-decoration-style: solid
+7 span text-decoration-color: rgb(0, 0, 0)
+7 span text-transform: none
+7 span text-indent: 0px
+7 span text-overflow: clip
+7 span white-space: normal
+7 span word-break: normal
+7 span overflow-wrap: normal
+7 span vertical-align: baseline
+7 span letter-spacing: normal
+7 span word-spacing: 0px
+7 span opacity: 1
+7 span content: normal
+7 span list-style-type: disc
+7 span list-style-position: outside
+7 span border-collapse: separate
+7 span border-spacing: 0px
+7 span caption-side: top
+7 span table-layout: auto
+7 span empty-cells: show
+7 span outline-width: 3px
+7 span outline-style: none
+7 span outline-color: rgb(0, 0, 0)
+7 span flex-direction: row
+7 span flex-wrap: nowrap
+7 span justify-content: normal
+7 span align-items: normal
+7 span align-self: auto
+7 span align-content: normal
+7 span flex-grow: 0
+7 span flex-shrink: 1
+7 span flex-basis: auto
+7 span order: 0
+7 span row-gap: normal
+7 span column-gap: normal
+7 span min-width: 0px
+7 span min-height: 0px
+7 span max-width: none
+7 span max-height: none
+8 span display: inline-flex
+8 span position: relative
+8 span float: none
+8 span clear: none
+8 span visibility: visible
+8 span margin-top: 0px
+8 span margin-right: 0px
+8 span margin-bottom: 0px
+8 span margin-left: 0px
+8 span padding-top: 0px
+8 span padding-right: 0px
+8 span padding-bottom: 0px
+8 span padding-left: 0px
+8 span border-top-width: 0px
+8 span border-right-width: 0px
+8 span border-bottom-width: 0px
+8 span border-left-width: 0px
+8 span border-top-style: none
+8 span border-right-style: none
+8 span border-bottom-style: none
+8 span border-left-style: none
+8 span border-top-color: rgb(0, 0, 0)
+8 span border-right-color: rgb(0, 0, 0)
+8 span border-bottom-color: rgb(0, 0, 0)
+8 span border-left-color: rgb(0, 0, 0)
+8 span box-sizing: content-box
+8 span overflow-x: visible
+8 span overflow-y: visible
+8 span z-index: auto
+8 span cursor: auto
+8 span direction: ltr
+8 span unicode-bidi: normal
+8 span color: rgb(0, 0, 0)
+8 span background-color: rgba(0, 0, 0, 0)
+8 span font-family: "Times New Roman"
+8 span font-size: 16px
+8 span font-style: normal
+8 span font-weight: 400
+8 span line-height: normal
+8 span text-align: start
+8 span text-decoration-line: none
+8 span text-decoration-style: solid
+8 span text-decoration-color: rgb(0, 0, 0)
+8 span text-transform: none
+8 span text-indent: 0px
+8 span text-overflow: clip
+8 span white-space: normal
+8 span word-break: normal
+8 span overflow-wrap: normal
+8 span vertical-align: baseline
+8 span letter-spacing: normal
+8 span word-spacing: 0px
+8 span opacity: 1
+8 span content: normal
+8 span list-style-type: disc
+8 span list-style-position: outside
+8 span border-collapse: separate
+8 span border-spacing: 0px
+8 span caption-side: top
+8 span table-layout: auto
+8 span empty-cells: show
+8 span outline-width: 3px
+8 span outline-style: none
+8 span outline-color: rgb(0, 0, 0)
+8 span flex-direction: row
+8 span flex-wrap: nowrap
+8 span justify-content: normal
+8 span align-items: normal
+8 span align-self: auto
+8 span align-content: normal
+8 span flex-grow: 0
+8 span flex-shrink: 1
+8 span flex-basis: auto
+8 span order: 0
+8 span row-gap: normal
+8 span column-gap: normal
+8 span min-width: 0px
+8 span min-height: 0px
+8 span max-width: none
+8 span max-height: none
+9 span display: inline
+9 span position: sticky
+9 span float: none
+9 span clear: none
+9 span visibility: visible
+9 span margin-top: 0px
+9 span margin-right: 0px
+9 span margin-bottom: 0px
+9 span margin-left: 0px
+9 span padding-top: 0px
+9 span padding-right: 0px
+9 span padding-bottom: 0px
+9 span padding-left: 0px
+9 span border-top-width: 0px
+9 span border-right-width: 0px
+9 span border-bottom-width: 0px
+9 span border-left-width: 0px
+9 span border-top-style: none
+9 span border-right-style: none
+9 span border-bottom-style: none
+9 span border-left-style: none
+9 span border-top-color: rgb(0, 0, 0)
+9 span border-right-color: rgb(0, 0, 0)
+9 span border-bottom-color: rgb(0, 0, 0)
+9 span border-left-color: rgb(0, 0, 0)
+9 span box-sizing: content-box
+9 span overflow-x: visible
+9 span overflow-y: visible
+9 span z-index: auto
+9 span cursor: auto
+9 span direction: ltr
+9 span unicode-bidi: normal
+9 span color: rgb(0, 0, 0)
+9 span background-color: rgba(0, 0, 0, 0)
+9 span font-family: "Times New Roman"
+9 span font-size: 16px
+9 span font-style: normal
+9 span font-weight: 400
+9 span line-height: normal
+9 span text-align: start
+9 span text-decoration-line: none
+9 span text-decoration-style: solid
+9 span text-decoration-color: rgb(0, 0, 0)
+9 span text-transform: none
+9 span text-indent: 0px
+9 span text-overflow: clip
+9 span white-space: normal
+9 span word-break: normal
+9 span overflow-wrap: normal
+9 span vertical-align: baseline
+9 span letter-spacing: normal
+9 span word-spacing: 0px
+9 span opacity: 1
+9 span content: normal
+9 span list-style-type: disc
+9 span list-style-position: outside
+9 span border-collapse: separate
+9 span border-spacing: 0px
+9 span caption-side: top
+9 span table-layout: auto
+9 span empty-cells: show
+9 span outline-width: 3px
+9 span outline-style: none
+9 span outline-color: rgb(0, 0, 0)
+9 span flex-direction: row
+9 span flex-wrap: nowrap
+9 span justify-content: normal
+9 span align-items: normal
+9 span align-self: auto
+9 span align-content: normal
+9 span flex-grow: 0
+9 span flex-shrink: 1
+9 span flex-basis: auto
+9 span order: 0
+9 span row-gap: normal
+9 span column-gap: normal
+9 span min-width: 0px
+9 span min-height: 0px
+9 span max-width: none
+9 span max-height: none
+10 div display: flex
+10 div position: static
+10 div float: none
+10 div clear: none
+10 div visibility: visible
+10 div margin-top: 0px
+10 div margin-right: 0px
+10 div margin-bottom: 0px
+10 div margin-left: 0px
+10 div padding-top: 0px
+10 div padding-right: 0px
+10 div padding-bottom: 0px
+10 div padding-left: 0px
+10 div border-top-width: 0px
+10 div border-right-width: 0px
+10 div border-bottom-width: 0px
+10 div border-left-width: 0px
+10 div border-top-style: none
+10 div border-right-style: none
+10 div border-bottom-style: none
+10 div border-left-style: none
+10 div border-top-color: rgb(0, 0, 0)
+10 div border-right-color: rgb(0, 0, 0)
+10 div border-bottom-color: rgb(0, 0, 0)
+10 div border-left-color: rgb(0, 0, 0)
+10 div box-sizing: content-box
+10 div overflow-x: visible
+10 div overflow-y: visible
+10 div z-index: auto
+10 div cursor: auto
+10 div direction: ltr
+10 div unicode-bidi: isolate
+10 div color: rgb(0, 0, 0)
+10 div background-color: rgba(0, 0, 0, 0)
+10 div font-family: "Times New Roman"
+10 div font-size: 16px
+10 div font-style: normal
+10 div font-weight: 400
+10 div line-height: normal
+10 div text-align: start
+10 div text-decoration-line: none
+10 div text-decoration-style: solid
+10 div text-decoration-color: rgb(0, 0, 0)
+10 div text-transform: none
+10 div text-indent: 0px
+10 div text-overflow: clip
+10 div white-space: normal
+10 div word-break: normal
+10 div overflow-wrap: normal
+10 div vertical-align: baseline
+10 div letter-spacing: normal
+10 div word-spacing: 0px
+10 div opacity: 1
+10 div content: normal
+10 div list-style-type: disc
+10 div list-style-position: outside
+10 div border-collapse: separate
+10 div border-spacing: 0px
+10 div caption-side: top
+10 div table-layout: auto
+10 div empty-cells: show
+10 div outline-width: 3px
+10 div outline-style: none
+10 div outline-color: rgb(0, 0, 0)
+10 div flex-direction: row
+10 div flex-wrap: nowrap
+10 div justify-content: normal
+10 div align-items: normal
+10 div align-self: auto
+10 div align-content: normal
+10 div flex-grow: 0
+10 div flex-shrink: 1
+10 div flex-basis: auto
+10 div order: 0
+10 div row-gap: normal
+10 div column-gap: normal
+10 div min-width: 0px
+10 div min-height: 0px
+10 div max-width: none
+10 div max-height: none
+11 span display: block
+11 span position: static
+11 span float: none
+11 span clear: none
+11 span visibility: visible
+11 span margin-top: 0px
+11 span margin-right: 0px
+11 span margin-bottom: 0px
+11 span margin-left: 0px
+11 span padding-top: 0px
+11 span padding-right: 0px
+11 span padding-bottom: 0px
+11 span padding-left: 0px
+11 span border-top-width: 0px
+11 span border-right-width: 0px
+11 span border-bottom-width: 0px
+11 span border-left-width: 0px
+11 span border-top-style: none
+11 span border-right-style: none
+11 span border-bottom-style: none
+11 span border-left-style: none
+11 span border-top-color: rgb(0, 0, 0)
+11 span border-right-color: rgb(0, 0, 0)
+11 span border-bottom-color: rgb(0, 0, 0)
+11 span border-left-color: rgb(0, 0, 0)
+11 span box-sizing: content-box
+11 span overflow-x: visible
+11 span overflow-y: visible
+11 span z-index: auto
+11 span cursor: auto
+11 span direction: ltr
+11 span unicode-bidi: normal
+11 span color: rgb(0, 0, 0)
+11 span background-color: rgba(0, 0, 0, 0)
+11 span font-family: "Times New Roman"
+11 span font-size: 16px
+11 span font-style: normal
+11 span font-weight: 400
+11 span line-height: normal
+11 span text-align: start
+11 span text-decoration-line: none
+11 span text-decoration-style: solid
+11 span text-decoration-color: rgb(0, 0, 0)
+11 span text-transform: none
+11 span text-indent: 0px
+11 span text-overflow: clip
+11 span white-space: normal
+11 span word-break: normal
+11 span overflow-wrap: normal
+11 span vertical-align: baseline
+11 span letter-spacing: normal
+11 span word-spacing: 0px
+11 span opacity: 1
+11 span content: normal
+11 span list-style-type: disc
+11 span list-style-position: outside
+11 span border-collapse: separate
+11 span border-spacing: 0px
+11 span caption-side: top
+11 span table-layout: auto
+11 span empty-cells: show
+11 span outline-width: 3px
+11 span outline-style: none
+11 span outline-color: rgb(0, 0, 0)
+11 span flex-direction: row
+11 span flex-wrap: nowrap
+11 span justify-content: normal
+11 span align-items: normal
+11 span align-self: auto
+11 span align-content: normal
+11 span flex-grow: 0
+11 span flex-shrink: 1
+11 span flex-basis: auto
+11 span order: 0
+11 span row-gap: normal
+11 span column-gap: normal
+11 span min-width: auto
+11 span min-height: auto
+11 span max-width: none
+11 span max-height: none
+12 p display: block
+12 p position: static
+12 p float: none
+12 p clear: none
+12 p visibility: visible
+12 p margin-top: 16px
+12 p margin-right: 0px
+12 p margin-bottom: 16px
+12 p margin-left: 0px
+12 p padding-top: 0px
+12 p padding-right: 0px
+12 p padding-bottom: 0px
+12 p padding-left: 0px
+12 p border-top-width: 0px
+12 p border-right-width: 0px
+12 p border-bottom-width: 0px
+12 p border-left-width: 0px
+12 p border-top-style: none
+12 p border-right-style: none
+12 p border-bottom-style: none
+12 p border-left-style: none
+12 p border-top-color: rgb(0, 0, 0)
+12 p border-right-color: rgb(0, 0, 0)
+12 p border-bottom-color: rgb(0, 0, 0)
+12 p border-left-color: rgb(0, 0, 0)
+12 p box-sizing: content-box
+12 p overflow-x: visible
+12 p overflow-y: visible
+12 p z-index: auto
+12 p cursor: auto
+12 p direction: ltr
+12 p unicode-bidi: isolate
+12 p color: rgb(0, 0, 0)
+12 p background-color: rgba(0, 0, 0, 0)
+12 p font-family: "Times New Roman"
+12 p font-size: 16px
+12 p font-style: normal
+12 p font-weight: 400
+12 p line-height: normal
+12 p text-align: start
+12 p text-decoration-line: none
+12 p text-decoration-style: solid
+12 p text-decoration-color: rgb(0, 0, 0)
+12 p text-transform: none
+12 p text-indent: 0px
+12 p text-overflow: clip
+12 p white-space: normal
+12 p word-break: normal
+12 p overflow-wrap: normal
+12 p vertical-align: baseline
+12 p letter-spacing: normal
+12 p word-spacing: 0px
+12 p opacity: 1
+12 p content: normal
+12 p list-style-type: disc
+12 p list-style-position: outside
+12 p border-collapse: separate
+12 p border-spacing: 0px
+12 p caption-side: top
+12 p table-layout: auto
+12 p empty-cells: show
+12 p outline-width: 3px
+12 p outline-style: none
+12 p outline-color: rgb(0, 0, 0)
+12 p flex-direction: row
+12 p flex-wrap: nowrap
+12 p justify-content: normal
+12 p align-items: normal
+12 p align-self: auto
+12 p align-content: normal
+12 p flex-grow: 0
+12 p flex-shrink: 1
+12 p flex-basis: auto
+12 p order: 0
+12 p row-gap: normal
+12 p column-gap: normal
+12 p min-width: auto
+12 p min-height: auto
+12 p max-width: none
+12 p max-height: none
+13 span display: contents
+13 span position: static
+13 span float: none
+13 span clear: none
+13 span visibility: visible
+13 span margin-top: 0px
+13 span margin-right: 0px
+13 span margin-bottom: 0px
+13 span margin-left: 0px
+13 span padding-top: 0px
+13 span padding-right: 0px
+13 span padding-bottom: 0px
+13 span padding-left: 0px
+13 span border-top-width: 0px
+13 span border-right-width: 0px
+13 span border-bottom-width: 0px
+13 span border-left-width: 0px
+13 span border-top-style: none
+13 span border-right-style: none
+13 span border-bottom-style: none
+13 span border-left-style: none
+13 span border-top-color: rgb(0, 0, 0)
+13 span border-right-color: rgb(0, 0, 0)
+13 span border-bottom-color: rgb(0, 0, 0)
+13 span border-left-color: rgb(0, 0, 0)
+13 span box-sizing: content-box
+13 span overflow-x: visible
+13 span overflow-y: visible
+13 span z-index: auto
+13 span cursor: auto
+13 span direction: ltr
+13 span unicode-bidi: normal
+13 span color: rgb(0, 0, 0)
+13 span background-color: rgba(0, 0, 0, 0)
+13 span font-family: "Times New Roman"
+13 span font-size: 16px
+13 span font-style: normal
+13 span font-weight: 400
+13 span line-height: normal
+13 span text-align: start
+13 span text-decoration-line: none
+13 span text-decoration-style: solid
+13 span text-decoration-color: rgb(0, 0, 0)
+13 span text-transform: none
+13 span text-indent: 0px
+13 span text-overflow: clip
+13 span white-space: normal
+13 span word-break: normal
+13 span overflow-wrap: normal
+13 span vertical-align: baseline
+13 span letter-spacing: normal
+13 span word-spacing: 0px
+13 span opacity: 1
+13 span content: normal
+13 span list-style-type: disc
+13 span list-style-position: outside
+13 span border-collapse: separate
+13 span border-spacing: 0px
+13 span caption-side: top
+13 span table-layout: auto
+13 span empty-cells: show
+13 span outline-width: 3px
+13 span outline-style: none
+13 span outline-color: rgb(0, 0, 0)
+13 span flex-direction: row
+13 span flex-wrap: nowrap
+13 span justify-content: normal
+13 span align-items: normal
+13 span align-self: auto
+13 span align-content: normal
+13 span flex-grow: 0
+13 span flex-shrink: 1
+13 span flex-basis: auto
+13 span order: 0
+13 span row-gap: normal
+13 span column-gap: normal
+13 span min-width: 0px
+13 span min-height: 0px
+13 span max-width: none
+13 span max-height: none
+14 span display: block
+14 span position: static
+14 span float: none
+14 span clear: none
+14 span visibility: visible
+14 span margin-top: 0px
+14 span margin-right: 0px
+14 span margin-bottom: 0px
+14 span margin-left: 0px
+14 span padding-top: 0px
+14 span padding-right: 0px
+14 span padding-bottom: 0px
+14 span padding-left: 0px
+14 span border-top-width: 0px
+14 span border-right-width: 0px
+14 span border-bottom-width: 0px
+14 span border-left-width: 0px
+14 span border-top-style: none
+14 span border-right-style: none
+14 span border-bottom-style: none
+14 span border-left-style: none
+14 span border-top-color: rgb(1, 1, 1)
+14 span border-right-color: rgb(1, 1, 1)
+14 span border-bottom-color: rgb(1, 1, 1)
+14 span border-left-color: rgb(1, 1, 1)
+14 span box-sizing: content-box
+14 span overflow-x: visible
+14 span overflow-y: visible
+14 span z-index: auto
+14 span cursor: auto
+14 span direction: ltr
+14 span unicode-bidi: normal
+14 span color: rgb(1, 1, 1)
+14 span background-color: rgba(0, 0, 0, 0)
+14 span font-family: "Times New Roman"
+14 span font-size: 16px
+14 span font-style: normal
+14 span font-weight: 400
+14 span line-height: normal
+14 span text-align: start
+14 span text-decoration-line: none
+14 span text-decoration-style: solid
+14 span text-decoration-color: rgb(1, 1, 1)
+14 span text-transform: none
+14 span text-indent: 0px
+14 span text-overflow: clip
+14 span white-space: normal
+14 span word-break: normal
+14 span overflow-wrap: normal
+14 span vertical-align: baseline
+14 span letter-spacing: normal
+14 span word-spacing: 0px
+14 span opacity: 1
+14 span content: normal
+14 span list-style-type: disc
+14 span list-style-position: outside
+14 span border-collapse: separate
+14 span border-spacing: 0px
+14 span caption-side: top
+14 span table-layout: auto
+14 span empty-cells: show
+14 span outline-width: 3px
+14 span outline-style: none
+14 span outline-color: rgb(1, 1, 1)
+14 span flex-direction: row
+14 span flex-wrap: nowrap
+14 span justify-content: normal
+14 span align-items: normal
+14 span align-self: auto
+14 span align-content: normal
+14 span flex-grow: 0
+14 span flex-shrink: 1
+14 span flex-basis: auto
+14 span order: 0
+14 span row-gap: normal
+14 span column-gap: normal
+14 span min-width: auto
+14 span min-height: auto
+14 span max-width: none
+14 span max-height: none
+15 div display: grid
+15 div position: static
+15 div float: none
+15 div clear: none
+15 div visibility: visible
+15 div margin-top: 0px
+15 div margin-right: 0px
+15 div margin-bottom: 0px
+15 div margin-left: 0px
+15 div padding-top: 0px
+15 div padding-right: 0px
+15 div padding-bottom: 0px
+15 div padding-left: 0px
+15 div border-top-width: 0px
+15 div border-right-width: 0px
+15 div border-bottom-width: 0px
+15 div border-left-width: 0px
+15 div border-top-style: none
+15 div border-right-style: none
+15 div border-bottom-style: none
+15 div border-left-style: none
+15 div border-top-color: rgb(0, 0, 0)
+15 div border-right-color: rgb(0, 0, 0)
+15 div border-bottom-color: rgb(0, 0, 0)
+15 div border-left-color: rgb(0, 0, 0)
+15 div box-sizing: content-box
+15 div overflow-x: visible
+15 div overflow-y: visible
+15 div z-index: auto
+15 div cursor: auto
+15 div direction: ltr
+15 div unicode-bidi: isolate
+15 div color: rgb(0, 0, 0)
+15 div background-color: rgba(0, 0, 0, 0)
+15 div font-family: "Times New Roman"
+15 div font-size: 16px
+15 div font-style: normal
+15 div font-weight: 400
+15 div line-height: normal
+15 div text-align: start
+15 div text-decoration-line: none
+15 div text-decoration-style: solid
+15 div text-decoration-color: rgb(0, 0, 0)
+15 div text-transform: none
+15 div text-indent: 0px
+15 div text-overflow: clip
+15 div white-space: normal
+15 div word-break: normal
+15 div overflow-wrap: normal
+15 div vertical-align: baseline
+15 div letter-spacing: normal
+15 div word-spacing: 0px
+15 div opacity: 1
+15 div content: normal
+15 div list-style-type: disc
+15 div list-style-position: outside
+15 div border-collapse: separate
+15 div border-spacing: 0px
+15 div caption-side: top
+15 div table-layout: auto
+15 div empty-cells: show
+15 div outline-width: 3px
+15 div outline-style: none
+15 div outline-color: rgb(0, 0, 0)
+15 div flex-direction: row
+15 div flex-wrap: nowrap
+15 div justify-content: normal
+15 div align-items: normal
+15 div align-self: auto
+15 div align-content: normal
+15 div flex-grow: 0
+15 div flex-shrink: 1
+15 div flex-basis: auto
+15 div order: 0
+15 div row-gap: normal
+15 div column-gap: normal
+15 div min-width: 0px
+15 div min-height: 0px
+15 div max-width: none
+15 div max-height: none
+16 span display: block
+16 span position: static
+16 span float: none
+16 span clear: none
+16 span visibility: visible
+16 span margin-top: 0px
+16 span margin-right: 0px
+16 span margin-bottom: 0px
+16 span margin-left: 0px
+16 span padding-top: 0px
+16 span padding-right: 0px
+16 span padding-bottom: 0px
+16 span padding-left: 0px
+16 span border-top-width: 0px
+16 span border-right-width: 0px
+16 span border-bottom-width: 0px
+16 span border-left-width: 0px
+16 span border-top-style: none
+16 span border-right-style: none
+16 span border-bottom-style: none
+16 span border-left-style: none
+16 span border-top-color: rgb(0, 0, 0)
+16 span border-right-color: rgb(0, 0, 0)
+16 span border-bottom-color: rgb(0, 0, 0)
+16 span border-left-color: rgb(0, 0, 0)
+16 span box-sizing: content-box
+16 span overflow-x: visible
+16 span overflow-y: visible
+16 span z-index: auto
+16 span cursor: auto
+16 span direction: ltr
+16 span unicode-bidi: normal
+16 span color: rgb(0, 0, 0)
+16 span background-color: rgba(0, 0, 0, 0)
+16 span font-family: "Times New Roman"
+16 span font-size: 16px
+16 span font-style: normal
+16 span font-weight: 400
+16 span line-height: normal
+16 span text-align: start
+16 span text-decoration-line: none
+16 span text-decoration-style: solid
+16 span text-decoration-color: rgb(0, 0, 0)
+16 span text-transform: none
+16 span text-indent: 0px
+16 span text-overflow: clip
+16 span white-space: normal
+16 span word-break: normal
+16 span overflow-wrap: normal
+16 span vertical-align: baseline
+16 span letter-spacing: normal
+16 span word-spacing: 0px
+16 span opacity: 1
+16 span content: normal
+16 span list-style-type: disc
+16 span list-style-position: outside
+16 span border-collapse: separate
+16 span border-spacing: 0px
+16 span caption-side: top
+16 span table-layout: auto
+16 span empty-cells: show
+16 span outline-width: 3px
+16 span outline-style: none
+16 span outline-color: rgb(0, 0, 0)
+16 span flex-direction: row
+16 span flex-wrap: nowrap
+16 span justify-content: normal
+16 span align-items: normal
+16 span align-self: auto
+16 span align-content: normal
+16 span flex-grow: 0
+16 span flex-shrink: 1
+16 span flex-basis: auto
+16 span order: 0
+16 span row-gap: normal
+16 span column-gap: normal
+16 span min-width: auto
+16 span min-height: auto
+16 span max-width: none
+16 span max-height: none
+17 em display: block
+17 em position: static
+17 em float: none
+17 em clear: none
+17 em visibility: visible
+17 em margin-top: 0px
+17 em margin-right: 0px
+17 em margin-bottom: 0px
+17 em margin-left: 0px
+17 em padding-top: 0px
+17 em padding-right: 0px
+17 em padding-bottom: 0px
+17 em padding-left: 0px
+17 em border-top-width: 0px
+17 em border-right-width: 0px
+17 em border-bottom-width: 0px
+17 em border-left-width: 0px
+17 em border-top-style: none
+17 em border-right-style: none
+17 em border-bottom-style: none
+17 em border-left-style: none
+17 em border-top-color: rgb(0, 0, 0)
+17 em border-right-color: rgb(0, 0, 0)
+17 em border-bottom-color: rgb(0, 0, 0)
+17 em border-left-color: rgb(0, 0, 0)
+17 em box-sizing: content-box
+17 em overflow-x: visible
+17 em overflow-y: visible
+17 em z-index: auto
+17 em cursor: auto
+17 em direction: ltr
+17 em unicode-bidi: normal
+17 em color: rgb(0, 0, 0)
+17 em background-color: rgba(0, 0, 0, 0)
+17 em font-family: "Times New Roman"
+17 em font-size: 16px
+17 em font-style: italic
+17 em font-weight: 400
+17 em line-height: normal
+17 em text-align: start
+17 em text-decoration-line: none
+17 em text-decoration-style: solid
+17 em text-decoration-color: rgb(0, 0, 0)
+17 em text-transform: none
+17 em text-indent: 0px
+17 em text-overflow: clip
+17 em white-space: normal
+17 em word-break: normal
+17 em overflow-wrap: normal
+17 em vertical-align: baseline
+17 em letter-spacing: normal
+17 em word-spacing: 0px
+17 em opacity: 1
+17 em content: normal
+17 em list-style-type: disc
+17 em list-style-position: outside
+17 em border-collapse: separate
+17 em border-spacing: 0px
+17 em caption-side: top
+17 em table-layout: auto
+17 em empty-cells: show
+17 em outline-width: 3px
+17 em outline-style: none
+17 em outline-color: rgb(0, 0, 0)
+17 em flex-direction: row
+17 em flex-wrap: nowrap
+17 em justify-content: normal
+17 em align-items: normal
+17 em align-self: auto
+17 em align-content: normal
+17 em flex-grow: 0
+17 em flex-shrink: 1
+17 em flex-basis: auto
+17 em order: 0
+17 em row-gap: normal
+17 em column-gap: normal
+17 em min-width: auto
+17 em min-height: auto
+17 em max-width: none
+17 em max-height: none
+18 span display: inline-flex
+18 span position: static
+18 span float: none
+18 span clear: none
+18 span visibility: visible
+18 span margin-top: 0px
+18 span margin-right: 0px
+18 span margin-bottom: 0px
+18 span margin-left: 0px
+18 span padding-top: 0px
+18 span padding-right: 0px
+18 span padding-bottom: 0px
+18 span padding-left: 0px
+18 span border-top-width: 0px
+18 span border-right-width: 0px
+18 span border-bottom-width: 0px
+18 span border-left-width: 0px
+18 span border-top-style: none
+18 span border-right-style: none
+18 span border-bottom-style: none
+18 span border-left-style: none
+18 span border-top-color: rgb(0, 0, 0)
+18 span border-right-color: rgb(0, 0, 0)
+18 span border-bottom-color: rgb(0, 0, 0)
+18 span border-left-color: rgb(0, 0, 0)
+18 span box-sizing: content-box
+18 span overflow-x: visible
+18 span overflow-y: visible
+18 span z-index: auto
+18 span cursor: auto
+18 span direction: ltr
+18 span unicode-bidi: normal
+18 span color: rgb(0, 0, 0)
+18 span background-color: rgba(0, 0, 0, 0)
+18 span font-family: "Times New Roman"
+18 span font-size: 16px
+18 span font-style: normal
+18 span font-weight: 400
+18 span line-height: normal
+18 span text-align: start
+18 span text-decoration-line: none
+18 span text-decoration-style: solid
+18 span text-decoration-color: rgb(0, 0, 0)
+18 span text-transform: none
+18 span text-indent: 0px
+18 span text-overflow: clip
+18 span white-space: normal
+18 span word-break: normal
+18 span overflow-wrap: normal
+18 span vertical-align: baseline
+18 span letter-spacing: normal
+18 span word-spacing: 0px
+18 span opacity: 1
+18 span content: normal
+18 span list-style-type: disc
+18 span list-style-position: outside
+18 span border-collapse: separate
+18 span border-spacing: 0px
+18 span caption-side: top
+18 span table-layout: auto
+18 span empty-cells: show
+18 span outline-width: 3px
+18 span outline-style: none
+18 span outline-color: rgb(0, 0, 0)
+18 span flex-direction: row
+18 span flex-wrap: nowrap
+18 span justify-content: normal
+18 span align-items: normal
+18 span align-self: auto
+18 span align-content: normal
+18 span flex-grow: 0
+18 span flex-shrink: 1
+18 span flex-basis: auto
+18 span order: 0
+18 span row-gap: normal
+18 span column-gap: normal
+18 span min-width: 0px
+18 span min-height: 0px
+18 span max-width: none
+18 span max-height: none
+19 b display: block
+19 b position: static
+19 b float: none
+19 b clear: none
+19 b visibility: visible
+19 b margin-top: 0px
+19 b margin-right: 0px
+19 b margin-bottom: 0px
+19 b margin-left: 0px
+19 b padding-top: 0px
+19 b padding-right: 0px
+19 b padding-bottom: 0px
+19 b padding-left: 0px
+19 b border-top-width: 0px
+19 b border-right-width: 0px
+19 b border-bottom-width: 0px
+19 b border-left-width: 0px
+19 b border-top-style: none
+19 b border-right-style: none
+19 b border-bottom-style: none
+19 b border-left-style: none
+19 b border-top-color: rgb(0, 0, 0)
+19 b border-right-color: rgb(0, 0, 0)
+19 b border-bottom-color: rgb(0, 0, 0)
+19 b border-left-color: rgb(0, 0, 0)
+19 b box-sizing: content-box
+19 b overflow-x: visible
+19 b overflow-y: visible
+19 b z-index: auto
+19 b cursor: auto
+19 b direction: ltr
+19 b unicode-bidi: normal
+19 b color: rgb(0, 0, 0)
+19 b background-color: rgba(0, 0, 0, 0)
+19 b font-family: "Times New Roman"
+19 b font-size: 16px
+19 b font-style: normal
+19 b font-weight: 700
+19 b line-height: normal
+19 b text-align: start
+19 b text-decoration-line: none
+19 b text-decoration-style: solid
+19 b text-decoration-color: rgb(0, 0, 0)
+19 b text-transform: none
+19 b text-indent: 0px
+19 b text-overflow: clip
+19 b white-space: normal
+19 b word-break: normal
+19 b overflow-wrap: normal
+19 b vertical-align: baseline
+19 b letter-spacing: normal
+19 b word-spacing: 0px
+19 b opacity: 1
+19 b content: normal
+19 b list-style-type: disc
+19 b list-style-position: outside
+19 b border-collapse: separate
+19 b border-spacing: 0px
+19 b caption-side: top
+19 b table-layout: auto
+19 b empty-cells: show
+19 b outline-width: 3px
+19 b outline-style: none
+19 b outline-color: rgb(0, 0, 0)
+19 b flex-direction: row
+19 b flex-wrap: nowrap
+19 b justify-content: normal
+19 b align-items: normal
+19 b align-self: auto
+19 b align-content: normal
+19 b flex-grow: 0
+19 b flex-shrink: 1
+19 b flex-basis: auto
+19 b order: 0
+19 b row-gap: normal
+19 b column-gap: normal
+19 b min-width: auto
+19 b min-height: auto
+19 b max-width: none
+19 b max-height: none
+20 div display: contents
+20 div position: static
+20 div float: none
+20 div clear: none
+20 div visibility: visible
+20 div margin-top: 0px
+20 div margin-right: 0px
+20 div margin-bottom: 0px
+20 div margin-left: 0px
+20 div padding-top: 0px
+20 div padding-right: 0px
+20 div padding-bottom: 0px
+20 div padding-left: 0px
+20 div border-top-width: 0px
+20 div border-right-width: 0px
+20 div border-bottom-width: 0px
+20 div border-left-width: 0px
+20 div border-top-style: none
+20 div border-right-style: none
+20 div border-bottom-style: none
+20 div border-left-style: none
+20 div border-top-color: rgb(0, 0, 0)
+20 div border-right-color: rgb(0, 0, 0)
+20 div border-bottom-color: rgb(0, 0, 0)
+20 div border-left-color: rgb(0, 0, 0)
+20 div box-sizing: content-box
+20 div overflow-x: visible
+20 div overflow-y: visible
+20 div z-index: auto
+20 div cursor: auto
+20 div direction: ltr
+20 div unicode-bidi: isolate
+20 div color: rgb(0, 0, 0)
+20 div background-color: rgba(0, 0, 0, 0)
+20 div font-family: "Times New Roman"
+20 div font-size: 16px
+20 div font-style: normal
+20 div font-weight: 400
+20 div line-height: normal
+20 div text-align: start
+20 div text-decoration-line: none
+20 div text-decoration-style: solid
+20 div text-decoration-color: rgb(0, 0, 0)
+20 div text-transform: none
+20 div text-indent: 0px
+20 div text-overflow: clip
+20 div white-space: normal
+20 div word-break: normal
+20 div overflow-wrap: normal
+20 div vertical-align: baseline
+20 div letter-spacing: normal
+20 div word-spacing: 0px
+20 div opacity: 1
+20 div content: normal
+20 div list-style-type: disc
+20 div list-style-position: outside
+20 div border-collapse: separate
+20 div border-spacing: 0px
+20 div caption-side: top
+20 div table-layout: auto
+20 div empty-cells: show
+20 div outline-width: 3px
+20 div outline-style: none
+20 div outline-color: rgb(0, 0, 0)
+20 div flex-direction: row
+20 div flex-wrap: nowrap
+20 div justify-content: normal
+20 div align-items: normal
+20 div align-self: auto
+20 div align-content: normal
+20 div flex-grow: 0
+20 div flex-shrink: 1
+20 div flex-basis: auto
+20 div order: 0
+20 div row-gap: normal
+20 div column-gap: normal
+20 div min-width: 0px
+20 div min-height: 0px
+20 div max-width: none
+20 div max-height: none
+21 span display: inline
+21 span position: static
+21 span float: none
+21 span clear: none
+21 span visibility: visible
+21 span margin-top: 0px
+21 span margin-right: 0px
+21 span margin-bottom: 0px
+21 span margin-left: 0px
+21 span padding-top: 0px
+21 span padding-right: 0px
+21 span padding-bottom: 0px
+21 span padding-left: 0px
+21 span border-top-width: 0px
+21 span border-right-width: 0px
+21 span border-bottom-width: 0px
+21 span border-left-width: 0px
+21 span border-top-style: none
+21 span border-right-style: none
+21 span border-bottom-style: none
+21 span border-left-style: none
+21 span border-top-color: rgb(1, 1, 1)
+21 span border-right-color: rgb(1, 1, 1)
+21 span border-bottom-color: rgb(1, 1, 1)
+21 span border-left-color: rgb(1, 1, 1)
+21 span box-sizing: content-box
+21 span overflow-x: visible
+21 span overflow-y: visible
+21 span z-index: auto
+21 span cursor: auto
+21 span direction: ltr
+21 span unicode-bidi: normal
+21 span color: rgb(1, 1, 1)
+21 span background-color: rgba(0, 0, 0, 0)
+21 span font-family: "Times New Roman"
+21 span font-size: 16px
+21 span font-style: normal
+21 span font-weight: 400
+21 span line-height: normal
+21 span text-align: start
+21 span text-decoration-line: none
+21 span text-decoration-style: solid
+21 span text-decoration-color: rgb(1, 1, 1)
+21 span text-transform: none
+21 span text-indent: 0px
+21 span text-overflow: clip
+21 span white-space: normal
+21 span word-break: normal
+21 span overflow-wrap: normal
+21 span vertical-align: baseline
+21 span letter-spacing: normal
+21 span word-spacing: 0px
+21 span opacity: 1
+21 span content: normal
+21 span list-style-type: disc
+21 span list-style-position: outside
+21 span border-collapse: separate
+21 span border-spacing: 0px
+21 span caption-side: top
+21 span table-layout: auto
+21 span empty-cells: show
+21 span outline-width: 3px
+21 span outline-style: none
+21 span outline-color: rgb(1, 1, 1)
+21 span flex-direction: row
+21 span flex-wrap: nowrap
+21 span justify-content: normal
+21 span align-items: normal
+21 span align-self: auto
+21 span align-content: normal
+21 span flex-grow: 0
+21 span flex-shrink: 1
+21 span flex-basis: auto
+21 span order: 0
+21 span row-gap: normal
+21 span column-gap: normal
+21 span min-width: 0px
+21 span min-height: 0px
+21 span max-width: none
+21 span max-height: none
+22 div display: none
+22 div position: static
+22 div float: none
+22 div clear: none
+22 div visibility: visible
+22 div margin-top: 0px
+22 div margin-right: 0px
+22 div margin-bottom: 0px
+22 div margin-left: 0px
+22 div padding-top: 0px
+22 div padding-right: 0px
+22 div padding-bottom: 0px
+22 div padding-left: 0px
+22 div border-top-width: 0px
+22 div border-right-width: 0px
+22 div border-bottom-width: 0px
+22 div border-left-width: 0px
+22 div border-top-style: none
+22 div border-right-style: none
+22 div border-bottom-style: none
+22 div border-left-style: none
+22 div border-top-color: rgb(0, 0, 0)
+22 div border-right-color: rgb(0, 0, 0)
+22 div border-bottom-color: rgb(0, 0, 0)
+22 div border-left-color: rgb(0, 0, 0)
+22 div box-sizing: content-box
+22 div overflow-x: visible
+22 div overflow-y: visible
+22 div z-index: auto
+22 div cursor: auto
+22 div direction: ltr
+22 div unicode-bidi: isolate
+22 div color: rgb(0, 0, 0)
+22 div background-color: rgba(0, 0, 0, 0)
+22 div font-family: "Times New Roman"
+22 div font-size: 16px
+22 div font-style: normal
+22 div font-weight: 400
+22 div line-height: normal
+22 div text-align: start
+22 div text-decoration-line: none
+22 div text-decoration-style: solid
+22 div text-decoration-color: rgb(0, 0, 0)
+22 div text-transform: none
+22 div text-indent: 0px
+22 div text-overflow: clip
+22 div white-space: normal
+22 div word-break: normal
+22 div overflow-wrap: normal
+22 div vertical-align: baseline
+22 div letter-spacing: normal
+22 div word-spacing: 0px
+22 div opacity: 1
+22 div content: normal
+22 div list-style-type: disc
+22 div list-style-position: outside
+22 div border-collapse: separate
+22 div border-spacing: 0px
+22 div caption-side: top
+22 div table-layout: auto
+22 div empty-cells: show
+22 div outline-width: 3px
+22 div outline-style: none
+22 div outline-color: rgb(0, 0, 0)
+22 div flex-direction: row
+22 div flex-wrap: nowrap
+22 div justify-content: normal
+22 div align-items: normal
+22 div align-self: auto
+22 div align-content: normal
+22 div flex-grow: 0
+22 div flex-shrink: 1
+22 div flex-basis: auto
+22 div order: 0
+22 div row-gap: normal
+22 div column-gap: normal
+22 div min-width: 0px
+22 div min-height: 0px
+22 div max-width: none
+22 div max-height: none
+23 span display: inline-block
+23 span position: static
+23 span float: none
+23 span clear: none
+23 span visibility: visible
+23 span margin-top: 0px
+23 span margin-right: 0px
+23 span margin-bottom: 0px
+23 span margin-left: 0px
+23 span padding-top: 0px
+23 span padding-right: 0px
+23 span padding-bottom: 0px
+23 span padding-left: 0px
+23 span border-top-width: 0px
+23 span border-right-width: 0px
+23 span border-bottom-width: 0px
+23 span border-left-width: 0px
+23 span border-top-style: none
+23 span border-right-style: none
+23 span border-bottom-style: none
+23 span border-left-style: none
+23 span border-top-color: rgb(0, 0, 0)
+23 span border-right-color: rgb(0, 0, 0)
+23 span border-bottom-color: rgb(0, 0, 0)
+23 span border-left-color: rgb(0, 0, 0)
+23 span box-sizing: content-box
+23 span overflow-x: visible
+23 span overflow-y: visible
+23 span z-index: auto
+23 span cursor: auto
+23 span direction: ltr
+23 span unicode-bidi: normal
+23 span color: rgb(0, 0, 0)
+23 span background-color: rgba(0, 0, 0, 0)
+23 span font-family: "Times New Roman"
+23 span font-size: 16px
+23 span font-style: normal
+23 span font-weight: 400
+23 span line-height: normal
+23 span text-align: start
+23 span text-decoration-line: none
+23 span text-decoration-style: solid
+23 span text-decoration-color: rgb(0, 0, 0)
+23 span text-transform: none
+23 span text-indent: 0px
+23 span text-overflow: clip
+23 span white-space: normal
+23 span word-break: normal
+23 span overflow-wrap: normal
+23 span vertical-align: baseline
+23 span letter-spacing: normal
+23 span word-spacing: 0px
+23 span opacity: 1
+23 span content: normal
+23 span list-style-type: disc
+23 span list-style-position: outside
+23 span border-collapse: separate
+23 span border-spacing: 0px
+23 span caption-side: top
+23 span table-layout: auto
+23 span empty-cells: show
+23 span outline-width: 3px
+23 span outline-style: none
+23 span outline-color: rgb(0, 0, 0)
+23 span flex-direction: row
+23 span flex-wrap: nowrap
+23 span justify-content: normal
+23 span align-items: normal
+23 span align-self: auto
+23 span align-content: normal
+23 span flex-grow: 0
+23 span flex-shrink: 1
+23 span flex-basis: auto
+23 span order: 0
+23 span row-gap: normal
+23 span column-gap: normal
+23 span min-width: 0px
+23 span min-height: 0px
+23 span max-width: none
+23 span max-height: none
+24 span display: list-item
+24 span position: static
+24 span float: none
+24 span clear: none
+24 span visibility: visible
+24 span margin-top: 0px
+24 span margin-right: 0px
+24 span margin-bottom: 0px
+24 span margin-left: 0px
+24 span padding-top: 0px
+24 span padding-right: 0px
+24 span padding-bottom: 0px
+24 span padding-left: 0px
+24 span border-top-width: 0px
+24 span border-right-width: 0px
+24 span border-bottom-width: 0px
+24 span border-left-width: 0px
+24 span border-top-style: none
+24 span border-right-style: none
+24 span border-bottom-style: none
+24 span border-left-style: none
+24 span border-top-color: rgb(0, 0, 0)
+24 span border-right-color: rgb(0, 0, 0)
+24 span border-bottom-color: rgb(0, 0, 0)
+24 span border-left-color: rgb(0, 0, 0)
+24 span box-sizing: content-box
+24 span overflow-x: visible
+24 span overflow-y: visible
+24 span z-index: auto
+24 span cursor: auto
+24 span direction: ltr
+24 span unicode-bidi: normal
+24 span color: rgb(0, 0, 0)
+24 span background-color: rgba(0, 0, 0, 0)
+24 span font-family: "Times New Roman"
+24 span font-size: 16px
+24 span font-style: normal
+24 span font-weight: 400
+24 span line-height: normal
+24 span text-align: start
+24 span text-decoration-line: none
+24 span text-decoration-style: solid
+24 span text-decoration-color: rgb(0, 0, 0)
+24 span text-transform: none
+24 span text-indent: 0px
+24 span text-overflow: clip
+24 span white-space: normal
+24 span word-break: normal
+24 span overflow-wrap: normal
+24 span vertical-align: baseline
+24 span letter-spacing: normal
+24 span word-spacing: 0px
+24 span opacity: 1
+24 span content: normal
+24 span list-style-type: disc
+24 span list-style-position: outside
+24 span border-collapse: separate
+24 span border-spacing: 0px
+24 span caption-side: top
+24 span table-layout: auto
+24 span empty-cells: show
+24 span outline-width: 3px
+24 span outline-style: none
+24 span outline-color: rgb(0, 0, 0)
+24 span flex-direction: row
+24 span flex-wrap: nowrap
+24 span justify-content: normal
+24 span align-items: normal
+24 span align-self: auto
+24 span align-content: normal
+24 span flex-grow: 0
+24 span flex-shrink: 1
+24 span flex-basis: auto
+24 span order: 0
+24 span row-gap: normal
+24 span column-gap: normal
+24 span min-width: 0px
+24 span min-height: 0px
+24 span max-width: none
+24 span max-height: none
+25 span display: flow-root
+25 span position: static
+25 span float: none
+25 span clear: none
+25 span visibility: visible
+25 span margin-top: 0px
+25 span margin-right: 0px
+25 span margin-bottom: 0px
+25 span margin-left: 0px
+25 span padding-top: 0px
+25 span padding-right: 0px
+25 span padding-bottom: 0px
+25 span padding-left: 0px
+25 span border-top-width: 0px
+25 span border-right-width: 0px
+25 span border-bottom-width: 0px
+25 span border-left-width: 0px
+25 span border-top-style: none
+25 span border-right-style: none
+25 span border-bottom-style: none
+25 span border-left-style: none
+25 span border-top-color: rgb(0, 0, 0)
+25 span border-right-color: rgb(0, 0, 0)
+25 span border-bottom-color: rgb(0, 0, 0)
+25 span border-left-color: rgb(0, 0, 0)
+25 span box-sizing: content-box
+25 span overflow-x: visible
+25 span overflow-y: visible
+25 span z-index: auto
+25 span cursor: auto
+25 span direction: ltr
+25 span unicode-bidi: normal
+25 span color: rgb(0, 0, 0)
+25 span background-color: rgba(0, 0, 0, 0)
+25 span font-family: "Times New Roman"
+25 span font-size: 16px
+25 span font-style: normal
+25 span font-weight: 400
+25 span line-height: normal
+25 span text-align: start
+25 span text-decoration-line: none
+25 span text-decoration-style: solid
+25 span text-decoration-color: rgb(0, 0, 0)
+25 span text-transform: none
+25 span text-indent: 0px
+25 span text-overflow: clip
+25 span white-space: normal
+25 span word-break: normal
+25 span overflow-wrap: normal
+25 span vertical-align: baseline
+25 span letter-spacing: normal
+25 span word-spacing: 0px
+25 span opacity: 1
+25 span content: normal
+25 span list-style-type: disc
+25 span list-style-position: outside
+25 span border-collapse: separate
+25 span border-spacing: 0px
+25 span caption-side: top
+25 span table-layout: auto
+25 span empty-cells: show
+25 span outline-width: 3px
+25 span outline-style: none
+25 span outline-color: rgb(0, 0, 0)
+25 span flex-direction: row
+25 span flex-wrap: nowrap
+25 span justify-content: normal
+25 span align-items: normal
+25 span align-self: auto
+25 span align-content: normal
+25 span flex-grow: 0
+25 span flex-shrink: 1
+25 span flex-basis: auto
+25 span order: 0
+25 span row-gap: normal
+25 span column-gap: normal
+25 span min-width: 0px
+25 span min-height: 0px
+25 span max-width: none
+25 span max-height: none
+26 span display: ruby
+26 span position: static
+26 span float: none
+26 span clear: none
+26 span visibility: visible
+26 span margin-top: 0px
+26 span margin-right: 0px
+26 span margin-bottom: 0px
+26 span margin-left: 0px
+26 span padding-top: 0px
+26 span padding-right: 0px
+26 span padding-bottom: 0px
+26 span padding-left: 0px
+26 span border-top-width: 0px
+26 span border-right-width: 0px
+26 span border-bottom-width: 0px
+26 span border-left-width: 0px
+26 span border-top-style: none
+26 span border-right-style: none
+26 span border-bottom-style: none
+26 span border-left-style: none
+26 span border-top-color: rgb(0, 0, 0)
+26 span border-right-color: rgb(0, 0, 0)
+26 span border-bottom-color: rgb(0, 0, 0)
+26 span border-left-color: rgb(0, 0, 0)
+26 span box-sizing: content-box
+26 span overflow-x: visible
+26 span overflow-y: visible
+26 span z-index: auto
+26 span cursor: auto
+26 span direction: ltr
+26 span unicode-bidi: normal
+26 span color: rgb(0, 0, 0)
+26 span background-color: rgba(0, 0, 0, 0)
+26 span font-family: "Times New Roman"
+26 span font-size: 16px
+26 span font-style: normal
+26 span font-weight: 400
+26 span line-height: normal
+26 span text-align: start
+26 span text-decoration-line: none
+26 span text-decoration-style: solid
+26 span text-decoration-color: rgb(0, 0, 0)
+26 span text-transform: none
+26 span text-indent: 0px
+26 span text-overflow: clip
+26 span white-space: normal
+26 span word-break: normal
+26 span overflow-wrap: normal
+26 span vertical-align: baseline
+26 span letter-spacing: normal
+26 span word-spacing: 0px
+26 span opacity: 1
+26 span content: normal
+26 span list-style-type: disc
+26 span list-style-position: outside
+26 span border-collapse: separate
+26 span border-spacing: 0px
+26 span caption-side: top
+26 span table-layout: auto
+26 span empty-cells: show
+26 span outline-width: 3px
+26 span outline-style: none
+26 span outline-color: rgb(0, 0, 0)
+26 span flex-direction: row
+26 span flex-wrap: nowrap
+26 span justify-content: normal
+26 span align-items: normal
+26 span align-self: auto
+26 span align-content: normal
+26 span flex-grow: 0
+26 span flex-shrink: 1
+26 span flex-basis: auto
+26 span order: 0
+26 span row-gap: normal
+26 span column-gap: normal
+26 span min-width: 0px
+26 span min-height: 0px
+26 span max-width: none
+26 span max-height: none
+27 div display: table
+27 div position: static
+27 div float: none
+27 div clear: none
+27 div visibility: visible
+27 div margin-top: 0px
+27 div margin-right: 0px
+27 div margin-bottom: 0px
+27 div margin-left: 0px
+27 div padding-top: 0px
+27 div padding-right: 0px
+27 div padding-bottom: 0px
+27 div padding-left: 0px
+27 div border-top-width: 0px
+27 div border-right-width: 0px
+27 div border-bottom-width: 0px
+27 div border-left-width: 0px
+27 div border-top-style: none
+27 div border-right-style: none
+27 div border-bottom-style: none
+27 div border-left-style: none
+27 div border-top-color: rgb(0, 0, 0)
+27 div border-right-color: rgb(0, 0, 0)
+27 div border-bottom-color: rgb(0, 0, 0)
+27 div border-left-color: rgb(0, 0, 0)
+27 div box-sizing: content-box
+27 div overflow-x: visible
+27 div overflow-y: visible
+27 div z-index: auto
+27 div cursor: auto
+27 div direction: ltr
+27 div unicode-bidi: isolate
+27 div color: rgb(0, 0, 0)
+27 div background-color: rgba(0, 0, 0, 0)
+27 div font-family: "Times New Roman"
+27 div font-size: 16px
+27 div font-style: normal
+27 div font-weight: 400
+27 div line-height: normal
+27 div text-align: start
+27 div text-decoration-line: none
+27 div text-decoration-style: solid
+27 div text-decoration-color: rgb(0, 0, 0)
+27 div text-transform: none
+27 div text-indent: 0px
+27 div text-overflow: clip
+27 div white-space: normal
+27 div word-break: normal
+27 div overflow-wrap: normal
+27 div vertical-align: baseline
+27 div letter-spacing: normal
+27 div word-spacing: 0px
+27 div opacity: 1
+27 div content: normal
+27 div list-style-type: disc
+27 div list-style-position: outside
+27 div border-collapse: separate
+27 div border-spacing: 0px
+27 div caption-side: top
+27 div table-layout: auto
+27 div empty-cells: show
+27 div outline-width: 3px
+27 div outline-style: none
+27 div outline-color: rgb(0, 0, 0)
+27 div flex-direction: row
+27 div flex-wrap: nowrap
+27 div justify-content: normal
+27 div align-items: normal
+27 div align-self: auto
+27 div align-content: normal
+27 div flex-grow: 0
+27 div flex-shrink: 1
+27 div flex-basis: auto
+27 div order: 0
+27 div row-gap: normal
+27 div column-gap: normal
+27 div min-width: 0px
+27 div min-height: 0px
+27 div max-width: none
+27 div max-height: none
+28 div display: table-row
+28 div position: static
+28 div float: none
+28 div clear: none
+28 div visibility: visible
+28 div margin-top: 0px
+28 div margin-right: 0px
+28 div margin-bottom: 0px
+28 div margin-left: 0px
+28 div padding-top: 0px
+28 div padding-right: 0px
+28 div padding-bottom: 0px
+28 div padding-left: 0px
+28 div border-top-width: 0px
+28 div border-right-width: 0px
+28 div border-bottom-width: 0px
+28 div border-left-width: 0px
+28 div border-top-style: none
+28 div border-right-style: none
+28 div border-bottom-style: none
+28 div border-left-style: none
+28 div border-top-color: rgb(0, 0, 0)
+28 div border-right-color: rgb(0, 0, 0)
+28 div border-bottom-color: rgb(0, 0, 0)
+28 div border-left-color: rgb(0, 0, 0)
+28 div box-sizing: content-box
+28 div overflow-x: visible
+28 div overflow-y: visible
+28 div z-index: auto
+28 div cursor: auto
+28 div direction: ltr
+28 div unicode-bidi: isolate
+28 div color: rgb(0, 0, 0)
+28 div background-color: rgba(0, 0, 0, 0)
+28 div font-family: "Times New Roman"
+28 div font-size: 16px
+28 div font-style: normal
+28 div font-weight: 400
+28 div line-height: normal
+28 div text-align: start
+28 div text-decoration-line: none
+28 div text-decoration-style: solid
+28 div text-decoration-color: rgb(0, 0, 0)
+28 div text-transform: none
+28 div text-indent: 0px
+28 div text-overflow: clip
+28 div white-space: normal
+28 div word-break: normal
+28 div overflow-wrap: normal
+28 div vertical-align: baseline
+28 div letter-spacing: normal
+28 div word-spacing: 0px
+28 div opacity: 1
+28 div content: normal
+28 div list-style-type: disc
+28 div list-style-position: outside
+28 div border-collapse: separate
+28 div border-spacing: 0px
+28 div caption-side: top
+28 div table-layout: auto
+28 div empty-cells: show
+28 div outline-width: 3px
+28 div outline-style: none
+28 div outline-color: rgb(0, 0, 0)
+28 div flex-direction: row
+28 div flex-wrap: nowrap
+28 div justify-content: normal
+28 div align-items: normal
+28 div align-self: auto
+28 div align-content: normal
+28 div flex-grow: 0
+28 div flex-shrink: 1
+28 div flex-basis: auto
+28 div order: 0
+28 div row-gap: normal
+28 div column-gap: normal
+28 div min-width: 0px
+28 div min-height: 0px
+28 div max-width: none
+28 div max-height: none
+29 div display: table-cell
+29 div position: static
+29 div float: none
+29 div clear: none
+29 div visibility: visible
+29 div margin-top: 0px
+29 div margin-right: 0px
+29 div margin-bottom: 0px
+29 div margin-left: 0px
+29 div padding-top: 0px
+29 div padding-right: 0px
+29 div padding-bottom: 0px
+29 div padding-left: 0px
+29 div border-top-width: 0px
+29 div border-right-width: 0px
+29 div border-bottom-width: 0px
+29 div border-left-width: 0px
+29 div border-top-style: none
+29 div border-right-style: none
+29 div border-bottom-style: none
+29 div border-left-style: none
+29 div border-top-color: rgb(0, 0, 0)
+29 div border-right-color: rgb(0, 0, 0)
+29 div border-bottom-color: rgb(0, 0, 0)
+29 div border-left-color: rgb(0, 0, 0)
+29 div box-sizing: content-box
+29 div overflow-x: visible
+29 div overflow-y: visible
+29 div z-index: auto
+29 div cursor: auto
+29 div direction: ltr
+29 div unicode-bidi: isolate
+29 div color: rgb(0, 0, 0)
+29 div background-color: rgba(0, 0, 0, 0)
+29 div font-family: "Times New Roman"
+29 div font-size: 16px
+29 div font-style: normal
+29 div font-weight: 400
+29 div line-height: normal
+29 div text-align: start
+29 div text-decoration-line: none
+29 div text-decoration-style: solid
+29 div text-decoration-color: rgb(0, 0, 0)
+29 div text-transform: none
+29 div text-indent: 0px
+29 div text-overflow: clip
+29 div white-space: normal
+29 div word-break: normal
+29 div overflow-wrap: normal
+29 div vertical-align: baseline
+29 div letter-spacing: normal
+29 div word-spacing: 0px
+29 div opacity: 1
+29 div content: normal
+29 div list-style-type: disc
+29 div list-style-position: outside
+29 div border-collapse: separate
+29 div border-spacing: 0px
+29 div caption-side: top
+29 div table-layout: auto
+29 div empty-cells: show
+29 div outline-width: 3px
+29 div outline-style: none
+29 div outline-color: rgb(0, 0, 0)
+29 div flex-direction: row
+29 div flex-wrap: nowrap
+29 div justify-content: normal
+29 div align-items: normal
+29 div align-self: auto
+29 div align-content: normal
+29 div flex-grow: 0
+29 div flex-shrink: 1
+29 div flex-basis: auto
+29 div order: 0
+29 div row-gap: normal
+29 div column-gap: normal
+29 div min-width: 0px
+29 div min-height: 0px
+29 div max-width: none
+29 div max-height: none
+30 p display: block
+30 p position: static
+30 p float: none
+30 p clear: both
+30 p visibility: visible
+30 p margin-top: 16px
+30 p margin-right: 0px
+30 p margin-bottom: 16px
+30 p margin-left: 0px
+30 p padding-top: 0px
+30 p padding-right: 0px
+30 p padding-bottom: 0px
+30 p padding-left: 0px
+30 p border-top-width: 0px
+30 p border-right-width: 0px
+30 p border-bottom-width: 0px
+30 p border-left-width: 0px
+30 p border-top-style: none
+30 p border-right-style: none
+30 p border-bottom-style: none
+30 p border-left-style: none
+30 p border-top-color: rgb(0, 0, 0)
+30 p border-right-color: rgb(0, 0, 0)
+30 p border-bottom-color: rgb(0, 0, 0)
+30 p border-left-color: rgb(0, 0, 0)
+30 p box-sizing: content-box
+30 p overflow-x: visible
+30 p overflow-y: visible
+30 p z-index: auto
+30 p cursor: auto
+30 p direction: ltr
+30 p unicode-bidi: isolate
+30 p color: rgb(0, 0, 0)
+30 p background-color: rgba(0, 0, 0, 0)
+30 p font-family: "Times New Roman"
+30 p font-size: 16px
+30 p font-style: normal
+30 p font-weight: 400
+30 p line-height: normal
+30 p text-align: start
+30 p text-decoration-line: none
+30 p text-decoration-style: solid
+30 p text-decoration-color: rgb(0, 0, 0)
+30 p text-transform: none
+30 p text-indent: 0px
+30 p text-overflow: clip
+30 p white-space: normal
+30 p word-break: normal
+30 p overflow-wrap: normal
+30 p vertical-align: baseline
+30 p letter-spacing: normal
+30 p word-spacing: 0px
+30 p opacity: 1
+30 p content: normal
+30 p list-style-type: disc
+30 p list-style-position: outside
+30 p border-collapse: separate
+30 p border-spacing: 0px
+30 p caption-side: top
+30 p table-layout: auto
+30 p empty-cells: show
+30 p outline-width: 3px
+30 p outline-style: none
+30 p outline-color: rgb(0, 0, 0)
+30 p flex-direction: row
+30 p flex-wrap: nowrap
+30 p justify-content: normal
+30 p align-items: normal
+30 p align-self: auto
+30 p align-content: normal
+30 p flex-grow: 0
+30 p flex-shrink: 1
+30 p flex-basis: auto
+30 p order: 0
+30 p row-gap: normal
+30 p column-gap: normal
+30 p min-width: 0px
+30 p min-height: 0px
+30 p max-width: none
+30 p max-height: none
+31 p display: block
+31 p position: static
+31 p float: none
+31 p clear: none
+31 p visibility: hidden
+31 p margin-top: 16px
+31 p margin-right: 0px
+31 p margin-bottom: 16px
+31 p margin-left: 0px
+31 p padding-top: 0px
+31 p padding-right: 0px
+31 p padding-bottom: 0px
+31 p padding-left: 0px
+31 p border-top-width: 0px
+31 p border-right-width: 0px
+31 p border-bottom-width: 0px
+31 p border-left-width: 0px
+31 p border-top-style: none
+31 p border-right-style: none
+31 p border-bottom-style: none
+31 p border-left-style: none
+31 p border-top-color: rgb(0, 0, 0)
+31 p border-right-color: rgb(0, 0, 0)
+31 p border-bottom-color: rgb(0, 0, 0)
+31 p border-left-color: rgb(0, 0, 0)
+31 p box-sizing: content-box
+31 p overflow-x: visible
+31 p overflow-y: visible
+31 p z-index: auto
+31 p cursor: auto
+31 p direction: ltr
+31 p unicode-bidi: isolate
+31 p color: rgb(0, 0, 0)
+31 p background-color: rgba(0, 0, 0, 0)
+31 p font-family: "Times New Roman"
+31 p font-size: 16px
+31 p font-style: normal
+31 p font-weight: 400
+31 p line-height: normal
+31 p text-align: start
+31 p text-decoration-line: none
+31 p text-decoration-style: solid
+31 p text-decoration-color: rgb(0, 0, 0)
+31 p text-transform: none
+31 p text-indent: 0px
+31 p text-overflow: clip
+31 p white-space: normal
+31 p word-break: normal
+31 p overflow-wrap: normal
+31 p vertical-align: baseline
+31 p letter-spacing: normal
+31 p word-spacing: 0px
+31 p opacity: 1
+31 p content: normal
+31 p list-style-type: disc
+31 p list-style-position: outside
+31 p border-collapse: separate
+31 p border-spacing: 0px
+31 p caption-side: top
+31 p table-layout: auto
+31 p empty-cells: show
+31 p outline-width: 3px
+31 p outline-style: none
+31 p outline-color: rgb(0, 0, 0)
+31 p flex-direction: row
+31 p flex-wrap: nowrap
+31 p justify-content: normal
+31 p align-items: normal
+31 p align-self: auto
+31 p align-content: normal
+31 p flex-grow: 0
+31 p flex-shrink: 1
+31 p flex-basis: auto
+31 p order: 0
+31 p row-gap: normal
+31 p column-gap: normal
+31 p min-width: 0px
+31 p min-height: 0px
+31 p max-width: none
+31 p max-height: none
+32 span display: inline
+32 span position: static
+32 span float: none
+32 span clear: none
+32 span visibility: visible
+32 span margin-top: 0px
+32 span margin-right: 0px
+32 span margin-bottom: 0px
+32 span margin-left: 0px
+32 span padding-top: 0px
+32 span padding-right: 0px
+32 span padding-bottom: 0px
+32 span padding-left: 0px
+32 span border-top-width: 0px
+32 span border-right-width: 0px
+32 span border-bottom-width: 0px
+32 span border-left-width: 0px
+32 span border-top-style: none
+32 span border-right-style: none
+32 span border-bottom-style: none
+32 span border-left-style: none
+32 span border-top-color: rgb(0, 0, 0)
+32 span border-right-color: rgb(0, 0, 0)
+32 span border-bottom-color: rgb(0, 0, 0)
+32 span border-left-color: rgb(0, 0, 0)
+32 span box-sizing: content-box
+32 span overflow-x: visible
+32 span overflow-y: visible
+32 span z-index: auto
+32 span cursor: auto
+32 span direction: ltr
+32 span unicode-bidi: normal
+32 span color: rgb(0, 0, 0)
+32 span background-color: rgba(0, 0, 0, 0)
+32 span font-family: "Times New Roman"
+32 span font-size: 16px
+32 span font-style: normal
+32 span font-weight: 400
+32 span line-height: normal
+32 span text-align: start
+32 span text-decoration-line: none
+32 span text-decoration-style: solid
+32 span text-decoration-color: rgb(0, 0, 0)
+32 span text-transform: none
+32 span text-indent: 0px
+32 span text-overflow: clip
+32 span white-space: normal
+32 span word-break: normal
+32 span overflow-wrap: normal
+32 span vertical-align: baseline
+32 span letter-spacing: normal
+32 span word-spacing: 0px
+32 span opacity: 1
+32 span content: normal
+32 span list-style-type: disc
+32 span list-style-position: outside
+32 span border-collapse: separate
+32 span border-spacing: 0px
+32 span caption-side: top
+32 span table-layout: auto
+32 span empty-cells: show
+32 span outline-width: 3px
+32 span outline-style: none
+32 span outline-color: rgb(0, 0, 0)
+32 span flex-direction: row
+32 span flex-wrap: nowrap
+32 span justify-content: normal
+32 span align-items: normal
+32 span align-self: auto
+32 span align-content: normal
+32 span flex-grow: 0
+32 span flex-shrink: 1
+32 span flex-basis: auto
+32 span order: 0
+32 span row-gap: normal
+32 span column-gap: normal
+32 span min-width: 0px
+32 span min-height: 0px
+32 span max-width: none
+32 span max-height: none
+33 p display: block
+33 p position: static
+33 p float: none
+33 p clear: none
+33 p visibility: collapse
+33 p margin-top: 16px
+33 p margin-right: 0px
+33 p margin-bottom: 16px
+33 p margin-left: 0px
+33 p padding-top: 0px
+33 p padding-right: 0px
+33 p padding-bottom: 0px
+33 p padding-left: 0px
+33 p border-top-width: 0px
+33 p border-right-width: 0px
+33 p border-bottom-width: 0px
+33 p border-left-width: 0px
+33 p border-top-style: none
+33 p border-right-style: none
+33 p border-bottom-style: none
+33 p border-left-style: none
+33 p border-top-color: rgb(0, 0, 0)
+33 p border-right-color: rgb(0, 0, 0)
+33 p border-bottom-color: rgb(0, 0, 0)
+33 p border-left-color: rgb(0, 0, 0)
+33 p box-sizing: content-box
+33 p overflow-x: visible
+33 p overflow-y: visible
+33 p z-index: auto
+33 p cursor: auto
+33 p direction: ltr
+33 p unicode-bidi: isolate
+33 p color: rgb(0, 0, 0)
+33 p background-color: rgba(0, 0, 0, 0)
+33 p font-family: "Times New Roman"
+33 p font-size: 16px
+33 p font-style: normal
+33 p font-weight: 400
+33 p line-height: normal
+33 p text-align: start
+33 p text-decoration-line: none
+33 p text-decoration-style: solid
+33 p text-decoration-color: rgb(0, 0, 0)
+33 p text-transform: none
+33 p text-indent: 0px
+33 p text-overflow: clip
+33 p white-space: normal
+33 p word-break: normal
+33 p overflow-wrap: normal
+33 p vertical-align: baseline
+33 p letter-spacing: normal
+33 p word-spacing: 0px
+33 p opacity: 1
+33 p content: normal
+33 p list-style-type: disc
+33 p list-style-position: outside
+33 p border-collapse: separate
+33 p border-spacing: 0px
+33 p caption-side: top
+33 p table-layout: auto
+33 p empty-cells: show
+33 p outline-width: 3px
+33 p outline-style: none
+33 p outline-color: rgb(0, 0, 0)
+33 p flex-direction: row
+33 p flex-wrap: nowrap
+33 p justify-content: normal
+33 p align-items: normal
+33 p align-self: auto
+33 p align-content: normal
+33 p flex-grow: 0
+33 p flex-shrink: 1
+33 p flex-basis: auto
+33 p order: 0
+33 p row-gap: normal
+33 p column-gap: normal
+33 p min-width: 0px
+33 p min-height: 0px
+33 p max-width: none
+33 p max-height: none
+34 p display: block
+34 p position: static
+34 p float: none
+34 p clear: none
+34 p visibility: visible
+34 p margin-top: 16px
+34 p margin-right: 0px
+34 p margin-bottom: 16px
+34 p margin-left: 0px
+34 p padding-top: 0px
+34 p padding-right: 0px
+34 p padding-bottom: 0px
+34 p padding-left: 0px
+34 p border-top-width: 0px
+34 p border-right-width: 0px
+34 p border-bottom-width: 0px
+34 p border-left-width: 0px
+34 p border-top-style: none
+34 p border-right-style: none
+34 p border-bottom-style: none
+34 p border-left-style: none
+34 p border-top-color: rgb(0, 0, 0)
+34 p border-right-color: rgb(0, 0, 0)
+34 p border-bottom-color: rgb(0, 0, 0)
+34 p border-left-color: rgb(0, 0, 0)
+34 p box-sizing: border-box
+34 p overflow-x: visible
+34 p overflow-y: visible
+34 p z-index: auto
+34 p cursor: auto
+34 p direction: ltr
+34 p unicode-bidi: isolate
+34 p color: rgb(0, 0, 0)
+34 p background-color: rgba(0, 0, 0, 0)
+34 p font-family: "Times New Roman"
+34 p font-size: 16px
+34 p font-style: normal
+34 p font-weight: 400
+34 p line-height: normal
+34 p text-align: start
+34 p text-decoration-line: none
+34 p text-decoration-style: solid
+34 p text-decoration-color: rgb(0, 0, 0)
+34 p text-transform: none
+34 p text-indent: 0px
+34 p text-overflow: clip
+34 p white-space: normal
+34 p word-break: normal
+34 p overflow-wrap: normal
+34 p vertical-align: baseline
+34 p letter-spacing: normal
+34 p word-spacing: 0px
+34 p opacity: 1
+34 p content: normal
+34 p list-style-type: disc
+34 p list-style-position: outside
+34 p border-collapse: separate
+34 p border-spacing: 0px
+34 p caption-side: top
+34 p table-layout: auto
+34 p empty-cells: show
+34 p outline-width: 3px
+34 p outline-style: none
+34 p outline-color: rgb(0, 0, 0)
+34 p flex-direction: row
+34 p flex-wrap: nowrap
+34 p justify-content: normal
+34 p align-items: normal
+34 p align-self: auto
+34 p align-content: normal
+34 p flex-grow: 0
+34 p flex-shrink: 1
+34 p flex-basis: auto
+34 p order: 0
+34 p row-gap: normal
+34 p column-gap: normal
+34 p min-width: 0px
+34 p min-height: 0px
+34 p max-width: none
+34 p max-height: none
+35 p display: block
+35 p position: static
+35 p float: none
+35 p clear: none
+35 p visibility: visible
+35 p margin-top: 16px
+35 p margin-right: 0px
+35 p margin-bottom: 16px
+35 p margin-left: 0px
+35 p padding-top: 0px
+35 p padding-right: 0px
+35 p padding-bottom: 0px
+35 p padding-left: 0px
+35 p border-top-width: 0px
+35 p border-right-width: 0px
+35 p border-bottom-width: 0px
+35 p border-left-width: 0px
+35 p border-top-style: none
+35 p border-right-style: none
+35 p border-bottom-style: none
+35 p border-left-style: none
+35 p border-top-color: rgb(0, 0, 0)
+35 p border-right-color: rgb(0, 0, 0)
+35 p border-bottom-color: rgb(0, 0, 0)
+35 p border-left-color: rgb(0, 0, 0)
+35 p box-sizing: content-box
+35 p overflow-x: visible
+35 p overflow-y: visible
+35 p z-index: auto
+35 p cursor: pointer
+35 p direction: ltr
+35 p unicode-bidi: isolate
+35 p color: rgb(0, 0, 0)
+35 p background-color: rgba(0, 0, 0, 0)
+35 p font-family: "Times New Roman"
+35 p font-size: 16px
+35 p font-style: normal
+35 p font-weight: 400
+35 p line-height: normal
+35 p text-align: start
+35 p text-decoration-line: none
+35 p text-decoration-style: solid
+35 p text-decoration-color: rgb(0, 0, 0)
+35 p text-transform: none
+35 p text-indent: 0px
+35 p text-overflow: clip
+35 p white-space: normal
+35 p word-break: normal
+35 p overflow-wrap: normal
+35 p vertical-align: baseline
+35 p letter-spacing: normal
+35 p word-spacing: 0px
+35 p opacity: 1
+35 p content: normal
+35 p list-style-type: disc
+35 p list-style-position: outside
+35 p border-collapse: separate
+35 p border-spacing: 0px
+35 p caption-side: top
+35 p table-layout: auto
+35 p empty-cells: show
+35 p outline-width: 3px
+35 p outline-style: none
+35 p outline-color: rgb(0, 0, 0)
+35 p flex-direction: row
+35 p flex-wrap: nowrap
+35 p justify-content: normal
+35 p align-items: normal
+35 p align-self: auto
+35 p align-content: normal
+35 p flex-grow: 0
+35 p flex-shrink: 1
+35 p flex-basis: auto
+35 p order: 0
+35 p row-gap: normal
+35 p column-gap: normal
+35 p min-width: 0px
+35 p min-height: 0px
+35 p max-width: none
+35 p max-height: none
+36 span display: inline
+36 span position: static
+36 span float: none
+36 span clear: none
+36 span visibility: visible
+36 span margin-top: 0px
+36 span margin-right: 0px
+36 span margin-bottom: 0px
+36 span margin-left: 0px
+36 span padding-top: 0px
+36 span padding-right: 0px
+36 span padding-bottom: 0px
+36 span padding-left: 0px
+36 span border-top-width: 0px
+36 span border-right-width: 0px
+36 span border-bottom-width: 0px
+36 span border-left-width: 0px
+36 span border-top-style: none
+36 span border-right-style: none
+36 span border-bottom-style: none
+36 span border-left-style: none
+36 span border-top-color: rgb(0, 0, 0)
+36 span border-right-color: rgb(0, 0, 0)
+36 span border-bottom-color: rgb(0, 0, 0)
+36 span border-left-color: rgb(0, 0, 0)
+36 span box-sizing: content-box
+36 span overflow-x: visible
+36 span overflow-y: visible
+36 span z-index: auto
+36 span cursor: url("file:///D:/Projects/minic-os/build/css_test/refwork/x.cur"), text
+36 span direction: ltr
+36 span unicode-bidi: normal
+36 span color: rgb(0, 0, 0)
+36 span background-color: rgba(0, 0, 0, 0)
+36 span font-family: "Times New Roman"
+36 span font-size: 16px
+36 span font-style: normal
+36 span font-weight: 400
+36 span line-height: normal
+36 span text-align: start
+36 span text-decoration-line: none
+36 span text-decoration-style: solid
+36 span text-decoration-color: rgb(0, 0, 0)
+36 span text-transform: none
+36 span text-indent: 0px
+36 span text-overflow: clip
+36 span white-space: normal
+36 span word-break: normal
+36 span overflow-wrap: normal
+36 span vertical-align: baseline
+36 span letter-spacing: normal
+36 span word-spacing: 0px
+36 span opacity: 1
+36 span content: normal
+36 span list-style-type: disc
+36 span list-style-position: outside
+36 span border-collapse: separate
+36 span border-spacing: 0px
+36 span caption-side: top
+36 span table-layout: auto
+36 span empty-cells: show
+36 span outline-width: 3px
+36 span outline-style: none
+36 span outline-color: rgb(0, 0, 0)
+36 span flex-direction: row
+36 span flex-wrap: nowrap
+36 span justify-content: normal
+36 span align-items: normal
+36 span align-self: auto
+36 span align-content: normal
+36 span flex-grow: 0
+36 span flex-shrink: 1
+36 span flex-basis: auto
+36 span order: 0
+36 span row-gap: normal
+36 span column-gap: normal
+36 span min-width: 0px
+36 span min-height: 0px
+36 span max-width: none
+36 span max-height: none
+37 p display: block
+37 p position: relative
+37 p float: none
+37 p clear: none
+37 p visibility: visible
+37 p margin-top: 16px
+37 p margin-right: 0px
+37 p margin-bottom: 16px
+37 p margin-left: 0px
+37 p padding-top: 0px
+37 p padding-right: 0px
+37 p padding-bottom: 0px
+37 p padding-left: 0px
+37 p border-top-width: 0px
+37 p border-right-width: 0px
+37 p border-bottom-width: 0px
+37 p border-left-width: 0px
+37 p border-top-style: none
+37 p border-right-style: none
+37 p border-bottom-style: none
+37 p border-left-style: none
+37 p border-top-color: rgb(0, 0, 0)
+37 p border-right-color: rgb(0, 0, 0)
+37 p border-bottom-color: rgb(0, 0, 0)
+37 p border-left-color: rgb(0, 0, 0)
+37 p box-sizing: content-box
+37 p overflow-x: visible
+37 p overflow-y: visible
+37 p z-index: 2
+37 p cursor: auto
+37 p direction: ltr
+37 p unicode-bidi: isolate
+37 p color: rgb(0, 0, 0)
+37 p background-color: rgba(0, 0, 0, 0)
+37 p font-family: "Times New Roman"
+37 p font-size: 16px
+37 p font-style: normal
+37 p font-weight: 400
+37 p line-height: normal
+37 p text-align: start
+37 p text-decoration-line: none
+37 p text-decoration-style: solid
+37 p text-decoration-color: rgb(0, 0, 0)
+37 p text-transform: none
+37 p text-indent: 0px
+37 p text-overflow: clip
+37 p white-space: normal
+37 p word-break: normal
+37 p overflow-wrap: normal
+37 p vertical-align: baseline
+37 p letter-spacing: normal
+37 p word-spacing: 0px
+37 p opacity: 1
+37 p content: normal
+37 p list-style-type: disc
+37 p list-style-position: outside
+37 p border-collapse: separate
+37 p border-spacing: 0px
+37 p caption-side: top
+37 p table-layout: auto
+37 p empty-cells: show
+37 p outline-width: 3px
+37 p outline-style: none
+37 p outline-color: rgb(0, 0, 0)
+37 p flex-direction: row
+37 p flex-wrap: nowrap
+37 p justify-content: normal
+37 p align-items: normal
+37 p align-self: auto
+37 p align-content: normal
+37 p flex-grow: 0
+37 p flex-shrink: 1
+37 p flex-basis: auto
+37 p order: 0
+37 p row-gap: normal
+37 p column-gap: normal
+37 p min-width: 0px
+37 p min-height: 0px
+37 p max-width: none
+37 p max-height: none
+38 div display: block
+38 div position: static
+38 div float: none
+38 div clear: none
+38 div visibility: visible
+38 div margin-top: 0px
+38 div margin-right: 0px
+38 div margin-bottom: 0px
+38 div margin-left: 0px
+38 div padding-top: 0px
+38 div padding-right: 0px
+38 div padding-bottom: 0px
+38 div padding-left: 0px
+38 div border-top-width: 0px
+38 div border-right-width: 0px
+38 div border-bottom-width: 0px
+38 div border-left-width: 0px
+38 div border-top-style: none
+38 div border-right-style: none
+38 div border-bottom-style: none
+38 div border-left-style: none
+38 div border-top-color: rgb(0, 0, 0)
+38 div border-right-color: rgb(0, 0, 0)
+38 div border-bottom-color: rgb(0, 0, 0)
+38 div border-left-color: rgb(0, 0, 0)
+38 div box-sizing: content-box
+38 div overflow-x: visible
+38 div overflow-y: visible
+38 div z-index: auto
+38 div cursor: auto
+38 div direction: ltr
+38 div unicode-bidi: isolate
+38 div color: rgb(0, 0, 0)
+38 div background-color: rgba(0, 0, 0, 0)
+38 div font-family: "Times New Roman"
+38 div font-size: 16px
+38 div font-style: normal
+38 div font-weight: 400
+38 div line-height: normal
+38 div text-align: center
+38 div text-decoration-line: none
+38 div text-decoration-style: solid
+38 div text-decoration-color: rgb(0, 0, 0)
+38 div text-transform: none
+38 div text-indent: 0px
+38 div text-overflow: clip
+38 div white-space: normal
+38 div word-break: normal
+38 div overflow-wrap: normal
+38 div vertical-align: baseline
+38 div letter-spacing: normal
+38 div word-spacing: 0px
+38 div opacity: 1
+38 div content: normal
+38 div list-style-type: disc
+38 div list-style-position: outside
+38 div border-collapse: separate
+38 div border-spacing: 0px
+38 div caption-side: top
+38 div table-layout: auto
+38 div empty-cells: show
+38 div outline-width: 3px
+38 div outline-style: none
+38 div outline-color: rgb(0, 0, 0)
+38 div flex-direction: row
+38 div flex-wrap: nowrap
+38 div justify-content: normal
+38 div align-items: normal
+38 div align-self: auto
+38 div align-content: normal
+38 div flex-grow: 0
+38 div flex-shrink: 1
+38 div flex-basis: auto
+38 div order: 0
+38 div row-gap: normal
+38 div column-gap: normal
+38 div min-width: 0px
+38 div min-height: 0px
+38 div max-width: none
+38 div max-height: none
+39 p display: block
+39 p position: static
+39 p float: none
+39 p clear: none
+39 p visibility: visible
+39 p margin-top: 16px
+39 p margin-right: 0px
+39 p margin-bottom: 16px
+39 p margin-left: 0px
+39 p padding-top: 0px
+39 p padding-right: 0px
+39 p padding-bottom: 0px
+39 p padding-left: 0px
+39 p border-top-width: 0px
+39 p border-right-width: 0px
+39 p border-bottom-width: 0px
+39 p border-left-width: 0px
+39 p border-top-style: none
+39 p border-right-style: none
+39 p border-bottom-style: none
+39 p border-left-style: none
+39 p border-top-color: rgb(0, 0, 0)
+39 p border-right-color: rgb(0, 0, 0)
+39 p border-bottom-color: rgb(0, 0, 0)
+39 p border-left-color: rgb(0, 0, 0)
+39 p box-sizing: content-box
+39 p overflow-x: visible
+39 p overflow-y: visible
+39 p z-index: auto
+39 p cursor: auto
+39 p direction: ltr
+39 p unicode-bidi: isolate
+39 p color: rgb(0, 0, 0)
+39 p background-color: rgba(0, 0, 0, 0)
+39 p font-family: "Times New Roman"
+39 p font-size: 16px
+39 p font-style: normal
+39 p font-weight: 400
+39 p line-height: normal
+39 p text-align: center
+39 p text-decoration-line: none
+39 p text-decoration-style: solid
+39 p text-decoration-color: rgb(0, 0, 0)
+39 p text-transform: none
+39 p text-indent: 0px
+39 p text-overflow: clip
+39 p white-space: normal
+39 p word-break: normal
+39 p overflow-wrap: normal
+39 p vertical-align: baseline
+39 p letter-spacing: normal
+39 p word-spacing: 0px
+39 p opacity: 1
+39 p content: normal
+39 p list-style-type: disc
+39 p list-style-position: outside
+39 p border-collapse: separate
+39 p border-spacing: 0px
+39 p caption-side: top
+39 p table-layout: auto
+39 p empty-cells: show
+39 p outline-width: 3px
+39 p outline-style: none
+39 p outline-color: rgb(0, 0, 0)
+39 p flex-direction: row
+39 p flex-wrap: nowrap
+39 p justify-content: normal
+39 p align-items: normal
+39 p align-self: auto
+39 p align-content: normal
+39 p flex-grow: 0
+39 p flex-shrink: 1
+39 p flex-basis: auto
+39 p order: 0
+39 p row-gap: normal
+39 p column-gap: normal
+39 p min-width: 0px
+39 p min-height: 0px
+39 p max-width: none
+39 p max-height: none
+40 p display: block
+40 p position: static
+40 p float: none
+40 p clear: none
+40 p visibility: visible
+40 p margin-top: 16px
+40 p margin-right: 0px
+40 p margin-bottom: 16px
+40 p margin-left: 0px
+40 p padding-top: 0px
+40 p padding-right: 0px
+40 p padding-bottom: 0px
+40 p padding-left: 0px
+40 p border-top-width: 0px
+40 p border-right-width: 0px
+40 p border-bottom-width: 0px
+40 p border-left-width: 0px
+40 p border-top-style: none
+40 p border-right-style: none
+40 p border-bottom-style: none
+40 p border-left-style: none
+40 p border-top-color: rgb(0, 0, 0)
+40 p border-right-color: rgb(0, 0, 0)
+40 p border-bottom-color: rgb(0, 0, 0)
+40 p border-left-color: rgb(0, 0, 0)
+40 p box-sizing: content-box
+40 p overflow-x: visible
+40 p overflow-y: visible
+40 p z-index: auto
+40 p cursor: auto
+40 p direction: ltr
+40 p unicode-bidi: isolate
+40 p color: rgb(0, 0, 0)
+40 p background-color: rgba(0, 0, 0, 0)
+40 p font-family: "Times New Roman"
+40 p font-size: 16px
+40 p font-style: normal
+40 p font-weight: 400
+40 p line-height: normal
+40 p text-align: end
+40 p text-decoration-line: none
+40 p text-decoration-style: solid
+40 p text-decoration-color: rgb(0, 0, 0)
+40 p text-transform: none
+40 p text-indent: 0px
+40 p text-overflow: clip
+40 p white-space: normal
+40 p word-break: normal
+40 p overflow-wrap: normal
+40 p vertical-align: baseline
+40 p letter-spacing: normal
+40 p word-spacing: 0px
+40 p opacity: 1
+40 p content: normal
+40 p list-style-type: disc
+40 p list-style-position: outside
+40 p border-collapse: separate
+40 p border-spacing: 0px
+40 p caption-side: top
+40 p table-layout: auto
+40 p empty-cells: show
+40 p outline-width: 3px
+40 p outline-style: none
+40 p outline-color: rgb(0, 0, 0)
+40 p flex-direction: row
+40 p flex-wrap: nowrap
+40 p justify-content: normal
+40 p align-items: normal
+40 p align-self: auto
+40 p align-content: normal
+40 p flex-grow: 0
+40 p flex-shrink: 1
+40 p flex-basis: auto
+40 p order: 0
+40 p row-gap: normal
+40 p column-gap: normal
+40 p min-width: 0px
+40 p min-height: 0px
+40 p max-width: none
+40 p max-height: none
+41 p display: block
+41 p position: static
+41 p float: none
+41 p clear: none
+41 p visibility: visible
+41 p margin-top: 16px
+41 p margin-right: 0px
+41 p margin-bottom: 16px
+41 p margin-left: 0px
+41 p padding-top: 0px
+41 p padding-right: 0px
+41 p padding-bottom: 0px
+41 p padding-left: 0px
+41 p border-top-width: 0px
+41 p border-right-width: 0px
+41 p border-bottom-width: 0px
+41 p border-left-width: 0px
+41 p border-top-style: none
+41 p border-right-style: none
+41 p border-bottom-style: none
+41 p border-left-style: none
+41 p border-top-color: rgb(0, 0, 0)
+41 p border-right-color: rgb(0, 0, 0)
+41 p border-bottom-color: rgb(0, 0, 0)
+41 p border-left-color: rgb(0, 0, 0)
+41 p box-sizing: content-box
+41 p overflow-x: visible
+41 p overflow-y: visible
+41 p z-index: auto
+41 p cursor: auto
+41 p direction: ltr
+41 p unicode-bidi: isolate
+41 p color: rgb(0, 0, 0)
+41 p background-color: rgba(0, 0, 0, 0)
+41 p font-family: "Times New Roman"
+41 p font-size: 16px
+41 p font-style: normal
+41 p font-weight: 400
+41 p line-height: normal
+41 p text-align: justify
+41 p text-decoration-line: none
+41 p text-decoration-style: solid
+41 p text-decoration-color: rgb(0, 0, 0)
+41 p text-transform: none
+41 p text-indent: 0px
+41 p text-overflow: clip
+41 p white-space: normal
+41 p word-break: normal
+41 p overflow-wrap: normal
+41 p vertical-align: baseline
+41 p letter-spacing: normal
+41 p word-spacing: 0px
+41 p opacity: 1
+41 p content: normal
+41 p list-style-type: disc
+41 p list-style-position: outside
+41 p border-collapse: separate
+41 p border-spacing: 0px
+41 p caption-side: top
+41 p table-layout: auto
+41 p empty-cells: show
+41 p outline-width: 3px
+41 p outline-style: none
+41 p outline-color: rgb(0, 0, 0)
+41 p flex-direction: row
+41 p flex-wrap: nowrap
+41 p justify-content: normal
+41 p align-items: normal
+41 p align-self: auto
+41 p align-content: normal
+41 p flex-grow: 0
+41 p flex-shrink: 1
+41 p flex-basis: auto
+41 p order: 0
+41 p row-gap: normal
+41 p column-gap: normal
+41 p min-width: 0px
+41 p min-height: 0px
+41 p max-width: none
+41 p max-height: none
+42 p display: block
+42 p position: static
+42 p float: none
+42 p clear: none
+42 p visibility: visible
+42 p margin-top: 16px
+42 p margin-right: 0px
+42 p margin-bottom: 16px
+42 p margin-left: 0px
+42 p padding-top: 0px
+42 p padding-right: 0px
+42 p padding-bottom: 0px
+42 p padding-left: 0px
+42 p border-top-width: 0px
+42 p border-right-width: 0px
+42 p border-bottom-width: 0px
+42 p border-left-width: 0px
+42 p border-top-style: none
+42 p border-right-style: none
+42 p border-bottom-style: none
+42 p border-left-style: none
+42 p border-top-color: rgb(0, 0, 0)
+42 p border-right-color: rgb(0, 0, 0)
+42 p border-bottom-color: rgb(0, 0, 0)
+42 p border-left-color: rgb(0, 0, 0)
+42 p box-sizing: content-box
+42 p overflow-x: visible
+42 p overflow-y: visible
+42 p z-index: auto
+42 p cursor: auto
+42 p direction: ltr
+42 p unicode-bidi: isolate
+42 p color: rgb(0, 0, 0)
+42 p background-color: rgba(0, 0, 0, 0)
+42 p font-family: "Times New Roman"
+42 p font-size: 16px
+42 p font-style: normal
+42 p font-weight: 400
+42 p line-height: normal
+42 p text-align: start
+42 p text-decoration-line: none
+42 p text-decoration-style: solid
+42 p text-decoration-color: rgb(0, 0, 0)
+42 p text-transform: capitalize
+42 p text-indent: 0px
+42 p text-overflow: clip
+42 p white-space: normal
+42 p word-break: normal
+42 p overflow-wrap: normal
+42 p vertical-align: baseline
+42 p letter-spacing: normal
+42 p word-spacing: 0px
+42 p opacity: 1
+42 p content: normal
+42 p list-style-type: disc
+42 p list-style-position: outside
+42 p border-collapse: separate
+42 p border-spacing: 0px
+42 p caption-side: top
+42 p table-layout: auto
+42 p empty-cells: show
+42 p outline-width: 3px
+42 p outline-style: none
+42 p outline-color: rgb(0, 0, 0)
+42 p flex-direction: row
+42 p flex-wrap: nowrap
+42 p justify-content: normal
+42 p align-items: normal
+42 p align-self: auto
+42 p align-content: normal
+42 p flex-grow: 0
+42 p flex-shrink: 1
+42 p flex-basis: auto
+42 p order: 0
+42 p row-gap: normal
+42 p column-gap: normal
+42 p min-width: 0px
+42 p min-height: 0px
+42 p max-width: none
+42 p max-height: none
+43 p display: block
+43 p position: static
+43 p float: none
+43 p clear: none
+43 p visibility: visible
+43 p margin-top: 16px
+43 p margin-right: 0px
+43 p margin-bottom: 16px
+43 p margin-left: 0px
+43 p padding-top: 0px
+43 p padding-right: 0px
+43 p padding-bottom: 0px
+43 p padding-left: 0px
+43 p border-top-width: 0px
+43 p border-right-width: 0px
+43 p border-bottom-width: 0px
+43 p border-left-width: 0px
+43 p border-top-style: none
+43 p border-right-style: none
+43 p border-bottom-style: none
+43 p border-left-style: none
+43 p border-top-color: rgb(0, 0, 0)
+43 p border-right-color: rgb(0, 0, 0)
+43 p border-bottom-color: rgb(0, 0, 0)
+43 p border-left-color: rgb(0, 0, 0)
+43 p box-sizing: content-box
+43 p overflow-x: visible
+43 p overflow-y: visible
+43 p z-index: auto
+43 p cursor: auto
+43 p direction: ltr
+43 p unicode-bidi: isolate
+43 p color: rgb(0, 0, 0)
+43 p background-color: rgba(0, 0, 0, 0)
+43 p font-family: "Times New Roman"
+43 p font-size: 16px
+43 p font-style: normal
+43 p font-weight: 400
+43 p line-height: normal
+43 p text-align: start
+43 p text-decoration-line: none
+43 p text-decoration-style: solid
+43 p text-decoration-color: rgb(0, 0, 0)
+43 p text-transform: none
+43 p text-indent: 0px
+43 p text-overflow: clip
+43 p white-space: normal
+43 p word-break: break-all
+43 p overflow-wrap: anywhere
+43 p vertical-align: baseline
+43 p letter-spacing: normal
+43 p word-spacing: 0px
+43 p opacity: 1
+43 p content: normal
+43 p list-style-type: disc
+43 p list-style-position: outside
+43 p border-collapse: separate
+43 p border-spacing: 0px
+43 p caption-side: top
+43 p table-layout: auto
+43 p empty-cells: show
+43 p outline-width: 3px
+43 p outline-style: none
+43 p outline-color: rgb(0, 0, 0)
+43 p flex-direction: row
+43 p flex-wrap: nowrap
+43 p justify-content: normal
+43 p align-items: normal
+43 p align-self: auto
+43 p align-content: normal
+43 p flex-grow: 0
+43 p flex-shrink: 1
+43 p flex-basis: auto
+43 p order: 0
+43 p row-gap: normal
+43 p column-gap: normal
+43 p min-width: 0px
+43 p min-height: 0px
+43 p max-width: none
+43 p max-height: none
+44 p display: block
+44 p position: static
+44 p float: none
+44 p clear: none
+44 p visibility: visible
+44 p margin-top: 16px
+44 p margin-right: 0px
+44 p margin-bottom: 16px
+44 p margin-left: 0px
+44 p padding-top: 0px
+44 p padding-right: 0px
+44 p padding-bottom: 0px
+44 p padding-left: 0px
+44 p border-top-width: 0px
+44 p border-right-width: 0px
+44 p border-bottom-width: 0px
+44 p border-left-width: 0px
+44 p border-top-style: none
+44 p border-right-style: none
+44 p border-bottom-style: none
+44 p border-left-style: none
+44 p border-top-color: rgb(0, 0, 0)
+44 p border-right-color: rgb(0, 0, 0)
+44 p border-bottom-color: rgb(0, 0, 0)
+44 p border-left-color: rgb(0, 0, 0)
+44 p box-sizing: content-box
+44 p overflow-x: visible
+44 p overflow-y: visible
+44 p z-index: auto
+44 p cursor: auto
+44 p direction: ltr
+44 p unicode-bidi: isolate
+44 p color: rgb(0, 0, 0)
+44 p background-color: rgba(0, 0, 0, 0)
+44 p font-family: "Times New Roman"
+44 p font-size: 16px
+44 p font-style: normal
+44 p font-weight: 400
+44 p line-height: normal
+44 p text-align: start
+44 p text-decoration-line: none
+44 p text-decoration-style: solid
+44 p text-decoration-color: rgb(0, 0, 0)
+44 p text-transform: none
+44 p text-indent: 0px
+44 p text-overflow: ellipsis
+44 p white-space: normal
+44 p word-break: normal
+44 p overflow-wrap: normal
+44 p vertical-align: baseline
+44 p letter-spacing: normal
+44 p word-spacing: 0px
+44 p opacity: 1
+44 p content: normal
+44 p list-style-type: disc
+44 p list-style-position: outside
+44 p border-collapse: separate
+44 p border-spacing: 0px
+44 p caption-side: top
+44 p table-layout: auto
+44 p empty-cells: show
+44 p outline-width: 3px
+44 p outline-style: none
+44 p outline-color: rgb(0, 0, 0)
+44 p flex-direction: row
+44 p flex-wrap: nowrap
+44 p justify-content: normal
+44 p align-items: normal
+44 p align-self: auto
+44 p align-content: normal
+44 p flex-grow: 0
+44 p flex-shrink: 1
+44 p flex-basis: auto
+44 p order: 0
+44 p row-gap: normal
+44 p column-gap: normal
+44 p min-width: 0px
+44 p min-height: 0px
+44 p max-width: none
+44 p max-height: none
+45 p display: block
+45 p position: static
+45 p float: none
+45 p clear: none
+45 p visibility: visible
+45 p margin-top: 16px
+45 p margin-right: 0px
+45 p margin-bottom: 16px
+45 p margin-left: 0px
+45 p padding-top: 0px
+45 p padding-right: 0px
+45 p padding-bottom: 0px
+45 p padding-left: 0px
+45 p border-top-width: 0px
+45 p border-right-width: 0px
+45 p border-bottom-width: 0px
+45 p border-left-width: 0px
+45 p border-top-style: none
+45 p border-right-style: none
+45 p border-bottom-style: none
+45 p border-left-style: none
+45 p border-top-color: rgb(0, 0, 0)
+45 p border-right-color: rgb(0, 0, 0)
+45 p border-bottom-color: rgb(0, 0, 0)
+45 p border-left-color: rgb(0, 0, 0)
+45 p box-sizing: content-box
+45 p overflow-x: visible
+45 p overflow-y: visible
+45 p z-index: auto
+45 p cursor: auto
+45 p direction: ltr
+45 p unicode-bidi: isolate
+45 p color: rgb(0, 0, 0)
+45 p background-color: rgba(0, 0, 0, 0)
+45 p font-family: "Times New Roman"
+45 p font-size: 16px
+45 p font-style: normal
+45 p font-weight: 400
+45 p line-height: normal
+45 p text-align: start
+45 p text-decoration-line: none
+45 p text-decoration-style: solid
+45 p text-decoration-color: rgb(0, 0, 0)
+45 p text-transform: none
+45 p text-indent: 0px
+45 p text-overflow: clip
+45 p white-space: normal
+45 p word-break: normal
+45 p overflow-wrap: normal
+45 p vertical-align: baseline
+45 p letter-spacing: normal
+45 p word-spacing: 0px
+45 p opacity: 1
+45 p content: normal
+45 p list-style-type: disc
+45 p list-style-position: outside
+45 p border-collapse: separate
+45 p border-spacing: 0px
+45 p caption-side: top
+45 p table-layout: auto
+45 p empty-cells: show
+45 p outline-width: 3px
+45 p outline-style: none
+45 p outline-color: rgb(0, 0, 0)
+45 p flex-direction: row
+45 p flex-wrap: nowrap
+45 p justify-content: normal
+45 p align-items: normal
+45 p align-self: auto
+45 p align-content: normal
+45 p flex-grow: 0
+45 p flex-shrink: 1
+45 p flex-basis: auto
+45 p order: 0
+45 p row-gap: normal
+45 p column-gap: normal
+45 p min-width: 0px
+45 p min-height: 0px
+45 p max-width: none
+45 p max-height: none
+46 table display: table
+46 table position: static
+46 table float: none
+46 table clear: none
+46 table visibility: visible
+46 table margin-top: 0px
+46 table margin-right: 0px
+46 table margin-bottom: 0px
+46 table margin-left: 0px
+46 table padding-top: 0px
+46 table padding-right: 0px
+46 table padding-bottom: 0px
+46 table padding-left: 0px
+46 table border-top-width: 0px
+46 table border-right-width: 0px
+46 table border-bottom-width: 0px
+46 table border-left-width: 0px
+46 table border-top-style: none
+46 table border-right-style: none
+46 table border-bottom-style: none
+46 table border-left-style: none
+46 table border-top-color: rgb(0, 0, 0)
+46 table border-right-color: rgb(0, 0, 0)
+46 table border-bottom-color: rgb(0, 0, 0)
+46 table border-left-color: rgb(0, 0, 0)
+46 table box-sizing: border-box
+46 table overflow-x: visible
+46 table overflow-y: visible
+46 table z-index: auto
+46 table cursor: auto
+46 table direction: ltr
+46 table unicode-bidi: isolate
+46 table color: rgb(0, 0, 0)
+46 table background-color: rgba(0, 0, 0, 0)
+46 table font-family: "Times New Roman"
+46 table font-size: 16px
+46 table font-style: normal
+46 table font-weight: 400
+46 table line-height: normal
+46 table text-align: start
+46 table text-decoration-line: none
+46 table text-decoration-style: solid
+46 table text-decoration-color: rgb(0, 0, 0)
+46 table text-transform: none
+46 table text-indent: 0px
+46 table text-overflow: clip
+46 table white-space: normal
+46 table word-break: normal
+46 table overflow-wrap: normal
+46 table vertical-align: baseline
+46 table letter-spacing: normal
+46 table word-spacing: 0px
+46 table opacity: 1
+46 table content: normal
+46 table list-style-type: disc
+46 table list-style-position: outside
+46 table border-collapse: collapse
+46 table border-spacing: 2px
+46 table caption-side: bottom
+46 table table-layout: fixed
+46 table empty-cells: hide
+46 table outline-width: 3px
+46 table outline-style: none
+46 table outline-color: rgb(0, 0, 0)
+46 table flex-direction: row
+46 table flex-wrap: nowrap
+46 table justify-content: normal
+46 table align-items: normal
+46 table align-self: auto
+46 table align-content: normal
+46 table flex-grow: 0
+46 table flex-shrink: 1
+46 table flex-basis: auto
+46 table order: 0
+46 table row-gap: normal
+46 table column-gap: normal
+46 table min-width: 0px
+46 table min-height: 0px
+46 table max-width: none
+46 table max-height: none
+47 tbody display: table-row-group
+47 tbody position: static
+47 tbody float: none
+47 tbody clear: none
+47 tbody visibility: visible
+47 tbody margin-top: 0px
+47 tbody margin-right: 0px
+47 tbody margin-bottom: 0px
+47 tbody margin-left: 0px
+47 tbody padding-top: 0px
+47 tbody padding-right: 0px
+47 tbody padding-bottom: 0px
+47 tbody padding-left: 0px
+47 tbody border-top-width: 0px
+47 tbody border-right-width: 0px
+47 tbody border-bottom-width: 0px
+47 tbody border-left-width: 0px
+47 tbody border-top-style: none
+47 tbody border-right-style: none
+47 tbody border-bottom-style: none
+47 tbody border-left-style: none
+47 tbody border-top-color: rgb(0, 0, 0)
+47 tbody border-right-color: rgb(0, 0, 0)
+47 tbody border-bottom-color: rgb(0, 0, 0)
+47 tbody border-left-color: rgb(0, 0, 0)
+47 tbody box-sizing: content-box
+47 tbody overflow-x: visible
+47 tbody overflow-y: visible
+47 tbody z-index: auto
+47 tbody cursor: auto
+47 tbody direction: ltr
+47 tbody unicode-bidi: isolate
+47 tbody color: rgb(0, 0, 0)
+47 tbody background-color: rgba(0, 0, 0, 0)
+47 tbody font-family: "Times New Roman"
+47 tbody font-size: 16px
+47 tbody font-style: normal
+47 tbody font-weight: 400
+47 tbody line-height: normal
+47 tbody text-align: start
+47 tbody text-decoration-line: none
+47 tbody text-decoration-style: solid
+47 tbody text-decoration-color: rgb(0, 0, 0)
+47 tbody text-transform: none
+47 tbody text-indent: 0px
+47 tbody text-overflow: clip
+47 tbody white-space: normal
+47 tbody word-break: normal
+47 tbody overflow-wrap: normal
+47 tbody vertical-align: middle
+47 tbody letter-spacing: normal
+47 tbody word-spacing: 0px
+47 tbody opacity: 1
+47 tbody content: normal
+47 tbody list-style-type: disc
+47 tbody list-style-position: outside
+47 tbody border-collapse: collapse
+47 tbody border-spacing: 2px
+47 tbody caption-side: bottom
+47 tbody table-layout: auto
+47 tbody empty-cells: hide
+47 tbody outline-width: 3px
+47 tbody outline-style: none
+47 tbody outline-color: rgb(0, 0, 0)
+47 tbody flex-direction: row
+47 tbody flex-wrap: nowrap
+47 tbody justify-content: normal
+47 tbody align-items: normal
+47 tbody align-self: auto
+47 tbody align-content: normal
+47 tbody flex-grow: 0
+47 tbody flex-shrink: 1
+47 tbody flex-basis: auto
+47 tbody order: 0
+47 tbody row-gap: normal
+47 tbody column-gap: normal
+47 tbody min-width: 0px
+47 tbody min-height: 0px
+47 tbody max-width: none
+47 tbody max-height: none
+48 tr display: table-row
+48 tr position: static
+48 tr float: none
+48 tr clear: none
+48 tr visibility: visible
+48 tr margin-top: 0px
+48 tr margin-right: 0px
+48 tr margin-bottom: 0px
+48 tr margin-left: 0px
+48 tr padding-top: 0px
+48 tr padding-right: 0px
+48 tr padding-bottom: 0px
+48 tr padding-left: 0px
+48 tr border-top-width: 0px
+48 tr border-right-width: 0px
+48 tr border-bottom-width: 0px
+48 tr border-left-width: 0px
+48 tr border-top-style: none
+48 tr border-right-style: none
+48 tr border-bottom-style: none
+48 tr border-left-style: none
+48 tr border-top-color: rgb(0, 0, 0)
+48 tr border-right-color: rgb(0, 0, 0)
+48 tr border-bottom-color: rgb(0, 0, 0)
+48 tr border-left-color: rgb(0, 0, 0)
+48 tr box-sizing: content-box
+48 tr overflow-x: visible
+48 tr overflow-y: visible
+48 tr z-index: auto
+48 tr cursor: auto
+48 tr direction: ltr
+48 tr unicode-bidi: isolate
+48 tr color: rgb(0, 0, 0)
+48 tr background-color: rgba(0, 0, 0, 0)
+48 tr font-family: "Times New Roman"
+48 tr font-size: 16px
+48 tr font-style: normal
+48 tr font-weight: 400
+48 tr line-height: normal
+48 tr text-align: start
+48 tr text-decoration-line: none
+48 tr text-decoration-style: solid
+48 tr text-decoration-color: rgb(0, 0, 0)
+48 tr text-transform: none
+48 tr text-indent: 0px
+48 tr text-overflow: clip
+48 tr white-space: normal
+48 tr word-break: normal
+48 tr overflow-wrap: normal
+48 tr vertical-align: middle
+48 tr letter-spacing: normal
+48 tr word-spacing: 0px
+48 tr opacity: 1
+48 tr content: normal
+48 tr list-style-type: disc
+48 tr list-style-position: outside
+48 tr border-collapse: collapse
+48 tr border-spacing: 2px
+48 tr caption-side: bottom
+48 tr table-layout: auto
+48 tr empty-cells: hide
+48 tr outline-width: 3px
+48 tr outline-style: none
+48 tr outline-color: rgb(0, 0, 0)
+48 tr flex-direction: row
+48 tr flex-wrap: nowrap
+48 tr justify-content: normal
+48 tr align-items: normal
+48 tr align-self: auto
+48 tr align-content: normal
+48 tr flex-grow: 0
+48 tr flex-shrink: 1
+48 tr flex-basis: auto
+48 tr order: 0
+48 tr row-gap: normal
+48 tr column-gap: normal
+48 tr min-width: 0px
+48 tr min-height: 0px
+48 tr max-width: none
+48 tr max-height: none
+49 td display: table-cell
+49 td position: static
+49 td float: none
+49 td clear: none
+49 td visibility: visible
+49 td margin-top: 0px
+49 td margin-right: 0px
+49 td margin-bottom: 0px
+49 td margin-left: 0px
+49 td padding-top: 1px
+49 td padding-right: 1px
+49 td padding-bottom: 1px
+49 td padding-left: 1px
+49 td border-top-width: 0px
+49 td border-right-width: 0px
+49 td border-bottom-width: 0px
+49 td border-left-width: 0px
+49 td border-top-style: none
+49 td border-right-style: none
+49 td border-bottom-style: none
+49 td border-left-style: none
+49 td border-top-color: rgb(0, 0, 0)
+49 td border-right-color: rgb(0, 0, 0)
+49 td border-bottom-color: rgb(0, 0, 0)
+49 td border-left-color: rgb(0, 0, 0)
+49 td box-sizing: content-box
+49 td overflow-x: visible
+49 td overflow-y: visible
+49 td z-index: auto
+49 td cursor: auto
+49 td direction: ltr
+49 td unicode-bidi: isolate
+49 td color: rgb(0, 0, 0)
+49 td background-color: rgba(0, 0, 0, 0)
+49 td font-family: "Times New Roman"
+49 td font-size: 16px
+49 td font-style: normal
+49 td font-weight: 400
+49 td line-height: normal
+49 td text-align: start
+49 td text-decoration-line: none
+49 td text-decoration-style: solid
+49 td text-decoration-color: rgb(0, 0, 0)
+49 td text-transform: none
+49 td text-indent: 0px
+49 td text-overflow: clip
+49 td white-space: normal
+49 td word-break: normal
+49 td overflow-wrap: normal
+49 td vertical-align: middle
+49 td letter-spacing: normal
+49 td word-spacing: 0px
+49 td opacity: 1
+49 td content: normal
+49 td list-style-type: disc
+49 td list-style-position: outside
+49 td border-collapse: collapse
+49 td border-spacing: 2px
+49 td caption-side: bottom
+49 td table-layout: auto
+49 td empty-cells: hide
+49 td outline-width: 3px
+49 td outline-style: none
+49 td outline-color: rgb(0, 0, 0)
+49 td flex-direction: row
+49 td flex-wrap: nowrap
+49 td justify-content: normal
+49 td align-items: normal
+49 td align-self: auto
+49 td align-content: normal
+49 td flex-grow: 0
+49 td flex-shrink: 1
+49 td flex-basis: auto
+49 td order: 0
+49 td row-gap: normal
+49 td column-gap: normal
+49 td min-width: 0px
+49 td min-height: 0px
+49 td max-width: none
+49 td max-height: none
+50 div display: flex
+50 div position: static
+50 div float: none
+50 div clear: none
+50 div visibility: visible
+50 div margin-top: 0px
+50 div margin-right: 0px
+50 div margin-bottom: 0px
+50 div margin-left: 0px
+50 div padding-top: 0px
+50 div padding-right: 0px
+50 div padding-bottom: 0px
+50 div padding-left: 0px
+50 div border-top-width: 0px
+50 div border-right-width: 0px
+50 div border-bottom-width: 0px
+50 div border-left-width: 0px
+50 div border-top-style: none
+50 div border-right-style: none
+50 div border-bottom-style: none
+50 div border-left-style: none
+50 div border-top-color: rgb(0, 0, 0)
+50 div border-right-color: rgb(0, 0, 0)
+50 div border-bottom-color: rgb(0, 0, 0)
+50 div border-left-color: rgb(0, 0, 0)
+50 div box-sizing: content-box
+50 div overflow-x: visible
+50 div overflow-y: visible
+50 div z-index: auto
+50 div cursor: auto
+50 div direction: ltr
+50 div unicode-bidi: isolate
+50 div color: rgb(0, 0, 0)
+50 div background-color: rgba(0, 0, 0, 0)
+50 div font-family: "Times New Roman"
+50 div font-size: 16px
+50 div font-style: normal
+50 div font-weight: 400
+50 div line-height: normal
+50 div text-align: start
+50 div text-decoration-line: none
+50 div text-decoration-style: solid
+50 div text-decoration-color: rgb(0, 0, 0)
+50 div text-transform: none
+50 div text-indent: 0px
+50 div text-overflow: clip
+50 div white-space: normal
+50 div word-break: normal
+50 div overflow-wrap: normal
+50 div vertical-align: baseline
+50 div letter-spacing: normal
+50 div word-spacing: 0px
+50 div opacity: 1
+50 div content: normal
+50 div list-style-type: disc
+50 div list-style-position: outside
+50 div border-collapse: separate
+50 div border-spacing: 0px
+50 div caption-side: top
+50 div table-layout: auto
+50 div empty-cells: show
+50 div outline-width: 3px
+50 div outline-style: none
+50 div outline-color: rgb(0, 0, 0)
+50 div flex-direction: column-reverse
+50 div flex-wrap: wrap
+50 div justify-content: space-between
+50 div align-items: center
+50 div align-self: auto
+50 div align-content: stretch
+50 div flex-grow: 0
+50 div flex-shrink: 1
+50 div flex-basis: auto
+50 div order: 0
+50 div row-gap: normal
+50 div column-gap: normal
+50 div min-width: 0px
+50 div min-height: 0px
+50 div max-width: none
+50 div max-height: none
+51 p display: block
+51 p position: static
+51 p float: none
+51 p clear: none
+51 p visibility: visible
+51 p margin-top: 16px
+51 p margin-right: 0px
+51 p margin-bottom: 16px
+51 p margin-left: 0px
+51 p padding-top: 0px
+51 p padding-right: 0px
+51 p padding-bottom: 0px
+51 p padding-left: 0px
+51 p border-top-width: 0px
+51 p border-right-width: 0px
+51 p border-bottom-width: 0px
+51 p border-left-width: 0px
+51 p border-top-style: none
+51 p border-right-style: none
+51 p border-bottom-style: none
+51 p border-left-style: none
+51 p border-top-color: rgb(0, 0, 0)
+51 p border-right-color: rgb(0, 0, 0)
+51 p border-bottom-color: rgb(0, 0, 0)
+51 p border-left-color: rgb(0, 0, 0)
+51 p box-sizing: content-box
+51 p overflow-x: visible
+51 p overflow-y: visible
+51 p z-index: auto
+51 p cursor: auto
+51 p direction: ltr
+51 p unicode-bidi: isolate
+51 p color: rgb(0, 0, 0)
+51 p background-color: rgba(0, 0, 0, 0)
+51 p font-family: "Times New Roman"
+51 p font-size: 16px
+51 p font-style: normal
+51 p font-weight: 400
+51 p line-height: normal
+51 p text-align: start
+51 p text-decoration-line: none
+51 p text-decoration-style: solid
+51 p text-decoration-color: rgb(0, 0, 0)
+51 p text-transform: none
+51 p text-indent: 0px
+51 p text-overflow: clip
+51 p white-space: normal
+51 p word-break: normal
+51 p overflow-wrap: normal
+51 p vertical-align: baseline
+51 p letter-spacing: normal
+51 p word-spacing: 0px
+51 p opacity: 1
+51 p content: normal
+51 p list-style-type: disc
+51 p list-style-position: outside
+51 p border-collapse: separate
+51 p border-spacing: 0px
+51 p caption-side: top
+51 p table-layout: auto
+51 p empty-cells: show
+51 p outline-width: 3px
+51 p outline-style: none
+51 p outline-color: rgb(0, 0, 0)
+51 p flex-direction: row
+51 p flex-wrap: nowrap
+51 p justify-content: normal
+51 p align-items: normal
+51 p align-self: flow-end
+51 p align-content: normal
+51 p flex-grow: 0
+51 p flex-shrink: 1
+51 p flex-basis: auto
+51 p order: 3
+51 p row-gap: normal
+51 p column-gap: normal
+51 p min-width: auto
+51 p min-height: auto
+51 p max-width: none
+51 p max-height: none
+52 p display: block
+52 p position: static
+52 p float: none
+52 p clear: none
+52 p visibility: visible
+52 p margin-top: 16px
+52 p margin-right: 0px
+52 p margin-bottom: 16px
+52 p margin-left: 0px
+52 p padding-top: 0px
+52 p padding-right: 0px
+52 p padding-bottom: 0px
+52 p padding-left: 0px
+52 p border-top-width: 0px
+52 p border-right-width: 0px
+52 p border-bottom-width: 0px
+52 p border-left-width: 0px
+52 p border-top-style: none
+52 p border-right-style: none
+52 p border-bottom-style: none
+52 p border-left-style: none
+52 p border-top-color: rgb(0, 0, 0)
+52 p border-right-color: rgb(0, 0, 0)
+52 p border-bottom-color: rgb(0, 0, 0)
+52 p border-left-color: rgb(0, 0, 0)
+52 p box-sizing: content-box
+52 p overflow-x: visible
+52 p overflow-y: visible
+52 p z-index: auto
+52 p cursor: auto
+52 p direction: ltr
+52 p unicode-bidi: isolate
+52 p color: rgb(0, 0, 0)
+52 p background-color: rgba(0, 0, 0, 0)
+52 p font-family: "Times New Roman"
+52 p font-size: 16px
+52 p font-style: normal
+52 p font-weight: 400
+52 p line-height: normal
+52 p text-align: start
+52 p text-decoration-line: none
+52 p text-decoration-style: solid
+52 p text-decoration-color: rgb(0, 0, 0)
+52 p text-transform: none
+52 p text-indent: 0px
+52 p text-overflow: clip
+52 p white-space: normal
+52 p word-break: normal
+52 p overflow-wrap: normal
+52 p vertical-align: baseline
+52 p letter-spacing: normal
+52 p word-spacing: 0px
+52 p opacity: 1
+52 p content: "at" counter(c) counters(c, ".", upper-roman) open-quote
+52 p list-style-type: disc
+52 p list-style-position: outside
+52 p border-collapse: separate
+52 p border-spacing: 0px
+52 p caption-side: top
+52 p table-layout: auto
+52 p empty-cells: show
+52 p outline-width: 3px
+52 p outline-style: none
+52 p outline-color: rgb(0, 0, 0)
+52 p flex-direction: row
+52 p flex-wrap: nowrap
+52 p justify-content: normal
+52 p align-items: normal
+52 p align-self: auto
+52 p align-content: normal
+52 p flex-grow: 0
+52 p flex-shrink: 1
+52 p flex-basis: auto
+52 p order: 0
+52 p row-gap: normal
+52 p column-gap: normal
+52 p min-width: 0px
+52 p min-height: 0px
+52 p max-width: none
+52 p max-height: none
+53 p display: block
+53 p position: static
+53 p float: none
+53 p clear: none
+53 p visibility: visible
+53 p margin-top: 16px
+53 p margin-right: 0px
+53 p margin-bottom: 16px
+53 p margin-left: 0px
+53 p padding-top: 0px
+53 p padding-right: 0px
+53 p padding-bottom: 0px
+53 p padding-left: 0px
+53 p border-top-width: 0px
+53 p border-right-width: 0px
+53 p border-bottom-width: 0px
+53 p border-left-width: 0px
+53 p border-top-style: none
+53 p border-right-style: none
+53 p border-bottom-style: none
+53 p border-left-style: none
+53 p border-top-color: rgb(0, 0, 0)
+53 p border-right-color: rgb(0, 0, 0)
+53 p border-bottom-color: rgb(0, 0, 0)
+53 p border-left-color: rgb(0, 0, 0)
+53 p box-sizing: content-box
+53 p overflow-x: visible
+53 p overflow-y: visible
+53 p z-index: auto
+53 p cursor: auto
+53 p direction: ltr
+53 p unicode-bidi: isolate
+53 p color: rgb(0, 0, 0)
+53 p background-color: rgba(0, 0, 0, 0)
+53 p font-family: "Times New Roman"
+53 p font-size: 16px
+53 p font-style: normal
+53 p font-weight: 400
+53 p line-height: normal
+53 p text-align: start
+53 p text-decoration-line: none
+53 p text-decoration-style: solid
+53 p text-decoration-color: rgb(0, 0, 0)
+53 p text-transform: none
+53 p text-indent: 0px
+53 p text-overflow: clip
+53 p white-space: normal
+53 p word-break: normal
+53 p overflow-wrap: normal
+53 p vertical-align: baseline
+53 p letter-spacing: normal
+53 p word-spacing: 0px
+53 p opacity: 1
+53 p content: normal
+53 p list-style-type: disc
+53 p list-style-position: outside
+53 p border-collapse: separate
+53 p border-spacing: 0px
+53 p caption-side: top
+53 p table-layout: auto
+53 p empty-cells: show
+53 p outline-width: 3px
+53 p outline-style: none
+53 p outline-color: rgb(0, 0, 0)
+53 p flex-direction: row
+53 p flex-wrap: nowrap
+53 p justify-content: normal
+53 p align-items: normal
+53 p align-self: auto
+53 p align-content: normal
+53 p flex-grow: 0
+53 p flex-shrink: 1
+53 p flex-basis: auto
+53 p order: 0
+53 p row-gap: normal
+53 p column-gap: normal
+53 p min-width: 0px
+53 p min-height: 0px
+53 p max-width: none
+53 p max-height: none

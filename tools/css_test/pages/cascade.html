@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+@layer base, theme;
+@layer theme { p { color: rgb(0, 0, 200); } .lay { margin-top: 11px !important; } }
+@layer base { p { color: rgb(200, 0, 0); padding-top: 2px; } .lay { margin-top: 22px !important; } }
+@layer { .anon { color: rgb(1, 1, 1); } }
+@layer base.inner { .inner { color: rgb(2, 2, 2); } }
+p { padding-left: 4px; }
+#id { color: rgb(10, 10, 10); }
+.cls.cls.cls { color: rgb(20, 20, 20); }
+.imp { color: rgb(30, 30, 30) !important; }
+.imp2 { color: rgb(40, 40, 40) !important; }
+div .imp2 { color: rgb(41, 41, 41) !important; }
+.order { color: rgb(50, 50, 50); }
+.order { color: rgb(51, 51, 51); }
+.inh { color: inherit; border-top-color: inherit; }
+.par { color: rgb(60, 60, 60); border-top-color: rgb(61, 61, 61); font-size: 20px; line-height: 1.5; }
+.ini { color: initial; font-size: initial; display: initial; }
+.uns { color: unset; display: unset; margin-top: unset; }
+.rev { display: revert; margin-top: revert; font-weight: revert; }
+h1.rev, h1.revl { font-weight: 300; }
+@layer base { h1.revl2 { margin-left: 5px; } }
+h1.revl2 { margin-left: revert-layer; }
+.lay2 { margin-bottom: 1px; }
+@layer base { .lay2 { margin-bottom: 2px !important; } }
+.lay2 { margin-bottom: 3px !important; }
+.dup { margin-right: 1px; margin-right: 2px; margin-right: bogus; }
+.badimp { margin-left: 3px ! important; }
+.inv { color: notacolor; color: rgb(70, 70, 70); color: 12px; }
+</style>
+</head>
+<body>
+<p>layered: theme wins</p>
+<p class="lay">important layers reverse</p>
+<p class="anon">anon</p><p class="inner">inner</p>
+<p id="id" class="cls cls">id beats classes</p>
+<p class="cls">three classes</p>
+<div><p class="imp" style="color: rgb(99, 99, 99)">important beats inline</p>
+<p class="imp2">specificity among important</p>
+<p style="color: rgb(98, 98, 98) !important" class="imp">inline important</p></div>
+<p class="order">order</p>
+<div class="par"><p class="inh">inherit</p><p>plain inherits</p><span class="ini">initial</span>
+  <p class="uns">unset</p><h1 class="rev">revert</h1><h1 class="revl revl2">revert-layer</h1></div>
+<p class="lay2">mixed important</p>
+<p class="dup">last valid wins</p><p class="badimp">bang space</p><p class="inv">invalid dropped</p>
+<p style="margin-top: 7px; margin-top: oops; padding: 1px 2px">inline</p>
+<p style="color: red; color: rgb(5, 6, 7) ; ; garbage; font-weight: 600">inline 2</p>
+</body>
+</html>

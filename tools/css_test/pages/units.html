@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+html { font-size: 18px; }
+.em { font-size: 2em; padding-left: 1em; }
+.rem { padding-left: 2rem; margin-left: 0.5rem; }
+.vw { padding-left: 10vw; padding-right: 10vh; margin-left: 5vmin; margin-right: 5vmax; }
+.abs { padding-top: 1in; padding-right: 2.54cm; padding-bottom: 10mm; padding-left: 12pt; margin-top: 1pc; margin-left: 4Q; }
+.pct { font-size: 150%; }
+.calc1 { margin-left: calc(10px + 2em); }
+.calc2 { margin-left: calc(100% - 10px); }
+.calc3 { padding-left: calc(2 * (3px + 4px)); padding-right: calc(10px / 4); }
+.minmax { padding-left: min(10px, 2em); padding-right: max(10px, 2em); padding-top: clamp(5px, 1em, 8px); }
+.neg { padding-left: calc(-5px); margin-top: -4px; }
+.lh1 { line-height: 1.25; } .lh2 { line-height: 30px; } .lh3 { line-height: 150%; } .lh4 { line-height: 2em; }
+.lhp { line-height: 2; font-size: 10px; } .lhp > span { font-size: 30px; }
+.lhpx { line-height: 20px; } .lhpx > span { font-size: 30px; }
+.lhpc { line-height: 200%; font-size: 10px; } .lhpc > span { font-size: 30px; }
+.kw span { font-size: larger; }
+.small { font-size: small; } .small span { font-size: 2em; }
+.mono { font-family: monospace; } .mono b { font-size: 120%; }
+.bw { border-style: solid; border-top-width: 0.3px; border-right-width: 1.7px; border-bottom-width: thin; border-left-width: thick; }
+.bw2 { border-style: solid; border-width: medium 2.5px 0 0.01px; }
+.bwnone { border-width: 5px; }
+.ow { outline-width: 2.3px; outline-style: dotted; }
+.ex { padding-left: 2ex; padding-right: 3ch; }
+.lh-unit { line-height: 20px; padding-left: 2lh; }
+.ws { letter-spacing: 0.1em; word-spacing: 1.5px; text-indent: 3em; }
+.va { vertical-align: 3px; } .va2 { vertical-align: -0.5em; } .va3 { vertical-align: super; }
+.sci { padding-left: 1e1px; margin-left: .5px; }
+.z { z-index: 5; order: -2; } .z2 { z-index: calc(2.6); }
+.op { opacity: 0.333333; } .op2 { opacity: 150%; } .op3 { opacity: -1; }
+.fw { font-weight: 450; } .fw span { font-weight: bolder; } .fw2 { font-weight: lighter; } .fw3 { font-weight: 900; } .fw3 span { font-weight: bolder; }
+.fs-kws span:nth-child(1) { font-size: xx-small; } .fs-kws span:nth-child(2) { font-size: xxx-large; }
+.fs0 { font-size: 0; }
+.mm { min-width: 10px; max-width: 50%; min-height: auto; max-height: none; }
+.fb { flex-basis: 30px; flex-grow: 2; flex-shrink: 0.5; }
+.gap { row-gap: 4px; column-gap: normal; }
+</style>
+</head>
+<body>
+<p class="em">em <span class="em">nested em</span></p>
+<p class="rem">rem</p><p class="vw">viewport</p><p class="abs">absolute</p>
+<div class="pct">pct <span class="pct">pct2</span></div>
+<p class="calc1">calc1</p><p class="calc2">calc2</p><p class="calc3">calc3</p><p class="minmax">minmax</p><p class="neg">neg</p>
+<p class="lh1">lh1</p><p class="lh2">lh2</p><p class="lh3">lh3</p><p class="lh4">lh4</p>
+<div class="lhp">x<span>y</span></div><div class="lhpx">x<span>y</span></div><div class="lhpc">x<span>y</span></div>
+<div class="kw"><span>larger</span></div><div class="small">small <span>2em</span></div>
+<div class="mono">mono <b>b</b></div>
+<p class="bw">bw</p><p class="bw2">bw2</p><p class="bwnone">bwnone</p><p class="ow">ow</p>
+<p class="ex">ex</p><p class="lh-unit">lh unit</p><p class="ws">ws</p>
+<p><span class="va">a</span><span class="va2">b</span><span class="va3">c</span></p>
+<p class="sci">sci</p><p class="z">z</p><p class="z2">z2</p><p class="op">op</p><p class="op2">op2</p><p class="op3">op3</p>
+<p class="fw">fw <span>bolder</span></p><p class="fw2">fw2</p><p class="fw3">fw3 <span>b</span></p>
+<p class="fs-kws"><span>a</span><span>b</span></p><p class="fs0">zero</p>
+<p class="mm">mm</p><p class="fb">fb</p><p class="gap">gap</p>
+</body>
+</html>

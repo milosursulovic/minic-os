@@ -9,11 +9,13 @@
 // For each URL it prints the browser's own `check` line - status,
 // redirects, head/body/wire byte counts and the SHA-256 of the header
 // block and of the decoded body - or the error's name, plus the final URL
-// and the `dom` line (node count, quirks mode, size and SHA-256 of the
-// DOM's html5lib-format dump).
+// the `dom` line (node count, quirks mode, size and SHA-256 of the
+// DOM's html5lib-format dump) and the `style` line (viewport, element,
+// distinct-style and rule counts, size and SHA-256 of the computed-style
+// dump, linked and @imported sheets included).
 // tools/browser_test/check.py fetches the same URLs with curl on the host
-// (and parses the bodies with tools/html_test/html_host_test) and compares
-// the lines.
+// (parses the bodies with tools/html_test/html_host_test and styles them
+// with tools/css_test/css_host_test) and compares the lines.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -119,6 +121,9 @@ static void run(const char* url, bool stop_early) {
         send("dom", reply, sizeof(reply));
         join(g_line, sizeof(g_line), "browser: ", url, " dom=", reply);
         print_line();
+        send("style", reply, sizeof(reply));
+        join(g_line, sizeof(g_line), "browser: ", url, " style=", reply);
+        print_line();
     }
 }
 
@@ -126,8 +131,13 @@ static void run(const char* url, bool stop_early) {
 static const char suite_http[] =
     "/plain /chunked /gzip /gzip-chunked /deflate /big /binary /utf8 /lf /interim /close /redirect/3 "
     "/redirect-rel/a/b /notfound /empty /loop /truncated /badchunk /badlength /dot/../plain?x=1 "
-    "/html/doc.html /html/crlf.html /html/quirks.html /html/limited.html /html/gen ";
-static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http /html/doc.html ";
+    "/html/doc.html /html/crlf.html /html/quirks.html /html/limited.html /html/gen "
+    // The CSS engine's pages (tools/css_test/pages), with their linked sheets.
+    "/csspages/cascade.html /csspages/colors.html /csspages/display.html /csspages/hints.html "
+    "/csspages/linked.html /csspages/media.html /csspages/nesting.html /csspages/quirks.html "
+    "/csspages/selectors.html /csspages/shorthands.html /csspages/structural.html "
+    "/csspages/ua_defaults.html /csspages/units.html /csspages/vars.html /csspages/vars2.html ";
+static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http /html/doc.html /csspages/linked.html ";
 
 static void run_list(const char* base, const char* list) {
     char path[96];

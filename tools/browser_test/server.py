@@ -27,6 +27,8 @@ rng = random.Random(42)
 WORDS = [b"alpha", b"beta", b"gamma", b"delta", b"epsilon", b"zeta", b"eta", b"theta", b"\n"]
 BIG = b" ".join(rng.choice(WORDS) for _ in range(500000))[: 3 * 1024 * 1024]
 PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages")
+# The CSS engine's test pages (and their sheets, under css/), served as is.
+CSS_PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "css_test", "pages")
 
 
 def generated_page():
@@ -120,6 +122,13 @@ def respond(path, host, https, conn):
         if "/" not in name and os.path.isfile(os.path.join(PAGES, name)):
             with open(os.path.join(PAGES, name), "rb") as f:
                 return fixed(b"200 OK", f.read(), b"text/html; charset=utf-8")
+    if path.startswith("/csspages/"):
+        parts = path[len("/csspages/"):].split("/")
+        name = os.path.join(CSS_PAGES, *parts)
+        if all(x not in ("", ".", "..") for x in parts) and os.path.isfile(name):
+            ctype = b"text/css" if name.endswith(".css") else b"text/html; charset=utf-8"
+            with open(name, "rb") as f:
+                return fixed(b"200 OK", f.read(), ctype)
     if path == "/to-http" and https:
         name = host.split(b":")[0]
         return fixed(b"302 Found", b"", extra=[(b"Location", b"http://" + name + b":8100/plain")])

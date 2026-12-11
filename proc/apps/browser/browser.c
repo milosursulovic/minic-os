@@ -1,9 +1,11 @@
-// Browser, phases B1-B2. A window with an address bar, Go / Reload / Stop,
+// Browser, phases B1-B3. A window with an address bar, Go / Reload / Stop,
 // the page area and a status line; a network thread per load (loader.c:
 // HTTP/1.1 and HTTPS, redirects, chunked, gzip/deflate) that then parses
 // the body into a DOM (page.c, html/: the HTML Standard's tokenizer and
-// tree builder); the response shown as raw text (view.c) or an error page
-// until rendering arrives.
+// tree builder) and computes its styles (css/: the UA sheets, <style>,
+// <link>ed and @imported sheets loaded the same way, the cascade); the
+// response shown as raw text (view.c) or an error page until rendering
+// arrives.
 //
 // It listens on the app port "browser" so tests can drive it:
 //   load <url>   start loading (as if typed into the address bar)
@@ -16,6 +18,10 @@
 //                tree dump>" of the page's DOM (tools/html_test/
 //                html_host_test prints the same for the same body), or
 //                "none" / "error toolarge" / "error memory"
+//   style        "<viewport w> <h> <elements> <distinct styles> <rules>
+//                <dump bytes> <SHA-256 of the computed-style dump>"
+//                (tools/css_test/css_host_test prints the same), or
+//                "none" / "error memory"
 //   url          the final URL (after redirects)
 //   timing       ticks: whole load, connecting, TLS, waiting for the
 //                first response byte
@@ -58,6 +64,7 @@ static volatile bool g_busy;
 static volatile bool g_finished;
 static volatile bool g_cancel;
 static char g_job_url[LOAD_URL_MAX];
+static uint32_t g_job_vw, g_job_vh;  // the page area when the load started
 static load_result g_job;
 static page_dom g_job_page;   // g_job's body as a DOM
 static char g_pending_url[LOAD_URL_MAX];
@@ -297,6 +304,7 @@ static void worker_entry(void) {
     loader_run(g_job_url, &g_job, &g_cancel);
     if (g_job.error == LOAD_OK && !g_cancel) {
         page_parse(g_job.body.p, g_job.body.len, &g_job_page);
+        page_style(&g_job_page, g_job.url, g_job_vw, g_job_vh, &g_cancel);
     }
     barrier();
     g_finished = true;
@@ -361,7 +369,9 @@ static void on_tick(gt_app* app, void* ctx) {
             page_free(&g_shown_page);
             g_shown = g_job;
             g_shown_page = g_job_page;
+            g_shown_page.styler.e = &g_shown_page.css;  // moved with the page
             g_job_page.have_doc = false;
+            g_job_page.have_style = false;
             g_job_page.status = PAGE_NONE;
             g_job.head.p = NULL;
             g_job.head.cap = 0;
@@ -382,6 +392,8 @@ static void on_tick(gt_app* app, void* ctx) {
     }
     if (g_pending && !g_busy && !g_finished) {
         text_copy(g_job_url, sizeof(g_job_url), g_pending_url);
+        g_job_vw = g_page->r.width ? g_page->r.width : WINDOW_W;
+        g_job_vh = g_page->r.height ? g_page->r.height : WINDOW_H;
         g_pending = false;
         g_cancel = false;
         g_busy = true;
@@ -654,6 +666,14 @@ static void on_message(gt_app* app, const uint8_t* msg, uint32_t len, int sender
             text_copy(out, sizeof(out), "none");
         } else {
             page_describe(&g_shown_page, out, sizeof(out));
+        }
+    } else if (starts_with(text, "style")) {
+        if (loading()) {
+            text_copy(out, sizeof(out), "busy");
+        } else if (!g_have_page || g_last_stopped) {
+            text_copy(out, sizeof(out), "none");
+        } else {
+            page_describe_style(&g_shown_page, out, sizeof(out));
         }
     } else if (starts_with(text, "url")) {
         text_copy(out, sizeof(out), g_have_page ? g_shown.url : "");

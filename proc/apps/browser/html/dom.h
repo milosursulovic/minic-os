@@ -76,6 +76,12 @@ struct dom_node {
     uint32_t system_len;
     // Template: its contents.
     dom_node* content;
+    // Element: its computed style (css/cascade.c), NULL until styled.
+    const void* style;
+    // Element: 1-based position among its element siblings - from the
+    // first, from the last, of its type from the first, of its type from
+    // the last - for :nth-*(); set by css_index_siblings().
+    uint32_t sib[4];
 };
 
 typedef struct {

@@ -11,3 +11,4 @@ build/
 .claude/settings.local.json
 .VSCodeCounter/
 graphify-out/
+__pycache__/

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+.a { color: red; }
+#main .b { color: green; }
+div > p { margin-top: 3px; }
+h2 + p { margin-bottom: 7px; }
+h2 ~ p { padding-left: 5px; }
+[data-x] { border-top-style: solid; }
+[data-x="1"] { border-top-width: 1px; }
+[data-x~="w"] { border-top-width: 4px; }
+[data-x|="en"] { border-top-color: blue; }
+[data-x^="pre"] { padding-top: 1px; }
+[data-x$="fix"] { padding-bottom: 2px; }
+[data-x*="mid"] { padding-right: 3px; }
+[data-x="ABC" i] { font-style: italic; }
+[data-x="ABC" s] { font-weight: 300; }
+li:nth-child(2n+1) { color: rgb(1, 2, 3); }
+li:nth-child(even) { color: rgb(4, 5, 6); }
+li:nth-last-child(1) { font-weight: bold; }
+li:nth-child(3 of .sel) { text-transform: uppercase; }
+li:first-child { margin-left: 1px; }
+li:last-child { margin-right: 2px; }
+li:only-child { margin-top: 9px; }
+span:first-of-type { text-decoration: underline; }
+span:last-of-type { text-decoration: line-through; }
+span:nth-of-type(2) { letter-spacing: 2px; }
+em:only-of-type { word-spacing: 3px; }
+p:empty { min-height: 5px; }
+:root { background-color: rgb(250, 250, 250); }
+:not(.zz):not(p, div) > b { color: purple; }
+:is(section, article) i { color: teal; }
+:where(section) i { color: red; }
+div:has(> .flag) { border-left-style: dotted; }
+div:has(+ aside) { border-right-style: dashed; }
+section:has(.deep b) { outline-style: solid; }
+:lang(fr) { font-family: serif; }
+:dir(rtl) { text-align: right; }
+a:link { color: rgb(0, 128, 0); }
+a:any-link { text-decoration: none; }
+a:visited { color: red; }
+a:hover { color: red; }
+* + h2 { margin-top: 30px; }
+html body #main.box > div.c1.c2 { color: maroon; }
+.C1 { color: orange; }
+#MAIN { color: orange; }
+ul li ul li { list-style-type: square; }
+ol > li:not(:first-child):not(:last-child) { list-style-type: lower-roman; }
+input[type=text] { width: 10px; }
+p::first-line { color: red; }
+p::before { content: "x"; }
+.esc\:colon { color: rgb(9, 9, 9); }
+.\31 23 { color: rgb(8, 8, 8); }
+#\#hash { color: rgb(7, 7, 7); }
+svg rect { fill: red; display: block; }
+SVG RECT { display: inline-block; }
+foreignObject { display: block; }
+foreignobject { display: table; }
+*|rect { visibility: hidden; }
+|div { color: red; }
+bad[selector { color: red; }
+p, bad:pseudo-nonexistent { color: red; }
+:is(p, bad:pseudo-nonexistent).forgive { color: rgb(3, 3, 3); }
+</style>
+</head>
+<body>
+<div id="main" class="box">
+  <div class="c1 c2"><p class="a">a</p><p class="b">b</p></div>
+  <h2>title</h2><p>after h2</p><p>sibling</p><p data-x>x</p>
+  <p data-x="1">1</p><p data-x="v w z">w</p><p data-x="en-US">en</p><p data-x="prefix-mid-suffix">pms</p>
+  <p data-x="abc">ci</p><p data-x="ABC">cs</p><p></p><p><!-- comment --></p>
+  <ul><li>1</li><li class="sel">2</li><li>3</li><li class="sel">4</li><li class="sel">5</li><li>6</li>
+    <li>n<ul><li>only</li></ul></li></ul>
+  <ol><li>a</li><li>b</li><li>c</li></ol>
+  <div><span>s1</span><span>s2</span><span>s3</span><em>e</em></div>
+  <div><span class="flag">flag</span></div><div>before aside</div><aside>aside</aside>
+  <section><div class="deep"><b>deep b</b></div><i>section i</i></section>
+  <p lang="fr-CA">french <span>inner</span></p>
+  <div dir="rtl"><p>rtl</p><p dir="ltr">ltr</p></div>
+  <a href="/x">link</a><a>plain</a>
+  <p class="esc:colon">esc</p><p class="123">num</p><p id="#hash">hash</p>
+  <p class="C1" id="MAIN">case</p><p class="forgive">forgive</p>
+  <svg><rect/><foreignObject><div>fo</div></foreignObject></svg>
+  <input type="text"><input type="TEXT">
+</div>
+</body>
+</html>

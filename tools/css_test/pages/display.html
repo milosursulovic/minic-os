@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+.fl { float: left; display: inline; } .fr { float: right; display: table-cell; }
+.abs { position: absolute; display: inline-block; float: left; } .fix { position: fixed; display: inline-table; }
+.rel { position: relative; display: inline-flex; } .st { position: sticky; }
+.flex { display: flex; } .grid { display: grid; } .iflex { display: inline-flex; }
+.flex > * { display: inline; } .grid > span { display: table-row; }
+.contents { display: contents; } .contents > span { color: rgb(1, 1, 1); }
+.none { display: none; } .none span { display: inline-block; }
+.li { display: list-item; } .fr2 { display: flow-root; } .rb { display: ruby; }
+.tbl { display: table; } .tbl > div { display: table-row; } .tbl > div > div { display: table-cell; }
+.cl { clear: both; } .vis { visibility: hidden; } .vis span { visibility: visible; } .col { visibility: collapse; }
+.bs { box-sizing: border-box; } .curs { cursor: pointer; } .curs span { cursor: url(x.cur), text; }
+.zi { z-index: 2; position: relative; }
+.ta1 { text-align: center; } .ta1 p { text-align: match-parent; } .ta2 { text-align: end; } .ta3 { text-align: justify; }
+.tt { text-transform: capitalize; } .wb { word-break: break-all; overflow-wrap: anywhere; } .to { text-overflow: ellipsis; }
+.ub { unicode-bidi: isolate; } .tl { table-layout: fixed; border-collapse: collapse; caption-side: bottom; empty-cells: hide; }
+.fd { display: flex; flex-direction: column-reverse; flex-wrap: wrap; justify-content: space-between; align-items: center; align-content: stretch; }
+.fd > p { align-self: flex-end; order: 3; }
+.content::before { content: "x"; } .ct { content: "a" attr(title) counter(c) counters(c, ".", upper-roman) open-quote; }
+.ct2 { content: none; }
+</style>
+</head>
+<body>
+<span class="fl">fl</span><span class="fr">fr</span><span class="abs">abs</span><span class="fix">fix</span>
+<span class="rel">rel</span><span class="st">st</span>
+<div class="flex"><span>a</span><p>b</p><span class="contents"><span>c</span></span>text</div>
+<div class="grid"><span>a</span><em>b</em></div><span class="iflex"><b>x</b></span>
+<div class="contents"><span>in contents</span></div>
+<div class="none"><span>hidden</span></div>
+<span class="li">li</span><span class="fr2">fr2</span><span class="rb">rb</span>
+<div class="tbl"><div><div>cell</div></div></div>
+<p class="cl">cl</p><p class="vis">vis <span>vis</span></p><p class="col">col</p>
+<p class="bs">bs</p><p class="curs">curs <span>span</span></p><p class="zi">zi</p>
+<div class="ta1"><p>match</p></div><p class="ta2">end</p><p class="ta3">justify</p>
+<p class="tt">tt</p><p class="wb">wb</p><p class="to">to</p><p class="ub">ub</p>
+<table class="tl"><tr><td>tl</td></tr></table>
+<div class="fd"><p>fd</p></div>
+<p class="ct" title="t">ct</p><p class="ct2">ct2</p>
+</body>
+</html>

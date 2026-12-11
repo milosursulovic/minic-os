@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+.m1 { margin: 1px; } .m2 { margin: 1px 2px; } .m3 { margin: 1px 2px 3px; } .m4 { margin: 1px 2px 3px 4px; }
+.m5 { margin: auto 0; } .m6 { margin: 1px 2px 3px 4px 5px; }
+.p1 { padding: 5px 6px; } .p2 { padding: 1em; }
+.b1 { border: 2px solid rgb(1, 2, 3); } .b2 { border: dashed; } .b3 { border: 3px; } .b4 { border: red dotted thin; }
+.b5 { border-top: 4px double; border-bottom: groove rgb(9, 9, 9); }
+.b6 { border-width: 1px 2px; border-style: solid none; border-color: red green blue; }
+.b7 { border: 1px solid; border-left: none; }
+.b8 { border-block: 2px solid; border-inline: 3px dashed; }
+.b9 { border-inline-start: 4px solid; border-block-end-width: 5px; border-block-end-style: ridge; }
+.l1 { margin-inline: 3px 4px; margin-block: 5px; padding-inline-start: 6px; padding-block-end: 7px; }
+.rtl { direction: rtl; margin-inline-start: 8px; padding-inline-end: 9px; }
+.f1 { font: 12px serif; } .f2 { font: italic bold 14px/20px Arial, sans-serif; } .f3 { font: 300 2em/1.5 "Courier New"; }
+.f4 { font: small-caps 10px monospace; } .f5 { font: 12px; } .f6 { font: normal normal 400 16px Georgia; }
+.f7 { font-weight: 800; font: 15px serif; }
+.bg1 { background: rgb(10, 20, 30); } .bg2 { background: url(x.png) no-repeat red; } .bg3 { background: none; }
+.bg4 { background: url(a.png), blue; }
+.ls1 { list-style: square inside; } .ls2 { list-style: none; } .ls3 { list-style: lower-roman; } .ls4 { list-style: "*" outside; }
+.fx1 { flex: 1; } .fx2 { flex: none; } .fx3 { flex: auto; } .fx4 { flex: 2 3 10px; } .fx5 { flex: 20px; } .fx6 { flex: 0 0; }
+.ff { flex-flow: column wrap; } .ff2 { flex-flow: wrap-reverse; }
+.td1 { text-decoration: underline dotted red; } .td2 { text-decoration: overline line-through; } .td3 { text-decoration: none; }
+.ol1 { outline: 2px solid blue; } .ol2 { outline: dashed; }
+.ov1 { overflow: hidden; } .ov2 { overflow: hidden visible; } .ov3 { overflow: auto clip; } .ov4 { overflow: clip; }
+.gp { gap: 5px 10px; } .gp2 { gap: 3px; }
+.pc { place-content: center; } .pc2 { place-content: start end; }
+.ins { inset: 1px 2px; position: relative; }
+.ws { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<p class="m1">m1</p><p class="m2">m2</p><p class="m3">m3</p><p class="m4">m4</p><p class="m5">m5</p><p class="m6">m6</p>
+<p class="p1">p1</p><p class="p2">p2</p>
+<p class="b1">b1</p><p class="b2">b2</p><p class="b3">b3</p><p class="b4">b4</p><p class="b5">b5</p><p class="b6">b6</p>
+<p class="b7">b7</p><p class="b8">b8</p><p class="b9">b9</p><p class="l1">l1</p><p class="rtl">rtl</p>
+<p class="f1">f1</p><p class="f2">f2</p><p class="f3">f3</p><p class="f4">f4</p><p class="f5">f5</p><p class="f6">f6</p><p class="f7">f7</p>
+<p class="bg1">bg1</p><p class="bg2">bg2</p><p class="bg3">bg3</p><p class="bg4">bg4</p>
+<ul class="ls1"><li>ls1</li></ul><ul class="ls2"><li>ls2</li></ul><ol class="ls3"><li>ls3</li></ol><ul class="ls4"><li>ls4</li></ul>
+<div style="display: flex"><p class="fx1">fx1</p><p class="fx2">fx2</p><p class="fx3">fx3</p><p class="fx4">fx4</p><p class="fx5">fx5</p><p class="fx6">fx6</p></div>
+<div class="ff">ff</div><div class="ff2">ff2</div>
+<p class="td1">td1</p><p class="td2">td2</p><p class="td3">td3</p><p class="ol1">ol1</p><p class="ol2">ol2</p>
+<p class="ov1">ov1</p><p class="ov2">ov2</p><p class="ov3">ov3</p><p class="ov4">ov4</p>
+<div class="gp">gp</div><div class="gp2">gp2</div><div class="pc">pc</div><div class="pc2">pc2</div>
+<p class="ins">ins</p><p class="ws">ws</p>
+</body>
+</html>

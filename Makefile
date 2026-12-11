@@ -269,10 +269,12 @@ archive_EXTRA_OBJS := $(INFLATE_LIB_OBJS)
 # The browser (proc/apps/browser/): HTTP/HTTPS through proc/lib/http and
 # proc/lib/tls, gzip/deflate through proc/lib/inflate.
 HTTP_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/http/http.o $(BUILD_DIR)/user/proc/lib/http/url.o
-# proc/apps/browser/html/ (the HTML parser) is a subdirectory, which the
-# app's own wildcard doesn't reach.
+# proc/apps/browser/html/ (the HTML parser) and css/ (the CSS engine) are
+# subdirectories, which the app's own wildcard doesn't reach.
 BROWSER_HTML_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/html/*.c))
-browser_EXTRA_OBJS := $(HTTP_LIB_OBJS) $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS) $(INFLATE_LIB_OBJS) $(BROWSER_HTML_OBJS)
+BROWSER_CSS_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/css/*.c))
+browser_EXTRA_OBJS := $(HTTP_LIB_OBJS) $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS) $(INFLATE_LIB_OBJS) $(BROWSER_HTML_OBJS) \
+    $(BROWSER_CSS_OBJS)
 APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software media_player browser
 
 define APP_RULES
@@ -629,6 +631,41 @@ build/html_test/tree-construction: | build/html_test/html5lib-tests/tokenizer
 htmltest-host: build/tools/html_host_test | build/html_test/tree-construction
 	python3 tools/html_test/run_tests.py build/tools/html_host_test \
 	    build/html_test/html5lib-tests/tokenizer build/html_test/tree-construction
+
+# The browser's CSS engine (proc/apps/browser/css/) on the host under
+# ASan/UBSan: the property tables' self-check; css-parsing-tests at 203ce36
+# (tokenizer, An+B, colors; tools/css_test/run_parsing_tests.py); the
+# computed styles of tools/css_test/pages/ against Chrome's, recorded in
+# tools/css_test/ref/ (compare.py; --chrome <chrome> re-records them),
+# >= 95%; and the hostile inputs of stress.py.
+CSS_HOST_SRCS := tools/css_test/css_host_test.c $(wildcard proc/apps/browser/css/*.c) \
+    $(wildcard proc/apps/browser/html/*.c)
+CSS_PARSING_TESTS_URL := https://github.com/SimonSapin/css-parsing-tests.git
+build/tools/css_host_test: $(CSS_HOST_SRCS) $(wildcard proc/apps/browser/css/*.h) $(wildcard proc/apps/browser/html/*.h)
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(CSS_HOST_SRCS)
+
+build/css_test/css-parsing-tests/An+B.json:
+	@mkdir -p build/css_test
+	git clone -q $(CSS_PARSING_TESTS_URL) build/css_test/css-parsing-tests
+	git -C build/css_test/css-parsing-tests checkout -q 203ce36
+
+.PHONY: csstest-host
+csstest-host: build/tools/css_host_test build/css_test/css-parsing-tests/An+B.json
+	build/tools/css_host_test selfcheck
+	python3 tools/css_test/run_parsing_tests.py build/tools/css_host_test build/css_test/css-parsing-tests
+	python3 tools/css_test/compare.py build/tools/css_host_test tools/css_test/pages tools/css_test/ref
+	python3 tools/css_test/stress.py build/tools/css_host_test build/css_test/stress
+
+# Regenerates proc/apps/browser/css/ua_css.h and css_colors.h from the
+# specs (the HTML Standard's Rendering section, CSS Color 4).
+.PHONY: cssdata
+cssdata:
+	@mkdir -p build/css_test
+	curl -sSfL -o build/css_test/rendering.html https://html.spec.whatwg.org/multipage/rendering.html
+	curl -sSfL -o build/css_test/css-color-4.html https://www.w3.org/TR/css-color-4/
+	python3 tools/css_test/mkcssdata.py build/css_test/rendering.html build/css_test/css-color-4.html \
+	    proc/apps/browser/css
 
 .PHONY: tlstest-host
 tlstest-host: build/tools/cert_test build/tools/tls_client build/tls_test/roots.der

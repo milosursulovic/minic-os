@@ -1,0 +1,1863 @@
+// CSS properties (props.h): the registry, value parsing with shorthand
+// expansion, computed values and getComputedStyle serialization.
+
+#include "props.h"
+
+const char g_css_prop_names[P_COUNT][24] = {
+#define CSS_PROP_NAME(id, name, flags, kind, initial, kws) name,
+    CSS_PROPERTIES(CSS_PROP_NAME)
+#undef CSS_PROP_NAME
+};
+
+const uint8_t g_css_prop_flags[P_COUNT] = {
+#define CSS_PROP_FLAGS(id, name, flags, kind, initial, kws) flags,
+    CSS_PROPERTIES(CSS_PROP_FLAGS)
+#undef CSS_PROP_FLAGS
+};
+
+const uint8_t g_css_prop_kind[P_COUNT] = {
+#define CSS_PROP_KIND(id, name, flags, kind, initial, kws) kind,
+    CSS_PROPERTIES(CSS_PROP_KIND)
+#undef CSS_PROP_KIND
+};
+
+// Switches, not tables: a table of string pointers would need relocations.
+static const char* prop_keywords(int p) {
+    switch (p) {
+#define CSS_PROP_KWS(id, name, flags, kind, initial, kws) \
+    case P_##id:                                          \
+        return kws;
+        CSS_PROPERTIES(CSS_PROP_KWS)
+#undef CSS_PROP_KWS
+    }
+    return "";
+}
+
+static const char* prop_initial(int p) {
+    switch (p) {
+#define CSS_PROP_INIT(id, name, flags, kind, initial, kws) \
+    case P_##id:                                           \
+        return initial;
+        CSS_PROPERTIES(CSS_PROP_INIT)
+#undef CSS_PROP_INIT
+    }
+    return "";
+}
+
+// ---- helpers ----
+
+static uint32_t slen(const char* s) {
+    uint32_t n = 0;
+    while (s[n]) {
+        n++;
+    }
+    return n;
+}
+
+static uint32_t trim_end(const css_tokens* ts, uint32_t i, uint32_t end) {
+    while (end > i && ts->t[end - 1].type == CT_WS) {
+        end--;
+    }
+    return end;
+}
+
+static uint16_t kw_find(const char* s, uint32_t len) {
+    for (uint16_t k = 1; k < K_COUNT; k++) {
+        if (css_ieq(s, len, g_css_keywords[k])) {
+            return k;
+        }
+    }
+    return K_INVALID;
+}
+
+// Is the word w one of the space-separated words of list?
+static bool in_list(const char* list, const char* w, uint32_t wl) {
+    const char* p = list;
+    while (*p) {
+        while (*p == ' ') {
+            p++;
+        }
+        uint32_t n = 0;
+        while (p[n] && p[n] != ' ') {
+            n++;
+        }
+        if (n > 0 && n == wl) {
+            bool same = true;
+            for (uint32_t k = 0; k < n && same; k++) {
+                char c = w[k];
+                if (c >= 'A' && c <= 'Z') {
+                    c = (char) (c + 32);
+                }
+                same = c == p[k];
+            }
+            if (same) {
+                return true;
+            }
+        }
+        p += n;
+    }
+    return false;
+}
+
+// The keyword [i, end) is, if it's a single ident from the list.
+static uint16_t list_kw(const char* list, const css_tokens* ts, uint32_t i, uint32_t end) {
+    i = css_skip_ws(ts, i, end);
+    end = trim_end(ts, i, end);
+    if (end != i + 1 || ts->t[i].type != CT_IDENT || !in_list(list, ts->t[i].s, ts->t[i].len)) {
+        return K_INVALID;
+    }
+    return kw_find(ts->t[i].s, ts->t[i].len);
+}
+
+static bool single_ident(const css_tokens* ts, uint32_t i, uint32_t end, const char* lower) {
+    i = css_skip_ws(ts, i, end);
+    end = trim_end(ts, i, end);
+    return end == i + 1 && css_is_ident(&ts->t[i], lower);
+}
+
+static css_value kw_value(uint16_t k) {
+    css_value v = {0};
+    v.type = CV_KW;
+    v.kw = k;
+    return v;
+}
+
+// Top-level component values of [i, end): their start indices.
+#define MAX_COMPS 32
+static uint32_t components(const css_tokens* ts, uint32_t i, uint32_t end, uint32_t* out) {
+    uint32_t n = 0;
+    i = css_skip_ws(ts, i, end);
+    while (i < end) {
+        if (n == MAX_COMPS) {
+            return MAX_COMPS + 1;
+        }
+        out[n++] = i;
+        uint32_t nx = css_next(ts, i);
+        i = css_skip_ws(ts, nx > end ? end : nx, end);
+    }
+    return n;
+}
+
+static uint32_t comp_end(const css_tokens* ts, uint32_t c, uint32_t end) {
+    uint32_t e = css_next(ts, c);
+    return e > end ? end : e;
+}
+
+static unsigned len_flags(int p, bool quirks) {
+    uint8_t f = g_css_prop_flags[p];
+    unsigned lf = CSS_LP_LENGTH | CSS_LP_UNITLESS_ZERO;
+    if (f & PF_PCT) {
+        lf |= CSS_LP_PERCENT;
+    }
+    if (f & PF_NEG) {
+        lf |= CSS_LP_NEGATIVE;
+    }
+    if (quirks && (f & PF_QUIRKY)) {
+        lf |= CSS_LP_QUIRKY;
+    }
+    return lf;
+}
+
+// ---- longhand grammars ----
+
+static const char g_generic_families[] =
+    "serif sans-serif monospace cursive fantasy system-ui math emoji fangsong ui-serif ui-sans-serif "
+    "ui-monospace ui-rounded";
+
+static bool parse_font_family(arena* mem, const css_tokens* ts, uint32_t i, uint32_t end, css_value* out) {
+    // family [, family]*: a string, or idents joined by single spaces.
+    css_value items[64];
+    uint32_t n = 0;
+    i = css_skip_ws(ts, i, end);
+    end = trim_end(ts, i, end);
+    bool ok = i < end;
+    while (ok && i < end) {
+        if (n == 64) {
+            ok = false;
+            break;
+        }
+        uint32_t j = i;
+        while (j < end && ts->t[j].type != CT_COMMA) {
+            j++;
+        }
+        uint32_t e = trim_end(ts, i, j);
+        css_value v = {0};
+        if (e == i + 1 && ts->t[i].type == CT_STRING) {
+            v.type = CV_STR;
+            v.u.p = ts->t[i].s;
+            v.n = ts->t[i].len;
+        } else if (e == i + 1 && ts->t[i].type == CT_IDENT && in_list(g_generic_families, ts->t[i].s, ts->t[i].len)) {
+            v = kw_value(kw_find(ts->t[i].s, ts->t[i].len));
+        } else {
+            // Identifiers joined by single spaces: measure, then copy.
+            uint32_t total = 0;
+            for (uint32_t k = i; k < e && ok; k++) {
+                if (ts->t[k].type == CT_WS) {
+                    continue;
+                }
+                ok = ts->t[k].type == CT_IDENT;
+                total += (total > 0 ? 1 : 0) + ts->t[k].len;
+            }
+            if (!ok || total == 0) {
+                ok = false;
+                break;
+            }
+            char* name = (char*) arena_alloc(mem, total + 1);
+            if (name == NULL) {
+                ok = false;
+                break;
+            }
+            uint32_t w = 0;
+            for (uint32_t k = i; k < e; k++) {
+                if (ts->t[k].type == CT_IDENT) {
+                    if (w > 0) {
+                        name[w++] = ' ';
+                    }
+                    for (uint32_t q = 0; q < ts->t[k].len; q++) {
+                        name[w++] = ts->t[k].s[q];
+                    }
+                }
+            }
+            v.type = CV_STR;
+            v.unit = 1;  // written as identifiers
+            v.u.p = name;
+            v.n = total;
+        }
+        items[n++] = v;
+        i = j < end ? css_skip_ws(ts, j + 1, end) : end;
+        if (j < end && i >= end) {
+            ok = false;  // a trailing comma
+        }
+    }
+    if (!ok || n == 0) {
+        return false;
+    }
+    css_value* arr = (css_value*) arena_alloc(mem, sizeof(css_value) * n);
+    if (arr == NULL) {
+        return false;
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        arr[k] = items[k];
+    }
+    out->type = CV_LIST;
+    out->u.p = arr;
+    out->n = n;
+    return true;
+}
+
+static const char g_font_size_kws[] = "xx-small x-small small medium large x-large xx-large xxx-large larger smaller";
+
+static bool parse_font_weight(arena* mem, const css_tokens* ts, uint32_t i, uint32_t end, css_value* out) {
+    uint16_t k = list_kw("normal bold bolder lighter", ts, i, end);
+    if (k != K_INVALID) {
+        *out = kw_value(k);
+        return true;
+    }
+    if (!css_parse_number(mem, ts, i, end, false, out)) {
+        return false;
+    }
+    if (out->num < 1 || out->num > 1000) {
+        return false;
+    }
+    return true;
+}
+
+static bool parse_td_line(const css_tokens* ts, uint32_t i, uint32_t end, css_value* out) {
+    if (single_ident(ts, i, end, "none")) {
+        *out = kw_value(K_NONE);
+        return true;
+    }
+    uint32_t mask = 0;
+    uint32_t c[MAX_COMPS + 1];
+    uint32_t n = components(ts, i, end, c);
+    if (n == 0 || n > 4) {
+        return false;
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        const css_token* t = &ts->t[c[k]];
+        uint32_t bit = css_is_ident(t, "underline")      ? 1
+                       : css_is_ident(t, "overline")     ? 2
+                       : css_is_ident(t, "line-through") ? 4
+                       : css_is_ident(t, "blink")        ? 8
+                                                         : 0;
+        if (bit == 0 || (mask & bit)) {
+            return false;
+        }
+        mask |= bit;
+    }
+    *out = kw_value(K_UNDERLINE);
+    out->n = mask;
+    return true;
+}
+
+static const char g_list_style_types[] =
+    "disc circle square decimal decimal-leading-zero lower-roman upper-roman lower-greek lower-alpha lower-latin "
+    "upper-alpha upper-latin disclosure-open disclosure-closed none";
+
+static bool parse_list_style_type(const css_tokens* ts, uint32_t i, uint32_t end, css_value* out) {
+    i = css_skip_ws(ts, i, end);
+    end = trim_end(ts, i, end);
+    if (end != i + 1) {
+        return false;
+    }
+    const css_token* t = &ts->t[i];
+    css_value v = {0};
+    if (t->type == CT_IDENT) {
+        uint16_t k = in_list(g_list_style_types, t->s, t->len) ? kw_find(t->s, t->len) : K_INVALID;
+        if (k != K_INVALID) {
+            *out = kw_value(k);
+            return true;
+        }
+        if (css_ieq(t->s, t->len, "default") || css_ieq(t->s, t->len, "inherit") || css_ieq(t->s, t->len, "initial")
+            || css_ieq(t->s, t->len, "unset")) {
+            return false;
+        }
+        v.type = CV_STR;
+        v.unit = 1;  // a counter style name
+    } else if (t->type == CT_STRING) {
+        v.type = CV_STR;
+    } else {
+        return false;
+    }
+    v.u.p = t->s;
+    v.n = t->len;
+    *out = v;
+    return true;
+}
+
+static bool parse_content(arena* mem, const css_tokens* ts, uint32_t i, uint32_t end, css_value* out) {
+    if (single_ident(ts, i, end, "normal")) {
+        *out = kw_value(K_NORMAL);
+        return true;
+    }
+    if (single_ident(ts, i, end, "none")) {
+        *out = kw_value(K_NONE);
+        return true;
+    }
+    css_value items[MAX_COMPS];
+    uint32_t c[MAX_COMPS + 1];
+    // Alt text after "/" is dropped (not shown, not serialized by Chromium).
+    uint32_t stop = end;
+    for (uint32_t k = i; k < end; k = css_next(ts, k)) {
+        if (css_is_delim(&ts->t[k], '/')) {
+            stop = k;
+            break;
+        }
+    }
+    uint32_t n = components(ts, i, stop, c);
+    if (n == 0 || n > MAX_COMPS) {
+        return false;
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        const css_token* t = &ts->t[c[k]];
+        css_value v = {0};
+        if (t->type == CT_STRING) {
+            v.type = CV_STR;
+            v.u.p = t->s;
+            v.n = t->len;
+        } else if (t->type == CT_URL) {
+            v.type = CV_URL;
+            v.u.p = t->s;
+            v.n = t->len;
+        } else if (t->type == CT_IDENT
+                   && in_list("open-quote close-quote no-open-quote no-close-quote", t->s, t->len)) {
+            v = kw_value(kw_find(t->s, t->len));
+        } else if (t->type == CT_FUNCTION && css_ieq(t->s, t->len, "attr")) {
+            uint32_t a = css_skip_ws(ts, c[k] + 1, t->end);
+            if (a >= t->end || ts->t[a].type != CT_IDENT || css_skip_ws(ts, a + 1, t->end) != t->end) {
+                return false;
+            }
+            v.type = CV_ATTR;
+            v.u.p = ts->t[a].s;
+            v.n = ts->t[a].len;
+        } else if (t->type == CT_FUNCTION
+                   && (css_ieq(t->s, t->len, "counter") || css_ieq(t->s, t->len, "counters"))) {
+            bool many = css_ieq(t->s, t->len, "counters");
+            css_value* args = (css_value*) arena_alloc(mem, sizeof(css_value) * 3);
+            if (args == NULL) {
+                return false;
+            }
+            uint32_t a = css_skip_ws(ts, c[k] + 1, t->end);
+            if (a >= t->end || ts->t[a].type != CT_IDENT) {
+                return false;
+            }
+            args[0].type = CV_STR;
+            args[0].u.p = ts->t[a].s;
+            args[0].n = ts->t[a].len;
+            a = css_skip_ws(ts, a + 1, t->end);
+            if (many) {
+                if (a >= t->end || ts->t[a].type != CT_COMMA) {
+                    return false;
+                }
+                a = css_skip_ws(ts, a + 1, t->end);
+                if (a >= t->end || ts->t[a].type != CT_STRING) {
+                    return false;
+                }
+                args[1].type = CV_STR;
+                args[1].u.p = ts->t[a].s;
+                args[1].n = ts->t[a].len;
+                a = css_skip_ws(ts, a + 1, t->end);
+            }
+            args[2] = kw_value(K_DECIMAL);
+            if (a < t->end) {
+                if (ts->t[a].type != CT_COMMA) {
+                    return false;
+                }
+                uint32_t e = t->end;
+                if (!parse_list_style_type(ts, a + 1, e, &args[2])) {
+                    return false;
+                }
+            }
+            v.type = CV_COUNTER;
+            v.unit = many ? 1 : 0;
+            v.u.p = args;
+        } else {
+            return false;
+        }
+        items[k] = v;
+    }
+    css_value* arr = (css_value*) arena_alloc(mem, sizeof(css_value) * n);
+    if (arr == NULL) {
+        return false;
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        arr[k] = items[k];
+    }
+    out->type = CV_LIST;
+    out->u.p = arr;
+    out->n = n;
+    return true;
+}
+
+static bool parse_border_spacing(arena* mem, int p, const css_tokens* ts, uint32_t i, uint32_t end, bool quirks,
+                                  css_value* out) {
+    uint32_t c[MAX_COMPS + 1];
+    uint32_t n = components(ts, i, end, c);
+    if (n < 1 || n > 2) {
+        return false;
+    }
+    unsigned lf = CSS_LP_LENGTH | CSS_LP_UNITLESS_ZERO | (quirks && (g_css_prop_flags[p] & PF_QUIRKY) ? CSS_LP_QUIRKY : 0);
+    css_value h;
+    css_value v;
+    if (!css_parse_length(mem, ts, c[0], comp_end(ts, c[0], end), lf, &h) || h.type != CV_LEN) {
+        return false;
+    }
+    v = h;
+    if (n == 2 && (!css_parse_length(mem, ts, c[1], comp_end(ts, c[1], end), lf, &v) || v.type != CV_LEN)) {
+        return false;
+    }
+    // num/unit: horizontal; pct/kw: vertical (value, unit).
+    *out = h;
+    out->pct = v.num;
+    out->kw = v.unit;
+    return true;
+}
+
+static bool parse_cursor(const css_tokens* ts, uint32_t i, uint32_t end, int p, css_value* out) {
+    // [<url> [x y]? ,]* <keyword>: the images are skipped.
+    uint32_t last = i;
+    for (uint32_t k = i; k < end; k = css_next(ts, k)) {
+        if (ts->t[k].type == CT_COMMA) {
+            last = k + 1;
+        }
+    }
+    uint16_t kw = list_kw(prop_keywords(p), ts, last, end);
+    if (kw == K_INVALID) {
+        return false;
+    }
+    *out = kw_value(kw);
+    return true;
+}
+
+static bool parse_longhand(arena* mem, int p, const css_tokens* ts, uint32_t i, uint32_t end, bool quirks,
+                           css_value* out) {
+    i = css_skip_ws(ts, i, end);
+    end = trim_end(ts, i, end);
+    *out = (css_value){0};  // every byte defined: computed styles are hashed bytewise
+    if (i >= end) {
+        return false;
+    }
+    uint16_t k;
+    switch (g_css_prop_kind[p]) {
+    case PK_KW:
+        k = list_kw(prop_keywords(p), ts, i, end);
+        if (k == K_INVALID) {
+            return false;
+        }
+        *out = kw_value(k);
+        return true;
+    case PK_LEN:
+        k = list_kw(prop_keywords(p), ts, i, end);
+        if (k != K_INVALID) {
+            *out = kw_value(k);
+            return true;
+        }
+        return css_parse_length(mem, ts, i, end, len_flags(p, quirks), out);
+    case PK_COLOR:
+        return css_parse_color(mem, ts, i, end, out);
+    case PK_NUM:
+        return css_parse_number(mem, ts, i, end, false, out);
+    case PK_INT:
+        k = list_kw(prop_keywords(p), ts, i, end);
+        if (k != K_INVALID) {
+            *out = kw_value(k);
+            return true;
+        }
+        return css_parse_integer(mem, ts, i, end, out);
+    case PK_BWIDTH:
+        k = list_kw("thin medium thick", ts, i, end);
+        if (k != K_INVALID) {
+            *out = kw_value(k);
+            return true;
+        }
+        return css_parse_length(mem, ts, i, end, len_flags(p, quirks) & ~(unsigned) CSS_LP_PERCENT, out);
+    case PK_FSIZE:
+        k = list_kw(g_font_size_kws, ts, i, end);
+        if (k != K_INVALID) {
+            *out = kw_value(k);
+            return true;
+        }
+        return css_parse_length(mem, ts, i, end, len_flags(p, quirks) | CSS_LP_PERCENT, out);
+    case PK_FWEIGHT:
+        return parse_font_weight(mem, ts, i, end, out);
+    case PK_FFAMILY:
+        return parse_font_family(mem, ts, i, end, out);
+    case PK_LHEIGHT:
+        if (single_ident(ts, i, end, "normal")) {
+            *out = kw_value(K_NORMAL);
+            return true;
+        }
+        if (css_parse_number(mem, ts, i, end, false, out)) {
+            return true;
+        }
+        return css_parse_length(mem, ts, i, end, CSS_LP_LENGTH | CSS_LP_PERCENT, out);
+    case PK_TDLINE:
+        return parse_td_line(ts, i, end, out);
+    case PK_CONTENT:
+        return parse_content(mem, ts, i, end, out);
+    case PK_BSPACING:
+        return parse_border_spacing(mem, p, ts, i, end, quirks, out);
+    case PK_LSTYPE:
+        return parse_list_style_type(ts, i, end, out);
+    case PK_CURSOR:
+        return parse_cursor(ts, i, end, p, out);
+    case PK_OPACITY: {
+        const css_token* t = &ts->t[i];
+        if (end == i + 1 && t->type == CT_PERCENT) {
+            out->type = CV_NUM;
+            out->num = (float) (t->num / 100);
+            return true;
+        }
+        return css_parse_number(mem, ts, i, end, true, out);
+    }
+    }
+    return false;
+}
+
+// ---- names: longhands, logical longhands, shorthands ----
+
+int css_prop_lookup(const char* name, uint32_t len) {
+    for (int p = 0; p < P_COUNT; p++) {
+        if (css_ieq(name, len, g_css_prop_names[p])) {
+            return p;
+        }
+    }
+    return -1;
+}
+
+enum {
+    SH_MARGIN = 1,
+    SH_PADDING,
+    SH_INSET,
+    SH_BORDER_WIDTH,
+    SH_BORDER_STYLE,
+    SH_BORDER_COLOR,
+    SH_BORDER,
+    SH_BORDER_TOP,
+    SH_BORDER_RIGHT,
+    SH_BORDER_BOTTOM,
+    SH_BORDER_LEFT,
+    SH_OUTLINE,
+    SH_FONT,
+    SH_BACKGROUND,
+    SH_LIST_STYLE,
+    SH_FLEX,
+    SH_FLEX_FLOW,
+    SH_OVERFLOW,
+    SH_TEXT_DECORATION,
+    SH_GAP,
+    SH_PLACE_CONTENT,
+    SH_PLACE_ITEMS,
+    SH_PLACE_SELF,
+    // Logical shorthands: the two physical longhands of a "block"/"inline" pair.
+    SH_PAIR,          // generic two-value pair (margin-block, padding-inline, inset-block, border-block-width...)
+    SH_BORDER_PAIR,   // border-block / border-inline (width style color, both sides)
+    SH_BORDER_SIDE1,  // border-block-start etc.: width style color of one side
+    SH_COUNT
+};
+
+// What a property name means.
+typedef struct {
+    int16_t p;        // a longhand (>= 0) or -1
+    uint8_t sh;       // a shorthand, SH_NONE if none
+    uint8_t flip;     // DF_FLIP for logical names on the inline axis
+    uint8_t n;        // longhands
+    uint16_t l[12];   // longhands
+} prop_name;
+
+static void add_l(prop_name* r, int p) {
+    r->l[r->n++] = (uint16_t) p;
+}
+
+static void box4(prop_name* r, int top) {
+    for (int k = 0; k < 4; k++) {
+        add_l(r, top + k);
+    }
+}
+
+// side: 0 top 1 right 2 bottom 3 left. part: 0 width 1 style 2 color.
+static int border_prop(int side, int part) {
+    static const uint8_t base[3] = {P_BORDER_TOP_WIDTH, P_BORDER_TOP_STYLE, P_BORDER_TOP_COLOR};
+    return base[part] + side;
+}
+
+// Physical side of a logical one (ltr, horizontal-tb). DF_FLIP marks the
+// inline axis, swapped for rtl.
+static bool logical_side(const char* s, uint32_t len, int* side, bool* inl) {
+    if (css_ieq(s, len, "block-start")) {
+        *side = 0;
+        *inl = false;
+    } else if (css_ieq(s, len, "block-end")) {
+        *side = 2;
+        *inl = false;
+    } else if (css_ieq(s, len, "inline-start")) {
+        *side = 3;
+        *inl = true;
+    } else if (css_ieq(s, len, "inline-end")) {
+        *side = 1;
+        *inl = true;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static bool starts(const char* s, uint32_t len, const char* prefix, uint32_t* rest) {
+    uint32_t n = slen(prefix);
+    if (len < n || !css_ieq(s, n, prefix)) {
+        return false;
+    }
+    *rest = n;
+    return true;
+}
+
+static bool resolve_name(const char* s, uint32_t len, prop_name* r) {
+    *r = (prop_name){0};
+    r->p = -1;
+    int p = css_prop_lookup(s, len);
+    if (p >= 0) {
+        r->p = (int16_t) p;
+        return true;
+    }
+    static const char g_simple[] =
+        "margin\0padding\0inset\0border-width\0border-style\0border-color\0border\0border-top\0border-right\0"
+        "border-bottom\0border-left\0outline\0font\0background\0list-style\0flex\0flex-flow\0overflow\0"
+        "text-decoration\0gap\0place-content\0place-items\0place-self\0";
+    uint32_t off = 0;
+    for (int sh = SH_MARGIN; sh <= SH_PLACE_SELF; sh++) {
+        uint32_t n = slen(g_simple + off);
+        if (css_ieq(s, len, g_simple + off)) {
+            r->sh = (uint8_t) sh;
+            break;
+        }
+        off += n + 1;
+    }
+    switch (r->sh) {
+    case SH_MARGIN:
+        box4(r, P_MARGIN_TOP);
+        return true;
+    case SH_PADDING:
+        box4(r, P_PADDING_TOP);
+        return true;
+    case SH_INSET:
+        box4(r, P_TOP);
+        return true;
+    case SH_BORDER_WIDTH:
+        box4(r, P_BORDER_TOP_WIDTH);
+        return true;
+    case SH_BORDER_STYLE:
+        box4(r, P_BORDER_TOP_STYLE);
+        return true;
+    case SH_BORDER_COLOR:
+        box4(r, P_BORDER_TOP_COLOR);
+        return true;
+    case SH_BORDER:
+        for (int part = 0; part < 3; part++) {
+            for (int side = 0; side < 4; side++) {
+                add_l(r, border_prop(side, part));
+            }
+        }
+        return true;
+    case SH_BORDER_TOP:
+    case SH_BORDER_RIGHT:
+    case SH_BORDER_BOTTOM:
+    case SH_BORDER_LEFT:
+        for (int part = 0; part < 3; part++) {
+            add_l(r, border_prop(r->sh - SH_BORDER_TOP, part));
+        }
+        return true;
+    case SH_OUTLINE:
+        add_l(r, P_OUTLINE_WIDTH);
+        add_l(r, P_OUTLINE_STYLE);
+        add_l(r, P_OUTLINE_COLOR);
+        return true;
+    case SH_FONT:
+        add_l(r, P_FONT_STYLE);
+        add_l(r, P_FONT_WEIGHT);
+        add_l(r, P_FONT_SIZE);
+        add_l(r, P_LINE_HEIGHT);
+        add_l(r, P_FONT_FAMILY);
+        return true;
+    case SH_BACKGROUND:
+        add_l(r, P_BACKGROUND_COLOR);
+        return true;
+    case SH_LIST_STYLE:
+        add_l(r, P_LIST_STYLE_TYPE);
+        add_l(r, P_LIST_STYLE_POSITION);
+        return true;
+    case SH_FLEX:
+        add_l(r, P_FLEX_GROW);
+        add_l(r, P_FLEX_SHRINK);
+        add_l(r, P_FLEX_BASIS);
+        return true;
+    case SH_FLEX_FLOW:
+        add_l(r, P_FLEX_DIRECTION);
+        add_l(r, P_FLEX_WRAP);
+        return true;
+    case SH_OVERFLOW:
+        add_l(r, P_OVERFLOW_X);
+        add_l(r, P_OVERFLOW_Y);
+        return true;
+    case SH_TEXT_DECORATION:
+        add_l(r, P_TEXT_DECORATION_LINE);
+        add_l(r, P_TEXT_DECORATION_STYLE);
+        add_l(r, P_TEXT_DECORATION_COLOR);
+        return true;
+    case SH_GAP:
+        add_l(r, P_ROW_GAP);
+        add_l(r, P_COLUMN_GAP);
+        return true;
+    case SH_PLACE_CONTENT:
+        add_l(r, P_ALIGN_CONTENT);
+        add_l(r, P_JUSTIFY_CONTENT);
+        return true;
+    case SH_PLACE_ITEMS:
+        add_l(r, P_ALIGN_ITEMS);
+        return true;
+    case SH_PLACE_SELF:
+        add_l(r, P_ALIGN_SELF);
+        return true;
+    }
+    // Logical names.
+    uint32_t rest;
+    int base = -1;  // the top longhand of a box4 family
+    if (starts(s, len, "margin-", &rest)) {
+        base = P_MARGIN_TOP;
+    } else if (starts(s, len, "padding-", &rest)) {
+        base = P_PADDING_TOP;
+    } else if (starts(s, len, "inset-", &rest)) {
+        base = P_TOP;
+    }
+    int side;
+    bool inl;
+    if (base >= 0) {
+        if (logical_side(s + rest, len - rest, &side, &inl)) {
+            r->p = (int16_t) (base + side);
+            r->flip = inl ? DF_FLIP : 0;
+            return true;
+        }
+        if (css_ieq(s + rest, len - rest, "block") || css_ieq(s + rest, len - rest, "inline")) {
+            bool in = css_ieq(s + rest, len - rest, "inline");
+            r->sh = SH_PAIR;
+            add_l(r, base + (in ? 3 : 0));
+            add_l(r, base + (in ? 1 : 2));
+            r->flip = in ? DF_FLIP : 0;
+            return true;
+        }
+        return false;
+    }
+    if (starts(s, len, "border-", &rest)) {
+        const char* t = s + rest;
+        uint32_t tl = len - rest;
+        static const char g_parts[3][8] = {"-width", "-style", "-color"};
+        // border-<logical side>[-part]
+        for (int part = -1; part < 3; part++) {
+            uint32_t pl = part < 0 ? 0 : 6;
+            if (tl <= pl || (part >= 0 && !css_ieq(t + tl - pl, pl, g_parts[part]))) {
+                continue;
+            }
+            if (logical_side(t, tl - pl, &side, &inl)) {
+                r->flip = inl ? DF_FLIP : 0;
+                if (part >= 0) {
+                    r->p = (int16_t) border_prop(side, part);
+                } else {
+                    r->sh = SH_BORDER_SIDE1;
+                    for (int q = 0; q < 3; q++) {
+                        add_l(r, border_prop(side, q));
+                    }
+                }
+                return true;
+            }
+            if (css_ieq(t, tl - pl, "block") || css_ieq(t, tl - pl, "inline")) {
+                bool in = css_ieq(t, tl - pl, "inline");
+                int s1 = in ? 3 : 0;
+                int s2 = in ? 1 : 2;
+                r->flip = in ? DF_FLIP : 0;
+                if (part >= 0) {
+                    r->sh = SH_PAIR;
+                    add_l(r, border_prop(s1, part));
+                    add_l(r, border_prop(s2, part));
+                } else {
+                    r->sh = SH_BORDER_PAIR;
+                    for (int q = 0; q < 3; q++) {
+                        add_l(r, border_prop(s1, q));
+                        add_l(r, border_prop(s2, q));
+                    }
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+    // Logical sizes.
+    static const char g_sizes[] = "inline-size\0block-size\0min-inline-size\0min-block-size\0max-inline-size\0"
+                                  "max-block-size\0";
+    static const uint8_t g_size_props[6] = {P_WIDTH, P_HEIGHT, P_MIN_WIDTH, P_MIN_HEIGHT, P_MAX_WIDTH, P_MAX_HEIGHT};
+    off = 0;
+    for (int k = 0; k < 6; k++) {
+        uint32_t n = slen(g_sizes + off);
+        if (css_ieq(s, len, g_sizes + off)) {
+            r->p = g_size_props[k];
+            return true;
+        }
+        off += n + 1;
+    }
+    return false;
+}
+
+// ---- shorthand parsing ----
+
+typedef struct {
+    arena* mem;
+    const css_tokens* ts;
+    bool quirks;
+} sh_ctx;
+
+static bool comp_longhand(const sh_ctx* c, int p, uint32_t start, uint32_t end, css_value* out) {
+    return parse_longhand(c->mem, p, c->ts, start, comp_end(c->ts, start, end), c->quirks, out);
+}
+
+// Fills vals[] (aligned with r->l) from [i, end). Longhands a shorthand
+// leaves out get their initial value.
+static bool parse_shorthand(const sh_ctx* c, const prop_name* r, uint32_t i, uint32_t end, css_value* vals) {
+    const css_tokens* ts = c->ts;
+    uint32_t cs[MAX_COMPS + 1];
+    uint32_t n = components(ts, i, end, cs);
+    if (n == 0 || n > MAX_COMPS) {
+        return false;
+    }
+    for (uint32_t k = 0; k < r->n; k++) {
+        vals[k] = *css_initial_value(r->l[k]);
+    }
+    switch (r->sh) {
+    case SH_MARGIN:
+    case SH_PADDING:
+    case SH_INSET:
+    case SH_BORDER_WIDTH:
+    case SH_BORDER_STYLE:
+    case SH_BORDER_COLOR: {
+        if (n > 4) {
+            return false;
+        }
+        css_value v[4];
+        for (uint32_t k = 0; k < n; k++) {
+            if (!comp_longhand(c, r->l[k], cs[k], end, &v[k])) {
+                return false;
+            }
+        }
+        vals[0] = v[0];
+        vals[1] = n > 1 ? v[1] : v[0];
+        vals[2] = n > 2 ? v[2] : v[0];
+        vals[3] = n > 3 ? v[3] : vals[1];
+        return true;
+    }
+    case SH_PAIR:
+    case SH_GAP:
+    case SH_OVERFLOW:
+    case SH_PLACE_CONTENT: {
+        if (n > 2) {
+            return false;
+        }
+        if (!comp_longhand(c, r->l[0], cs[0], end, &vals[0])) {
+            return false;
+        }
+        if (n == 2) {
+            return comp_longhand(c, r->l[1], cs[1], end, &vals[1]);
+        }
+        // One value: both. place-content's justify part takes it only if valid there.
+        if (!comp_longhand(c, r->l[1], cs[0], end, &vals[1])) {
+            if (r->sh != SH_PLACE_CONTENT) {
+                return false;
+            }
+            vals[1] = kw_value(K_NORMAL);
+        }
+        return true;
+    }
+    case SH_PLACE_ITEMS:
+    case SH_PLACE_SELF:
+        // The justify part is not supported: accept and drop it.
+        return n <= 2 && comp_longhand(c, r->l[0], cs[0], end, &vals[0]);
+    case SH_BORDER:
+    case SH_BORDER_TOP:
+    case SH_BORDER_RIGHT:
+    case SH_BORDER_BOTTOM:
+    case SH_BORDER_LEFT:
+    case SH_BORDER_SIDE1:
+    case SH_BORDER_PAIR:
+    case SH_OUTLINE: {
+        // width || style || color, applied to every side named.
+        if (n > 3) {
+            return false;
+        }
+        int wp = r->sh == SH_OUTLINE ? P_OUTLINE_WIDTH : P_BORDER_TOP_WIDTH;
+        int sp = r->sh == SH_OUTLINE ? P_OUTLINE_STYLE : P_BORDER_TOP_STYLE;
+        int cp = r->sh == SH_OUTLINE ? P_OUTLINE_COLOR : P_BORDER_TOP_COLOR;
+        css_value part[3] = {*css_initial_value((uint16_t) wp), *css_initial_value((uint16_t) sp),
+                             *css_initial_value((uint16_t) cp)};
+        bool seen[3] = {false, false, false};
+        for (uint32_t k = 0; k < n; k++) {
+            css_value v;
+            if (!seen[0] && comp_longhand(c, wp, cs[k], end, &v)) {
+                part[0] = v;
+                seen[0] = true;
+            } else if (!seen[1] && comp_longhand(c, sp, cs[k], end, &v)) {
+                part[1] = v;
+                seen[1] = true;
+            } else if (!seen[2] && comp_longhand(c, cp, cs[k], end, &v)) {
+                part[2] = v;
+                seen[2] = true;
+            } else {
+                return false;
+            }
+        }
+        for (uint32_t k = 0; k < r->n; k++) {
+            int l = r->l[k];
+            int which = l == P_OUTLINE_WIDTH || (l >= P_BORDER_TOP_WIDTH && l <= P_BORDER_LEFT_WIDTH)   ? 0
+                        : l == P_OUTLINE_STYLE || (l >= P_BORDER_TOP_STYLE && l <= P_BORDER_LEFT_STYLE) ? 1
+                                                                                                         : 2;
+            vals[k] = part[which];
+        }
+        return true;
+    }
+    case SH_FONT: {
+        // [style || weight || variant/stretch normal]? size [/ line-height]? family
+        uint32_t k = 0;
+        int normals = 0;
+        bool style = false;
+        bool weight = false;
+        for (; k < n; k++) {
+            const css_token* t = &ts->t[cs[k]];
+            css_value v;
+            if (css_is_ident(t, "normal")) {
+                normals++;
+                continue;
+            }
+            if (!style && comp_longhand(c, P_FONT_STYLE, cs[k], end, &v)) {
+                vals[0] = v;
+                style = true;
+            } else if (!weight && comp_longhand(c, P_FONT_WEIGHT, cs[k], end, &v)) {
+                vals[1] = v;
+                weight = true;
+            } else if (css_is_ident(t, "small-caps")
+                       || (t->type == CT_IDENT
+                           && in_list("ultra-condensed extra-condensed condensed semi-condensed semi-expanded "
+                                      "expanded extra-expanded ultra-expanded",
+                                      t->s, t->len))) {
+                // font-variant-caps / font-stretch: accepted, not supported
+            } else {
+                break;
+            }
+        }
+        if (normals > 4 || k >= n) {
+            return false;
+        }
+        if (!comp_longhand(c, P_FONT_SIZE, cs[k], end, &vals[2])) {
+            return false;
+        }
+        k++;
+        if (k < n && css_is_delim(&ts->t[cs[k]], '/')) {
+            if (k + 1 >= n || !comp_longhand(c, P_LINE_HEIGHT, cs[k + 1], end, &vals[3])) {
+                return false;
+            }
+            k += 2;
+        }
+        if (k >= n) {
+            return false;
+        }
+        return parse_font_family(c->mem, ts, cs[k], end, &vals[4]);
+    }
+    case SH_BACKGROUND: {
+        // Only the color is supported: it must be in the last layer.
+        uint32_t last = i;
+        for (uint32_t k = i; k < end; k = css_next(ts, k)) {
+            if (ts->t[k].type == CT_COMMA) {
+                last = k + 1;
+            }
+        }
+        uint32_t lc[MAX_COMPS + 1];
+        uint32_t ln = components(ts, last, end, lc);
+        if (ln == 0 || ln > MAX_COMPS) {
+            return false;
+        }
+        for (uint32_t k = 0; k < ln; k++) {
+            css_value v;
+            if (comp_longhand(c, P_BACKGROUND_COLOR, lc[k], end, &v)) {
+                vals[0] = v;
+            }
+        }
+        return true;
+    }
+    case SH_LIST_STYLE: {
+        // type || position || image; "none" goes to the image first, then the type.
+        int nones = 0;
+        bool type = false;
+        bool pos = false;
+        bool image = false;
+        for (uint32_t k = 0; k < n; k++) {
+            const css_token* t = &ts->t[cs[k]];
+            css_value v;
+            if (css_is_ident(t, "none")) {
+                nones++;
+            } else if (!pos && comp_longhand(c, P_LIST_STYLE_POSITION, cs[k], end, &v)) {
+                vals[1] = v;
+                pos = true;
+            } else if (!image && (t->type == CT_URL || t->type == CT_FUNCTION)) {
+                image = true;
+            } else if (!type && comp_longhand(c, P_LIST_STYLE_TYPE, cs[k], end, &v)) {
+                vals[0] = v;
+                type = true;
+            } else {
+                return false;
+            }
+        }
+        if (nones > 2 || (nones == 2 && (type || image)) || (nones == 1 && type && image)) {
+            return false;
+        }
+        if (nones > 0 && !type && (nones == 2 || image || true)) {
+            if (!(nones == 1 && !image && type)) {
+                vals[0] = kw_value(K_NONE);
+            }
+        }
+        return true;
+    }
+    case SH_FLEX: {
+        if (n == 1 && css_is_ident(&ts->t[cs[0]], "none")) {
+            vals[0].type = CV_NUM;
+            vals[0].num = 0;
+            vals[1].type = CV_NUM;
+            vals[1].num = 0;
+            vals[2] = kw_value(K_AUTO);
+            return true;
+        }
+        if (n == 1 && css_is_ident(&ts->t[cs[0]], "auto")) {
+            vals[0].type = CV_NUM;
+            vals[0].num = 1;
+            vals[1].type = CV_NUM;
+            vals[1].num = 1;
+            vals[2] = kw_value(K_AUTO);
+            return true;
+        }
+        if (n > 3) {
+            return false;
+        }
+        // <grow> <shrink>? || <basis>; an omitted basis is 0%.
+        vals[0].type = CV_NUM;
+        vals[0].num = 1;
+        vals[1].type = CV_NUM;
+        vals[1].num = 1;
+        vals[2] = (css_value){0};
+        vals[2].type = CV_LEN;
+        vals[2].unit = U_PX;
+        vals[2].pct = 0;
+        vals[2].kw = 1;  // marks "0%" below
+        bool grow = false;
+        bool basis = false;
+        for (uint32_t k = 0; k < n; k++) {
+            css_value v;
+            const css_token* t = &ts->t[cs[k]];
+            if (!grow && (t->type == CT_NUMBER || (t->type == CT_FUNCTION && !basis))
+                && css_parse_number(c->mem, ts, cs[k], comp_end(ts, cs[k], end), false, &v)
+                && !(t->type == CT_NUMBER && t->num == 0 && basis == false && k + 1 == n && n == 3)) {
+                vals[0] = v;
+                grow = true;
+                if (k + 1 < n && css_parse_number(c->mem, ts, cs[k + 1], comp_end(ts, cs[k + 1], end), false, &v)) {
+                    vals[1] = v;
+                    k++;
+                }
+            } else if (!basis && comp_longhand(c, P_FLEX_BASIS, cs[k], end, &v)) {
+                vals[2] = v;
+                basis = true;
+            } else {
+                return false;
+            }
+        }
+        if (!basis) {
+            vals[2] = (css_value){0};
+            vals[2].type = CV_LEN;
+            vals[2].unit = U_PX;
+            vals[2].pct = 0;
+            vals[2].kw = 1;  // "0%": a percentage of zero
+        }
+        return true;
+    }
+    case SH_FLEX_FLOW:
+    case SH_TEXT_DECORATION: {
+        bool seen[3] = {false, false, false};
+        if (n > 4) {
+            return false;
+        }
+        for (uint32_t k = 0; k < n; k++) {
+            css_value v;
+            bool ok = false;
+            for (uint32_t q = 0; q < r->n && !ok; q++) {
+                if (!seen[q]) {
+                    if (r->l[q] == P_TEXT_DECORATION_LINE) {
+                        // The line keywords may be several components.
+                        uint32_t e = k;
+                        while (e < n && ts->t[cs[e]].type == CT_IDENT
+                               && in_list("underline overline line-through blink none", ts->t[cs[e]].s,
+                                          ts->t[cs[e]].len)) {
+                            e++;
+                        }
+                        if (e > k && parse_td_line(ts, cs[k], e < n ? cs[e] : end, &v)) {
+                            vals[q] = v;
+                            seen[q] = true;
+                            ok = true;
+                            k = e - 1;
+                        }
+                    } else if (comp_longhand(c, r->l[q], cs[k], end, &v)) {
+                        vals[q] = v;
+                        seen[q] = true;
+                        ok = true;
+                    }
+                }
+            }
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+    }
+    return false;
+}
+
+// ---- declarations ----
+
+static const char g_wide[] = "inherit initial unset revert revert-layer";
+
+static bool has_var(const css_tokens* ts, uint32_t i, uint32_t end) {
+    for (uint32_t k = i; k < end; k++) {
+        const css_token* t = &ts->t[k];
+        if (t->type == CT_FUNCTION && (css_ieq(t->s, t->len, "var") || css_ieq(t->s, t->len, "env"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool push_decl(hbuf* out, uint16_t p, uint8_t flags, uint8_t sh, const css_value* v) {
+    css_decl d = {0};
+    d.prop = p;
+    d.flags = flags;
+    d.sh = sh;
+    d.v = *v;
+    return hbuf_push(out, &d, sizeof(d));
+}
+
+bool css_parse_declaration(arena* mem, const char* name, uint32_t name_len, const css_tokens* ts, uint32_t i,
+                           uint32_t end, bool quirks, uint8_t flags, hbuf* out) {
+    i = css_skip_ws(ts, i, end);
+    end = trim_end(ts, i, end);
+    if (name_len >= 2 && name[0] == '-' && name[1] == '-') {
+        css_decl d = {0};
+        d.prop = P_CUSTOM;
+        d.flags = flags;
+        d.name = name;
+        d.name_len = name_len;
+        d.v.type = CV_TOKENS;
+        d.v.u.p = ts->t + i;
+        d.v.n = end - i;
+        if (end == i + 1 && ts->t[i].type == CT_IDENT && in_list(g_wide, ts->t[i].s, ts->t[i].len)) {
+            d.flags |= DF_WIDE;
+            d.v = kw_value(kw_find(ts->t[i].s, ts->t[i].len));
+        }
+        return hbuf_push(out, &d, sizeof(d));
+    }
+    prop_name r;
+    if (!resolve_name(name, name_len, &r) || i >= end) {
+        return false;
+    }
+    uint32_t mark = out->len;
+    bool ok = true;
+    if (end == i + 1 && ts->t[i].type == CT_IDENT && in_list(g_wide, ts->t[i].s, ts->t[i].len)) {
+        css_value v = kw_value(kw_find(ts->t[i].s, ts->t[i].len));
+        if (r.p >= 0) {
+            ok = push_decl(out, (uint16_t) r.p, flags | DF_WIDE | r.flip, 0, &v);
+        } else {
+            for (uint32_t k = 0; k < r.n && ok; k++) {
+                ok = push_decl(out, r.l[k], flags | DF_WIDE | r.flip, 0, &v);
+            }
+        }
+    } else if (has_var(ts, i, end)) {
+        css_value v = {0};
+        v.type = CV_TOKENS;
+        v.u.p = ts->t + i;
+        v.n = end - i;
+        if (r.p >= 0) {
+            ok = push_decl(out, (uint16_t) r.p, flags | DF_PENDING | r.flip, SH_NONE, &v);
+        } else {
+            // The shorthand's own name goes with it, so the substituted value
+            // parses as that shorthand again.
+            for (uint32_t k = 0; k < r.n && ok; k++) {
+                css_decl d = {0};
+                d.prop = r.l[k];
+                d.flags = flags | DF_PENDING | r.flip;
+                d.sh = r.sh;
+                d.v = v;
+                d.name = name;
+                d.name_len = name_len;
+                ok = hbuf_push(out, &d, sizeof(d));
+            }
+        }
+    } else if (r.p >= 0) {
+        css_value v;
+        ok = parse_longhand(mem, r.p, ts, i, end, quirks, &v) && push_decl(out, (uint16_t) r.p, flags | r.flip, 0, &v);
+    } else {
+        css_value vals[12];
+        sh_ctx c = {mem, ts, quirks};
+        ok = parse_shorthand(&c, &r, i, end, vals);
+        for (uint32_t k = 0; k < r.n && ok; k++) {
+            ok = push_decl(out, r.l[k], flags | r.flip, 0, &vals[k]);
+        }
+    }
+    if (!ok) {
+        out->len = mark;
+    }
+    return ok;
+}
+
+bool css_parse_substituted(arena* mem, uint16_t prop, uint8_t sh, const css_tokens* ts, bool quirks, css_value* out) {
+    (void) sh;
+    uint32_t end = ts->n - 1;  // the EOF token
+    return parse_longhand(mem, prop, ts, 0, end, quirks, out);
+}
+
+bool css_parse_substituted_sh(arena* mem, const char* name, uint32_t name_len, uint16_t prop, const css_tokens* ts,
+                              bool quirks, css_value* out) {
+    prop_name r;
+    if (!resolve_name(name, name_len, &r) || r.sh == SH_NONE) {
+        return false;
+    }
+    css_value vals[12];
+    sh_ctx c = {mem, ts, quirks};
+    if (!parse_shorthand(&c, &r, 0, ts->n - 1, vals)) {
+        return false;
+    }
+    for (uint32_t k = 0; k < r.n; k++) {
+        if (r.l[k] == prop) {
+            *out = vals[k];
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- initial values ----
+
+static css_value g_initial[P_COUNT];
+static bool g_initial_done;
+static arena g_initial_mem;
+
+static void init_initial(void) {
+    for (int p = 0; p < P_COUNT; p++) {
+        const char* s = prop_initial(p);
+        css_tokens ts;
+        if (!css_tokenize(&g_initial_mem, (const uint8_t*) s, slen(s), &ts, NULL)
+            || !parse_longhand(&g_initial_mem, p, &ts, 0, ts.n - 1, false, &g_initial[p])) {
+            g_initial[p] = kw_value(K_INITIAL);  // a bug in the table; the self-check catches it
+        }
+    }
+    g_initial_done = true;
+}
+
+const css_value* css_initial_value(uint16_t prop) {
+    if (!g_initial_done) {
+        init_initial();
+    }
+    return &g_initial[prop];
+}
+
+// Checks the tables: every listed keyword exists, every initial value
+// parses. Returns the number of problems (the host test prints them).
+int css_props_selfcheck(char* bad, uint32_t cap) {
+    int problems = 0;
+    uint32_t w = 0;
+    for (int p = 0; p < P_COUNT; p++) {
+        const css_value* v = css_initial_value((uint16_t) p);
+        const char* list = prop_keywords(p);
+        bool init_bad = v->type == CV_KW && v->kw == K_INITIAL;
+        const char* q = list;
+        bool kw_bad = false;
+        while (*q) {
+            while (*q == ' ') {
+                q++;
+            }
+            uint32_t n = 0;
+            while (q[n] && q[n] != ' ') {
+                n++;
+            }
+            if (n > 0 && kw_find(q, n) == K_INVALID) {
+                kw_bad = true;
+            }
+            q += n;
+        }
+        if (init_bad || kw_bad) {
+            problems++;
+            const char* nm = g_css_prop_names[p];
+            for (uint32_t k = 0; nm[k] && w + 2 < cap; k++) {
+                bad[w++] = nm[k];
+            }
+            if (w + 2 < cap) {
+                bad[w++] = ' ';
+            }
+        }
+    }
+    if (cap > 0) {
+        bad[w < cap ? w : cap - 1] = 0;
+    }
+    return problems;
+}
+
+// ---- computed values ----
+
+// Chromium's keyword font-size tables (strict mode) for a medium of 16px
+// and of 13px (monospace).
+static const uint8_t g_font_kw16[8] = {9, 10, 13, 16, 18, 24, 32, 48};
+static const uint8_t g_font_kw13[8] = {9, 10, 12, 13, 16, 20, 26, 39};
+
+static int font_kw_index(uint16_t kw) {
+    switch (kw) {
+    case K_XX_SMALL:
+        return 1;
+    case K_X_SMALL:
+        return 2;
+    case K_SMALL:
+        return 3;
+    case K_MEDIUM:
+        return 4;
+    case K_LARGE:
+        return 5;
+    case K_X_LARGE:
+        return 6;
+    case K_XX_LARGE:
+        return 7;
+    case K_XXX_LARGE:
+        return 8;
+    }
+    return 0;
+}
+
+static float kw_size(int kw, bool mono) {
+    return (float) (mono ? g_font_kw13 : g_font_kw16)[kw - 1];
+}
+
+static bool is_monospace(const css_value* fam) {
+    if (fam->type != CV_LIST || fam->n != 1) {
+        return false;
+    }
+    const css_value* v = (const css_value*) fam->u.p;
+    return v->type == CV_KW && v->kw == K_MONOSPACE;
+}
+
+static float bwidth_px(const css_value* v, const css_len_ctx* lc) {
+    if (v->type == CV_KW) {
+        return v->kw == K_THIN ? 1.0f : v->kw == K_THICK ? 5.0f : 3.0f;
+    }
+    css_value o;
+    if (v->type == CV_LEN) {
+        return css_unit_to_px(v->num, v->unit, lc);
+    }
+    if (v->type == CV_CALC && css_compute_length(NULL, v, lc, &o) && o.type == CV_LEN) {
+        return o.num;
+    }
+    return 3.0f;
+}
+
+// Chromium snaps border widths to device pixels: below 1 rounds up to 1,
+// above floors.
+static float snap_width(float w) {
+    if (w <= 0) {
+        return 0;
+    }
+    if (w < 1) {
+        return 1;
+    }
+    return (float) (int64_t) w;
+}
+
+static uint16_t weight_bolder(float w) {
+    return w < 350 ? 400 : w < 550 ? 700 : w < 900 ? 900 : (uint16_t) w;
+}
+
+static uint16_t weight_lighter(float w) {
+    return w < 100 ? (uint16_t) w : w < 550 ? 100 : w < 750 ? 400 : 700;
+}
+
+bool css_compute_style(arena* mem, const css_value* spec, const bool* inherited, const css_compute_ctx* ctx,
+                       css_style* out) {
+    const css_style* par = ctx->parent;
+    // font-family first: it decides the keyword font-size table.
+    out->v[P_FONT_FAMILY] = spec[P_FONT_FAMILY];
+    out->monospace = is_monospace(&spec[P_FONT_FAMILY]);
+    // font-size: em and percentages against the parent's.
+    int pkw = par != NULL ? par->font_kw : 4;
+    float pmul = par != NULL ? par->font_mul : 1;
+    float ppx = par != NULL ? par->v[P_FONT_SIZE].num : 16;
+    const css_value* fs = &spec[P_FONT_SIZE];
+    out->font_kw = 0;
+    out->font_mul = 1;
+    float size = ppx;
+    css_len_ctx pc = {ppx, ctx->root_font_size > 0 ? ctx->root_font_size : 16, ppx * 1.2f, ctx->root_line_height,
+                      ctx->vw, ctx->vh};
+    if (par == NULL) {
+        pc.root_font_size = 16;
+    }
+    if (inherited[P_FONT_SIZE]) {
+        if (pkw) {
+            out->font_kw = (uint8_t) pkw;
+            out->font_mul = pmul;
+            size = kw_size(pkw, out->monospace) * pmul;
+        }
+    } else if (fs->type == CV_KW && (fs->kw == K_LARGER || fs->kw == K_SMALLER)) {
+        float f = fs->kw == K_LARGER ? 1.2f : 1 / 1.2f;
+        if (pkw) {
+            out->font_kw = (uint8_t) pkw;
+            out->font_mul = pmul * f;
+            size = kw_size(pkw, out->monospace) * out->font_mul;
+        } else {
+            size = ppx * f;
+        }
+    } else if (fs->type == CV_KW) {
+        out->font_kw = (uint8_t) font_kw_index(fs->kw);
+        if (out->font_kw == 0) {
+            out->font_kw = 4;
+        }
+        size = kw_size(out->font_kw, out->monospace);
+    } else if (fs->type == CV_LEN && (fs->unit == U_EM || (fs->num == 0 && fs->pct != 0)) && pkw) {
+        // A multiple of a keyword size stays keyword-based.
+        float f = fs->unit == U_EM ? fs->num : fs->pct / 100;
+        out->font_kw = (uint8_t) pkw;
+        out->font_mul = pmul * f;
+        size = kw_size(pkw, out->monospace) * out->font_mul;
+    } else {
+        css_value o;
+        if (css_compute_length(mem, fs, &pc, &o) && o.type == CV_LEN) {
+            size = o.num + ppx * o.pct / 100;
+        }
+    }
+    if (size < 0) {
+        size = 0;
+    }
+    out->v[P_FONT_SIZE] = (css_value){0};
+    out->v[P_FONT_SIZE].type = CV_LEN;
+    out->v[P_FONT_SIZE].num = size;
+    // line-height: lh units need it in px.
+    css_len_ctx lc = {size, ctx->root_font_size > 0 ? ctx->root_font_size : size, size * 1.2f, ctx->root_line_height,
+                      ctx->vw, ctx->vh};
+    const css_value* lh = &spec[P_LINE_HEIGHT];
+    if (inherited[P_LINE_HEIGHT]) {
+        out->v[P_LINE_HEIGHT] = *lh;
+    } else if (lh->type == CV_LEN || lh->type == CV_CALC) {
+        css_value o;
+        if (!css_compute_length(mem, lh, &lc, &o)) {
+            return false;
+        }
+        if (o.type == CV_LEN) {
+            o.num += size * o.pct / 100;
+            o.pct = 0;
+        }
+        out->v[P_LINE_HEIGHT] = o;
+    } else {
+        out->v[P_LINE_HEIGHT] = *lh;
+    }
+    if (out->v[P_LINE_HEIGHT].type == CV_LEN) {
+        lc.line_height = out->v[P_LINE_HEIGHT].num;
+    } else if (out->v[P_LINE_HEIGHT].type == CV_NUM) {
+        lc.line_height = out->v[P_LINE_HEIGHT].num * size;
+    }
+    if (ctx->root_line_height <= 0) {
+        lc.root_line_height = lc.line_height;
+    }
+    for (int p = 0; p < P_COUNT; p++) {
+        if (p == P_FONT_FAMILY || p == P_FONT_SIZE || p == P_LINE_HEIGHT) {
+            continue;
+        }
+        const css_value* v = &spec[p];
+        if (inherited[p]) {
+            out->v[p] = *v;
+            continue;
+        }
+        css_value o = *v;
+        switch (g_css_prop_kind[p]) {
+        case PK_LEN:
+            if (v->type == CV_LEN || v->type == CV_CALC) {
+                if (!css_compute_length(mem, v, &lc, &o)) {
+                    return false;
+                }
+                if (!(g_css_prop_flags[p] & PF_NEG) && o.type == CV_LEN && o.num < 0 && o.pct == 0) {
+                    o.num = 0;  // a math function out of range clamps
+                }
+            }
+            break;
+        case PK_BWIDTH:
+            o = (css_value){0};
+            o.type = CV_LEN;
+            o.num = snap_width(bwidth_px(v, &lc));
+            break;
+        case PK_BSPACING: {
+            o.num = css_unit_to_px(v->num, v->unit, &lc);
+            o.pct = css_unit_to_px(v->pct, (uint8_t) v->kw, &lc);
+            o.unit = U_PX;
+            o.kw = U_PX;
+            break;
+        }
+        case PK_FWEIGHT:
+            if (v->type == CV_KW) {
+                float pw = par != NULL ? par->v[P_FONT_WEIGHT].num : 400;
+                o = (css_value){0};
+                o.type = CV_NUM;
+                o.num = v->kw == K_BOLD      ? 700
+                        : v->kw == K_BOLDER  ? weight_bolder(pw)
+                        : v->kw == K_LIGHTER ? weight_lighter(pw)
+                                             : 400;
+            }
+            break;
+        case PK_KW:
+            if (p == P_TEXT_ALIGN && v->kw == K_MATCH_PARENT) {
+                o = par != NULL ? par->v[P_TEXT_ALIGN] : kw_value(K_START);  // as Chromium: the parent's value
+            } else if (p == P_TEXT_ALIGN && v->kw == K_INTERNAL_CENTER) {
+                // Chromium's th default: center, unless an alignment was inherited (tr align=right).
+                bool start = par == NULL || par->v[P_TEXT_ALIGN].kw == K_START;
+                o = start ? kw_value(K_CENTER) : par->v[P_TEXT_ALIGN];
+            }
+            break;
+        case PK_OPACITY:
+            o.num = o.num < 0 ? 0 : o.num > 1 ? 1 : o.num;
+            break;
+        case PK_COLOR:
+            if (p == P_COLOR && v->kw == K_CURRENTCOLOR) {
+                o = par != NULL ? par->v[P_COLOR] : *css_initial_value(P_COLOR);
+            }
+            break;
+        default:
+            break;
+        }
+        out->v[p] = o;
+    }
+    // Border widths are zero without a border style.
+    for (int side = 0; side < 4; side++) {
+        uint16_t st = out->v[P_BORDER_TOP_STYLE + side].kw;
+        if (st == K_NONE || st == K_HIDDEN) {
+            out->v[P_BORDER_TOP_WIDTH + side].num = 0;
+        }
+    }
+    // overflow: visible next to a scrolling value becomes auto (clip stays,
+    // as in Chromium).
+    uint16_t ox = out->v[P_OVERFLOW_X].kw;
+    uint16_t oy = out->v[P_OVERFLOW_Y].kw;
+    bool xs = ox != K_VISIBLE && ox != K_CLIP;
+    bool ys = oy != K_VISIBLE && oy != K_CLIP;
+    if (xs && oy == K_VISIBLE) {
+        out->v[P_OVERFLOW_Y].kw = K_AUTO;
+    } else if (ys && ox == K_VISIBLE) {
+        out->v[P_OVERFLOW_X].kw = K_AUTO;
+    }
+    // float: none for absolutely positioned boxes.
+    uint16_t pos = out->v[P_POSITION].kw;
+    if (pos == K_ABSOLUTE || pos == K_FIXED) {
+        out->v[P_FLOAT] = kw_value(K_NONE);
+    }
+    return true;
+}
+
+static uint16_t blockified(uint16_t d) {
+    switch (d) {
+    case K_INLINE:
+    case K_INLINE_BLOCK:
+    case K_TABLE_ROW_GROUP:
+    case K_TABLE_HEADER_GROUP:
+    case K_TABLE_FOOTER_GROUP:
+    case K_TABLE_ROW:
+    case K_TABLE_CELL:
+    case K_TABLE_COLUMN_GROUP:
+    case K_TABLE_COLUMN:
+    case K_TABLE_CAPTION:
+    case K_RUBY:
+    case K_RUBY_TEXT:
+        return K_BLOCK;
+    case K_INLINE_TABLE:
+        return K_TABLE;
+    case K_INLINE_FLEX:
+        return K_FLEX;
+    case K_INLINE_GRID:
+        return K_GRID;
+    case K_MATH:
+        return K_BLOCK;
+    }
+    return d;
+}
+
+void css_blockify(css_style* s, bool root, const css_style* parent) {
+    uint16_t d = s->v[P_DISPLAY].kw;
+    uint16_t pd = parent != NULL ? parent->v[P_DISPLAY].kw : K_BLOCK;
+    s->item = (uint8_t) ((pd == K_FLEX || pd == K_INLINE_FLEX || pd == K_GRID || pd == K_INLINE_GRID)
+                         && d != K_CONTENTS && d != K_NONE);
+    uint16_t pos = s->v[P_POSITION].kw;
+    bool b = root || s->v[P_FLOAT].kw != K_NONE || pos == K_ABSOLUTE || pos == K_FIXED || s->item;
+    if (root && d == K_CONTENTS) {
+        d = K_BLOCK;
+    }
+    if (b && d != K_NONE && d != K_CONTENTS) {
+        d = blockified(d);
+    }
+    s->v[P_DISPLAY].kw = d;
+}
+
+// ---- serialization ----
+
+static void put_s(hbuf* out, const char* s) {
+    hbuf_push(out, s, slen(s));
+}
+
+static void put_px(hbuf* out, double v) {
+    css_fmt_number(out, v);
+    put_s(out, "px");
+}
+
+static bool ident_char(uint8_t c, bool first) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80 || c == '-'
+           || (!first && c >= '0' && c <= '9');
+}
+
+// One identifier, as the serializer would write it unquoted?
+static bool is_plain_ident(const char* s, uint32_t n) {
+    if (n == 0 || (s[0] >= '0' && s[0] <= '9') || (n >= 2 && s[0] == '-' && s[1] >= '0' && s[1] <= '9')
+        || (n == 1 && s[0] == '-')) {
+        return false;
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        if (!ident_char((uint8_t) s[k], k == 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void put_string(hbuf* out, const char* s, uint32_t n) {
+    hbuf_putc(out, '"');
+    for (uint32_t k = 0; k < n; k++) {
+        uint8_t c = (uint8_t) s[k];
+        if (c == '"' || c == '\\') {
+            hbuf_putc(out, '\\');
+            hbuf_putc(out, c);
+        } else if (c < 0x20 || c == 0x7F) {
+            static const char hex[] = "0123456789abcdef";
+            hbuf_putc(out, '\\');
+            if (c >= 16) {
+                hbuf_putc(out, (uint8_t) hex[c >> 4]);
+            }
+            hbuf_putc(out, (uint8_t) hex[c & 15]);
+            hbuf_putc(out, ' ');
+        } else {
+            hbuf_putc(out, c);
+        }
+    }
+    hbuf_putc(out, '"');
+}
+
+static void put_color(hbuf* out, const css_style* s, const css_value* v) {
+    if (v->type == CV_COLOR && v->kw == K_CURRENTCOLOR) {
+        v = &s->v[P_COLOR];
+    }
+    css_fmt_color(out, v->u.rgb, v->num);
+}
+
+static void put_len(hbuf* out, const css_value* v) {
+    if (v->type == CV_KW) {
+        put_s(out, g_css_keywords[v->kw]);
+    } else if (v->type == CV_CALC) {
+        put_s(out, "calc(?)");  // nonlinear math with percentages: resolved at layout
+    } else if (v->pct != 0 && v->num != 0) {
+        put_s(out, "calc(");
+        css_fmt_number(out, v->pct);
+        put_s(out, "% + ");
+        put_px(out, v->num);
+        hbuf_putc(out, ')');
+    } else if (v->pct != 0 || v->kw == 1) {
+        css_fmt_number(out, v->pct);
+        hbuf_putc(out, '%');
+    } else {
+        put_px(out, v->num);
+    }
+}
+
+void css_serialize(const css_style* s, uint16_t p, hbuf* out) {
+    const css_value* v = &s->v[p];
+    switch (g_css_prop_kind[p]) {
+    case PK_KW:
+    case PK_CURSOR:
+        put_s(out, g_css_keywords[v->kw]);
+        return;
+    case PK_LEN:
+        if ((p == P_MIN_WIDTH || p == P_MIN_HEIGHT) && v->type == CV_KW && v->kw == K_AUTO && !s->item) {
+            put_s(out, "0px");
+        } else if ((p == P_WORD_SPACING) && v->type == CV_KW) {
+            put_s(out, "0px");
+        } else {
+            put_len(out, v);
+        }
+        return;
+    case PK_BWIDTH:
+    case PK_FSIZE:
+        put_px(out, v->num);
+        return;
+    case PK_COLOR:
+        put_color(out, s, v);
+        return;
+    case PK_NUM:
+    case PK_OPACITY:
+    case PK_FWEIGHT:
+        css_fmt_number(out, v->num);
+        return;
+    case PK_INT:
+        if (v->type == CV_KW) {
+            put_s(out, g_css_keywords[v->kw]);
+        } else {
+            css_fmt_number(out, v->num);
+        }
+        return;
+    case PK_LHEIGHT:
+        if (v->type == CV_KW) {
+            put_s(out, "normal");
+        } else if (v->type == CV_NUM) {
+            put_px(out, v->num * s->v[P_FONT_SIZE].num);
+        } else {
+            put_len(out, v);
+        }
+        return;
+    case PK_FFAMILY: {
+        const css_value* items = (const css_value*) v->u.p;
+        for (uint32_t k = 0; k < v->n; k++) {
+            if (k > 0) {
+                put_s(out, ", ");
+            }
+            if (items[k].type == CV_KW) {
+                put_s(out, g_css_keywords[items[k].kw]);
+            } else if (is_plain_ident((const char*) items[k].u.p, items[k].n)) {
+                hbuf_push(out, items[k].u.p, items[k].n);
+            } else {
+                put_string(out, (const char*) items[k].u.p, items[k].n);
+            }
+        }
+        return;
+    }
+    case PK_TDLINE:
+        if (v->kw == K_NONE || v->n == 0) {
+            put_s(out, "none");
+        } else {
+            static const char names[4][14] = {"underline", "overline", "line-through", "blink"};
+            bool first = true;
+            for (int b = 0; b < 4; b++) {
+                if (v->n & (1u << b)) {
+                    if (!first) {
+                        hbuf_putc(out, ' ');
+                    }
+                    put_s(out, names[b]);
+                    first = false;
+                }
+            }
+        }
+        return;
+    case PK_BSPACING:
+        put_px(out, v->num);
+        if (v->pct != v->num) {
+            hbuf_putc(out, ' ');
+            put_px(out, v->pct);
+        }
+        return;
+    case PK_LSTYPE:
+        if (v->type == CV_KW) {
+            put_s(out, g_css_keywords[v->kw]);
+        } else if (v->unit == 1) {
+            hbuf_push(out, v->u.p, v->n);
+        } else {
+            put_string(out, (const char*) v->u.p, v->n);
+        }
+        return;
+    case PK_CONTENT: {
+        if (v->type == CV_KW) {
+            put_s(out, g_css_keywords[v->kw]);
+            return;
+        }
+        const css_value* items = (const css_value*) v->u.p;
+        for (uint32_t k = 0; k < v->n; k++) {
+            const css_value* it = &items[k];
+            if (k > 0) {
+                hbuf_putc(out, ' ');
+            }
+            if (it->type == CV_STR) {
+                put_string(out, (const char*) it->u.p, it->n);
+            } else if (it->type == CV_URL) {
+                put_s(out, "url(");
+                put_string(out, (const char*) it->u.p, it->n);
+                hbuf_putc(out, ')');
+            } else if (it->type == CV_ATTR) {
+                put_s(out, "attr(");
+                hbuf_push(out, it->u.p, it->n);
+                hbuf_putc(out, ')');
+            } else if (it->type == CV_COUNTER) {
+                const css_value* a = (const css_value*) it->u.p;
+                put_s(out, it->unit ? "counters(" : "counter(");
+                hbuf_push(out, a[0].u.p, a[0].n);
+                if (it->unit) {
+                    put_s(out, ", ");
+                    put_string(out, (const char*) a[1].u.p, a[1].n);
+                }
+                if (!(a[2].type == CV_KW && a[2].kw == K_DECIMAL)) {
+                    put_s(out, ", ");
+                    if (a[2].type == CV_KW) {
+                        put_s(out, g_css_keywords[a[2].kw]);
+                    } else {
+                        hbuf_push(out, a[2].u.p, a[2].n);
+                    }
+                }
+                hbuf_putc(out, ')');
+            } else if (it->type == CV_KW) {
+                put_s(out, g_css_keywords[it->kw]);
+            }
+        }
+        return;
+    }
+    }
+}

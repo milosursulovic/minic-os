@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html><head><title>structural</title>
+<style>
+/* :nth-*() and *-of-type, from the sibling index */
+li:nth-child(2n+1) { margin-left: 1px; }
+li:nth-last-child(3) { margin-right: 2px; }
+li:nth-child(-n+2) { padding-left: 3px; }
+li:nth-child(n+5):nth-child(-n+6) { padding-right: 4px; }
+b:nth-of-type(2) { margin-top: 5px; }
+b:nth-last-of-type(1) { margin-bottom: 6px; }
+i:first-of-type { padding-top: 7px; }
+i:last-of-type { padding-bottom: 8px; }
+u:only-of-type { border-top: 9px solid; }
+em:only-child { border-left: 3px solid; }
+/* of S */
+li:nth-child(2 of .x) { color: rgb(1, 2, 3); }
+li:nth-last-child(1 of .x) { background-color: rgb(4, 5, 6); }
+/* case: the type index compares names exactly (svg) */
+svg rect:nth-of-type(2) { stroke-width: 3px; }
+svg circle:last-of-type { stroke-width: 5px; }
+/* combinator chains: pruning must not change results */
+.a .b > .c ~ .d + .e { word-spacing: 11px; }
+.a > .b .c { letter-spacing: 2px; }
+section div div div span { text-indent: 13px; }
+nav div div div span { text-indent: 17px; }
+.p + .q ~ .r { line-height: 21px; }
+.z ~ .q + .r { opacity: 0.5; }
+article > div > div span { font-size: 19px; }
+/* :has() */
+div:has(> .hit) { border-bottom: 2px solid; }
+div:has(.deep) { outline: 1px solid; }
+.sib:has(+ .after) { margin-left: 22px; }
+.sib:has(~ .later) { margin-right: 23px; }
+li:not(:nth-child(odd)) { padding-top: 24px; }
+:is(ul, ol) > li:is(:first-child, :last-child) { font-weight: 700; }
+</style></head>
+<body>
+<ul>
+  <li>1</li><li class="x">2</li><!-- c --><li>3</li>text<li class="x">4</li>
+  <li>5</li><li class="x">6</li><li>7</li><li>8</li>
+</ul>
+<p><b>b1</b><i>i1</i><b>b2</b><u>u</u><i>i2</i><b>b3</b><i>i3</i></p>
+<p><em>only</em></p>
+<p><em>one</em><em>two</em></p>
+<svg width="10" height="10"><rect/><rect/><circle/><Rect/><circle/></svg>
+<div class="a"><div class="b"><span class="c">c</span><span class="d">d</span><span class="e">e</span>
+  <div class="c"></div><div class="x"></div><div class="d"></div><div class="e"></div></div>
+  <div class="b"><div class="c"></div></div></div>
+<div class="a"><span><span class="b"><span class="c">nc</span></span></span></div>
+<section><div><div><div><div><div><span>deep</span></div></div></div></div></div></section>
+<nav><div><div><span>shallow</span></div></div></nav>
+<div><span class="p"></span><span class="q"></span><span class="x"></span><span class="r"></span></div>
+<div><span class="z"></span><span class="q"></span><span class="r"></span><span class="r"></span></div>
+<article><div><div><p><span>a</span></p></div></div><span>b</span></article>
+<div id="h1"><p class="hit"></p></div>
+<div id="h2"><p><span class="hit"></span></p></div>
+<div id="h3"><div><div><b class="deep"></b></div></div></div>
+<p><span class="sib"></span><span class="after"></span><span class="sib"></span><span></span><span class="later"></span></p>
+<ol><li>a</li><li>b</li><li>c</li></ol>
+</body></html>
