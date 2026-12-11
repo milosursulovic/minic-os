@@ -1165,6 +1165,51 @@ static void test_zero_window_orphan(void) {
           !tcp_connection_info(c, &info) && g_tcp_stats.orphans_reset == resets + 1);
 }
 
+// RFC 5961 5.2: a segment in our receive window but with an ACK for data
+// never sent (or long acknowledged) is dropped whole - no data, no FIN,
+// no window change. And such a segment doesn't count as life for
+// keepalive.
+static void test_ack_validation(void) {
+    static const uint8_t mss_only[4] = {2, 4, 0x05, 0xB4};
+    uint8_t f[256];
+    learn_gateway();
+    uint32_t iss;
+    uint16_t port;
+    uint32_t peer = 80000;
+    int c = handshake(mss_only, 4, peer, &iss, &port);
+    uint32_t rcv = peer + 1;
+    uint8_t data[100];
+    memset(data, 'i', sizeof(data));
+    tcp_info info;
+    inject(f, tcp_full(f, port, rcv, iss + 1 + 100000, 0x19, 0, NULL, 0, data, 100));  // ACK ahead, FIN, window 0
+    drain();
+    tcp_connection_info(c, &info);
+    check("RFC 5961: ACK for unsent data: no data, no FIN, window kept",
+          info.rx_queued == 0 && info.state == TCP_STATE_ESTABLISHED && info.snd_wnd == 65535);
+    inject(f, tcp_full(f, port, rcv, iss + 1 - 200000, 0x18, 0, NULL, 0, data, 100));  // ACK far in the past
+    drain();
+    tcp_connection_info(c, &info);
+    check("RFC 5961: ACK older than the largest window: dropped", info.rx_queued == 0 && info.snd_wnd == 65535);
+    inject(f, tcp_full(f, port, rcv, iss + 1, 0x18, 65535, NULL, 0, data, 100));
+    drain();
+    tcp_connection_info(c, &info);
+    check("RFC 5961: the same data with a valid ACK is taken", info.rx_queued == 100);
+
+    tcp_set_keepalive(c, 100);
+    g_tick_count += 100;
+    net_poll();
+    uint64_t probes = g_tcp_stats.keepalive_probes;
+    inject(f, tcp_full(f, port, rcv + 500000, iss + 1, 0x10, 65535, NULL, 0, NULL, 0));  // out of window
+    drain();
+    g_tick_count += 100;  // had it counted as an answer, the next probe would go now
+    net_poll();
+    bool quiet = g_tcp_stats.keepalive_probes == probes;
+    g_tick_count += 900;  // 100 + 1000 after the last real segment: the second probe
+    net_poll();
+    check("keepalive: an out-of-window segment is not an answer", quiet && g_tcp_stats.keepalive_probes == probes + 1);
+    tcp_abort(c);
+}
+
 int main(void) {
     ensure_ip_configured();
     ipv6_init_link_local();
@@ -1178,6 +1223,7 @@ int main(void) {
     test_keepalive();
     test_time_wait();
     test_zero_window_orphan();
+    test_ack_validation();
     test_ipv6_extensions();
     printf("failures: %d\n", g_failures);
     return g_failures != 0;

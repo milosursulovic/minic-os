@@ -135,6 +135,7 @@ typedef struct {
 
     uint64_t state_deadline;  // TIME_WAIT / FIN_WAIT_2 end
     uint64_t orphan_deadline; // closed by its owner: reset if still not finished by then (0 = owned)
+    uint32_t max_snd_wnd;     // the largest window the peer has offered (RFC 5961 5.2)
 
     // Keepalive (RFC 1122 4.2.3.6): off unless the owner turns it on.
     uint64_t keepalive_idle;  // ticks of silence before probing; 0 = off
@@ -1202,9 +1203,6 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
     if (!syn) {
         window <<= t->snd_wscale;
     }
-    t->last_rx_tick = g_tick_count;
-    t->keepalive_sent = 0;
-
     if (payload_len > 0 && g_tcp_debug_drop_every != 0 && ++g_data_segments_seen % g_tcp_debug_drop_every == 0) {
         g_tcp_stats.debug_dropped++;
         return;  // pretend the wire lost it
@@ -1243,6 +1241,7 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
             }
             t->retries = 0;
             t->rto_deadline = 0;
+            t->last_rx_tick = g_tick_count;
             t->state = TCP_STATE_ESTABLISHED;
             send_ack(t);
             output(t);  // anything queued before the handshake finished
@@ -1285,6 +1284,25 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
     if (!(flags & FLAG_ACK)) {
         return;
     }
+    // RFC 5961 5.2: the ACK must lie in [SND.UNA - MAX.SND.WND, SND.NXT].
+    // One for data we never sent, or from far in the past, drops the
+    // segment - its data, FIN and window included - with an ACK in reply.
+    // Otherwise an off-path attacker who guessed a sequence number in our
+    // receive window could inject data or a FIN with any ACK value.
+    if (t->state != TCP_STATE_SYN_RCVD) {
+        if (t->snd_wnd > t->max_snd_wnd) {
+            t->max_snd_wnd = t->snd_wnd;
+        }
+        int32_t behind = seq_diff(t->snd_una, ack);
+        if (seq_diff(ack, t->snd_max) > 0 || (behind > 0 && (uint32_t) behind > t->max_snd_wnd)) {
+            send_ack(t);
+            return;
+        }
+    }
+    // A valid segment from the peer: it is alive (only now - spoofed
+    // out-of-window segments must not keep a dead connection open).
+    t->last_rx_tick = g_tick_count;
+    t->keepalive_sent = 0;
 
     if (t->state == TCP_STATE_SYN_RCVD) {
         if (ack != t->iss + 1) {
