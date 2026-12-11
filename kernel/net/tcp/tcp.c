@@ -1069,6 +1069,28 @@ static int listener_queue_length(int l) {
     return n;
 }
 
+// A full listener queue: the oldest half-open connection (a SYN we
+// answered, never completed) makes room for a new SYN. Refusing new SYNs
+// instead let 8 spoofed ones per listener, retried for ~30 s, lock every
+// real client out. False if the queue is all completed connections
+// waiting for accept() - those stay.
+static bool drop_oldest_half_open(int l) {
+    tcb* oldest = NULL;
+    for (int i = 0; i < TCP_MAX_CONNECTIONS; i++) {
+        tcb* t = &g_tcb[i];
+        if (t->state == TCP_STATE_SYN_RCVD && t->listener == l &&
+            (oldest == NULL || t->last_rx_tick < oldest->last_rx_tick)) {
+            oldest = t;
+        }
+    }
+    if (oldest == NULL) {
+        return false;
+    }
+    g_tcp_stats.half_open_dropped++;
+    free_tcb(oldest);
+    return true;
+}
+
 static bool same_addr(uint8_t family, const uint8_t* a, const uint8_t* b) {
     for (uint32_t i = 0; i < addr_len(family); i++) {
         if (a[i] != b[i]) {
@@ -1165,7 +1187,8 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
     tcb* t = find_tcb(family, src_ip, remote_port, local_port);
     if (t == NULL) {
         int l = find_listener(local_port);
-        if (syn && !(flags & (FLAG_ACK | FLAG_RST)) && l >= 0 && listener_queue_length(l) < LISTEN_BACKLOG) {
+        if (syn && !(flags & (FLAG_ACK | FLAG_RST)) && l >= 0 &&
+            (listener_queue_length(l) < LISTEN_BACKLOG || drop_oldest_half_open(l))) {
             t = alloc_tcb();
             if (t == NULL) {
                 return;  // full: the client retries its SYN

@@ -1307,6 +1307,58 @@ static void test_udp_checks(void) {
     check("UDP6: to another IPv6 address not delivered", g_udp_deliveries == 0);
 }
 
+// A SYN from 10.0.2.2:<sport> to our <dport>, checksum right.
+static uint16_t syn_from(uint8_t* f, uint16_t sport, uint16_t dport, uint32_t seq, uint8_t flags, uint32_t ack) {
+    uint16_t len = tcp_full(f, dport, seq, ack, flags, 65535, NULL, 0, NULL, 0);
+    uint8_t* seg = f + 34;
+    seg[0] = (uint8_t) (sport >> 8);
+    seg[1] = (uint8_t) sport;
+    seg[16] = 0;
+    seg[17] = 0;
+    uint8_t pseudo[12 + 20];
+    memcpy(pseudo, GATEWAY, 4);
+    memcpy(pseudo + 4, OUR_IP, 4);
+    pseudo[8] = 0;
+    pseudo[9] = 6;
+    pseudo[10] = 0;
+    pseudo[11] = 20;
+    memcpy(pseudo + 12, seg, 20);
+    uint16_t c = ip_checksum(pseudo, sizeof(pseudo));
+    seg[16] = (uint8_t) (c >> 8);
+    seg[17] = (uint8_t) c;
+    return len;
+}
+
+// 8 spoofed SYNs fill a listener's queue; a real client's SYN still gets
+// a SYN-ACK and its connection completes.
+static void test_syn_flood(void) {
+    uint8_t f[256];
+    learn_gateway();
+    int l = tcp_listen(7000);
+    for (int i = 0; i < 8; i++) {
+        g_tick_count++;
+        inject(f, syn_from(f, (uint16_t) (30000 + i), 7000, 1000u * (uint32_t) i, 0x02, 0));
+    }
+    drain();
+    uint64_t dropped = g_tcp_stats.half_open_dropped;
+    g_out_count = 0;
+    inject(f, syn_from(f, 31000, 7000, 555000, 0x02, 0));
+    drain();
+    bool synack = g_out_count >= 1 && out_tcp(0)[13] == 0x12 && be32(out_tcp(0) + 8) == 555001;
+    check("SYN flood: a real SYN still gets a SYN-ACK", synack && g_tcp_stats.half_open_dropped == dropped + 1);
+    uint32_t our_iss = synack ? out_seq(0) : 0;
+    inject(f, syn_from(f, 31000, 7000, 555001, 0x10, our_iss + 1));
+    drain();
+    int c = tcp_accept_ready(l);
+    check("SYN flood: the real connection completes and is accepted", c >= 0 && tcp_established(c));
+    if (c >= 0) {
+        tcp_abort(c);
+    }
+    tcp_unlisten(l);
+    g_tick_count += 6001;
+    net_poll();
+}
+
 int main(void) {
     ensure_ip_configured();
     ipv6_init_link_local();
@@ -1321,6 +1373,7 @@ int main(void) {
     test_time_wait();
     test_zero_window_orphan();
     test_ack_validation();
+    test_syn_flood();
     test_ipv6_extensions();
     test_udp_checks();
     printf("failures: %d\n", g_failures);
