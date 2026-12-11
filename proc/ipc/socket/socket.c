@@ -11,6 +11,7 @@ socket_entry g_sockets[SOCKET_SLOTS];
 // Unbound datagram sockets get a random port from the IANA dynamic range
 // (RFC 6056): a sequential one let anyone predict the next query's source
 // port - half of what stops a spoofed DNS reply (RFC 5452).
+#define SOCKET_PRIVILEGED_PORTS 1024  // a program may not bind below this (the kernel may)
 #define SOCKET_EPHEMERAL_BASE 49152
 #define SOCKET_EPHEMERAL_COUNT 16384
 
@@ -139,6 +140,12 @@ bool socket_bind(int socket_slot, uint16_t port) {
         return false;
     }
     socket_entry* s = &g_sockets[socket_slot];
+    if (port != 0 && port < SOCKET_PRIVILEGED_PORTS && s->owner >= 0) {
+        // Below 1024 is the system's: a program on UDP 68 would take the
+        // DHCP client's replies (a socket's port wins over the backlog)
+        // and the lease would lapse.
+        return false;
+    }
     uint64_t flags = disable_interrupts();
     if (port == 0) {
         if (s->type != SOCKET_TYPE_DGRAM) {

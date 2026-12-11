@@ -778,6 +778,9 @@ static void cmd_sockshare(void) {
     print_line("sockshare: second handle granted=0x", "", bound && h2 >= 0);
     print_line("sockshare: port still taken after closing one handle=0x", "", taken);
     print_line("sockshare: port free after closing the last=0x", "", freed);
+    int dhcp = gt_socket_create(GT_SOCKET_DGRAM);
+    print_line("sockshare: program bind to port 68 refused=0x", "", !gt_socket_bind(dhcp, 68));
+    gt_socket_close(dhcp);
 
     g_share_sock = gt_socket_create(GT_SOCKET_DGRAM);
     gt_socket_bind(g_share_sock, 40002);

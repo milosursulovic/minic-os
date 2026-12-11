@@ -1239,6 +1239,74 @@ static void test_ack_validation(void) {
     tcp_abort(c);
 }
 
+// UDP to a socket: addressed to us, checksum right (when one is sent),
+// IPv4 header checksum right; UDP over IPv6 only to our own address.
+static void test_udp_checks(void) {
+    static uint8_t dg[108];
+    static uint8_t f[256];
+    build_udp(dg, 100);
+    uint8_t pseudo[12 + 108];
+    memcpy(pseudo, GATEWAY, 4);
+    memcpy(pseudo + 4, OUR_IP, 4);
+    pseudo[8] = 0;
+    pseudo[9] = 17;
+    pseudo[10] = 0;
+    pseudo[11] = 108;
+    memcpy(pseudo + 12, dg, 108);
+    uint16_t c = ip_checksum(pseudo, sizeof(pseudo));
+    dg[6] = (uint8_t) (c >> 8);
+    dg[7] = (uint8_t) c;
+    g_udp_deliveries = 0;
+    inject(f, ip_frame(f, 17, GATEWAY, 0x400, 0, dg, 108));
+    drain();
+    check("UDP: correct checksum delivered", g_udp_deliveries == 1 && g_udp_len == 100);
+    dg[20] ^= 1;
+    g_udp_deliveries = 0;
+    inject(f, ip_frame(f, 17, GATEWAY, 0x401, 0, dg, 108));
+    drain();
+    check("UDP: corrupt payload (checksum wrong) dropped", g_udp_deliveries == 0);
+    dg[20] ^= 1;
+
+    uint16_t len = ip_frame(f, 17, GATEWAY, 0x402, 0, dg, 108);
+    f[14 + 8] ^= 0x40;  // TTL changed, header checksum now wrong
+    g_udp_deliveries = 0;
+    inject(f, len);
+    drain();
+    check("IPv4: bad header checksum dropped", g_udp_deliveries == 0);
+
+    dg[6] = 0;
+    dg[7] = 0;
+    len = ip_frame(f, 17, GATEWAY, 0x403, 0, dg, 108);
+    f[14 + 19] = 99;  // to 10.0.2.99
+    f[14 + 10] = 0;
+    f[14 + 11] = 0;
+    uint16_t sum = ip_checksum(f + 14, 20);
+    f[14 + 10] = (uint8_t) (sum >> 8);
+    f[14 + 11] = (uint8_t) sum;
+    g_udp_deliveries = 0;
+    inject(f, len);
+    drain();
+    check("UDP: to another IPv4 address not delivered", g_udp_deliveries == 0);
+
+    static uint8_t u6[200];
+    uint32_t ulen = build_udp6(u6, 50);
+    static uint8_t f6[300];
+    uint8_t other[16];
+    memcpy(other, g_my_ipv6_link_local, 16);
+    other[15] ^= 0x55;  // another host on the link, checksum right for it
+    u6[6] = 0;
+    u6[7] = 0;
+    uint16_t c6 = ipv6_upper_layer_checksum((uint8_t*) PEER_IP6, other, 17, u6, (uint16_t) ulen);
+    u6[6] = (uint8_t) (c6 >> 8);
+    u6[7] = (uint8_t) c6;
+    uint16_t l6 = ip6_frame(f6, 17, u6, ulen);
+    memcpy(f6 + 14 + 24, other, 16);
+    g_udp_deliveries = 0;
+    inject(f6, l6);
+    drain();
+    check("UDP6: to another IPv6 address not delivered", g_udp_deliveries == 0);
+}
+
 int main(void) {
     ensure_ip_configured();
     ipv6_init_link_local();
@@ -1254,6 +1322,7 @@ int main(void) {
     test_zero_window_orphan();
     test_ack_validation();
     test_ipv6_extensions();
+    test_udp_checks();
     printf("failures: %d\n", g_failures);
     return g_failures != 0;
 }

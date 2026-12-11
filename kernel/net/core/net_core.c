@@ -52,11 +52,45 @@ static void backlog_push(const uint8_t* frame, uint16_t len) {
     slot->used = true;
 }
 
-// UDP for a port a socket owns goes to that socket. False = not ours.
+static bool same_bytes(const uint8_t* a, const uint8_t* b, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (a[i] != b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// One's-complement sum of big-endian 16-bit words, folded.
+static uint32_t sum_words(uint32_t sum, const uint8_t* data, uint32_t len) {
+    uint32_t i = 0;
+    for (; i + 1 < len; i += 2) {
+        sum += ((uint32_t) data[i] << 8) | data[i + 1];
+    }
+    if (i < len) {
+        sum += (uint32_t) data[i] << 8;
+    }
+    return (sum & 0xFFFF) + (sum >> 16);
+}
+
+// Our address, the limited broadcast or our subnet's broadcast.
+static bool ipv4_for_us(const uint8_t* dst) {
+    bool all_ones = dst[0] == 255 && dst[1] == 255 && dst[2] == 255 && dst[3] == 255;
+    bool subnet_broadcast = true;
+    for (int i = 0; i < 4; i++) {
+        subnet_broadcast = subnet_broadcast && (dst[i] | g_subnet_mask[i]) == 255 &&
+                           (dst[i] & g_subnet_mask[i]) == (g_my_ip[i] & g_subnet_mask[i]);
+    }
+    return same_bytes(dst, g_my_ip, 4) || all_ones || subnet_broadcast;
+}
+
+// UDP for a port a socket owns goes to that socket, addressed to us and
+// with its checksum right (optional over IPv4: 0 = none sent). False =
+// not a socket's: the backlog's pollers (DHCP) may still want it.
 static bool deliver_udp(const uint8_t* frame, uint16_t len) {
     uint32_t ihl = (uint32_t) (frame[14] & 0x0F) * 4;
     uint32_t ip_total = ((uint32_t) frame[16] << 8) | frame[17];
-    if (ihl < 20 || ip_total < ihl + 8 || 14 + ip_total > len) {
+    if (ihl < 20 || ip_total < ihl + 8 || 14 + ip_total > len || !ipv4_for_us(frame + 14 + 16)) {
         return false;
     }
     const uint8_t* udp = frame + 14 + ihl;
@@ -65,6 +99,18 @@ static bool deliver_udp(const uint8_t* frame, uint16_t len) {
     uint32_t udp_len = ((uint32_t) udp[4] << 8) | udp[5];
     if (udp_len < 8 || udp_len > ip_total - ihl) {
         return false;
+    }
+    if (udp[6] != 0 || udp[7] != 0) {
+        uint8_t pseudo[4] = {0, 17, (uint8_t) (udp_len >> 8), (uint8_t) udp_len};
+        uint32_t sum = sum_words(0, frame + 14 + 12, 8);  // source and destination address
+        sum = sum_words(sum, pseudo, 4);
+        sum = sum_words(sum, udp, udp_len);
+        while ((sum >> 16) != 0) {
+            sum = (sum & 0xFFFF) + (sum >> 16);
+        }
+        if (sum != 0xFFFF) {
+            return true;  // corrupt: dropped
+        }
     }
     return socket_udp_deliver(dst_port, frame + 14 + 12, src_port, udp + 8, (uint16_t) (udp_len - 8));
 }
@@ -140,15 +186,6 @@ static bool g_dispatching_reassembled;
 net_stats_t g_net_stats;
 
 static void dispatch(const uint8_t* frame, uint16_t len);
-
-static bool same_bytes(const uint8_t* a, const uint8_t* b, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) {
-        if (a[i] != b[i]) {
-            return false;
-        }
-    }
-    return true;
-}
 
 static reassembly* reassembly_slot(uint8_t family, const uint8_t* src, const uint8_t* dst, uint32_t id,
                                    uint8_t proto) {
@@ -397,6 +434,11 @@ static bool deliver_udp6(const uint8_t* frame, uint16_t len) {
     if (payload < 8 || 14 + 40 + payload > len) {
         return false;
     }
+    bool ours = same_bytes(ip + 24, g_my_ipv6_link_local, 16) ||
+                (g_ipv6_global_valid && same_bytes(ip + 24, g_my_ipv6_global, 16));
+    if (!ours) {
+        return false;  // another host's (or a multicast group's): no socket gets it
+    }
     const uint8_t* udp = ip + 40;
     uint32_t udp_len = ((uint32_t) udp[4] << 8) | udp[5];
     if (udp_len < 8 || udp_len > payload || (udp[6] == 0 && udp[7] == 0)) {
@@ -412,6 +454,14 @@ static bool deliver_udp6(const uint8_t* frame, uint16_t len) {
 
 static void dispatch(const uint8_t* frame, uint16_t len) {
     bool ipv4 = len >= 34 && frame[12] == 0x08 && frame[13] == 0x00 && (frame[14] >> 4) == 4;
+    if (ipv4) {
+        // The header checksum (RFC 1122 3.2.1.2): a corrupt header could
+        // name any protocol, address or fragment offset.
+        uint32_t ihl = (uint32_t) (frame[14] & 0x0F) * 4;
+        if (ihl < 20 || 14 + ihl > len || sum_words(0, frame + 14, ihl) != 0xFFFF) {
+            return;
+        }
+    }
     if (ipv4 && ((frame[14 + 6] & 0x20) != 0 || (((frame[14 + 6] & 0x1F) << 8) | frame[14 + 7]) != 0)) {
         reassemble(frame, len);
         return;
