@@ -110,6 +110,7 @@ void cmd_tcpstat(void) {
     print_field(" resets_sent=0x", g_tcp_stats.resets_sent);
     print_field(" debug_dropped=0x", g_tcp_stats.debug_dropped);
     print_field(" icmp_aborts=0x", g_tcp_stats.icmp_aborts);
+    print_field(" sack_retransmits=0x", g_tcp_stats.sack_retransmits);
     print_both("\n");
 }
 

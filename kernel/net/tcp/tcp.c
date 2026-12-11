@@ -28,7 +28,11 @@
 
 #define OUR_MSS 1460              // IPv4: 1500 - 20 - 20; IPv6 is 20 less
 #define DEFAULT_PEER_MSS 536
-#define MAX_WINDOW 65535          // no window scaling
+#define MAX_WINDOW_FIELD 65535    // the 16-bit window field
+#define OUR_WSCALE 2              // RFC 7323: our window counts in 4-byte units
+#define MAX_WSCALE 14
+#define SACK_RANGES 8             // the peer's SACKed ranges we remember
+#define SACK_BLOCKS_SENT 4        // RFC 2018: what fits beside the header
 #define INITIAL_CWND_SEGMENTS 10  // RFC 6928
 
 // Timers, in ticks (100 per second).
@@ -79,6 +83,21 @@ typedef struct {
     uint32_t cwnd;
     uint32_t ssthresh;
     uint8_t dupacks;
+    // RFC 7323 window scaling and RFC 2018 SACK, when both sides offered
+    // them in the SYNs: shifts are 0 and sack_ok false otherwise.
+    uint8_t snd_wscale;     // the peer's: its window field << this
+    uint8_t rcv_wscale;     // ours: our window field >> this
+    bool sack_ok;
+    bool peer_offered_wscale;  // SYN_RCVD: echo only what the SYN offered
+    bool peer_offered_sack;
+    // The sender's SACK scoreboard: ranges of [snd_una, snd_max) the peer
+    // holds. Recovery retransmits only the holes between them.
+    uint32_t sacked_start[SACK_RANGES];
+    uint32_t sacked_end[SACK_RANGES];
+    uint8_t sacked_count;
+    bool in_recovery;
+    uint32_t recovery_point;  // snd_max when fast recovery began
+    uint32_t rexmit_next;     // first byte not yet retransmitted in this recovery
 
     uint64_t rto_deadline;  // 0 = timer off
     uint32_t rto;
@@ -99,6 +118,7 @@ typedef struct {
     uint32_t ooo_start[OOO_RANGES];
     uint32_t ooo_end[OOO_RANGES];
     uint8_t ooo_count;
+    uint32_t ooo_latest;    // start of the range the last out-of-order segment joined (SACK's first block)
     bool fin_pending;       // the peer's FIN seen, maybe ahead of a hole
     uint32_t fin_seq;
     bool fin_received;      // ... and consumed: EOF after the buffered bytes
@@ -133,6 +153,51 @@ static uint16_t be16(const uint8_t* p) {
 
 static uint32_t be32(const uint8_t* p) {
     return ((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16) | ((uint32_t) p[2] << 8) | p[3];
+}
+
+typedef struct {
+    uint16_t mss;           // 0 = not given
+    int wscale;             // -1 = not given
+    bool sack_permitted;
+    uint32_t sack_start[4];
+    uint32_t sack_end[4];
+    int sack_blocks;
+} tcp_options;
+
+static void parse_options(const uint8_t* options, uint32_t len, tcp_options* o) {
+    o->mss = 0;
+    o->wscale = -1;
+    o->sack_permitted = false;
+    o->sack_blocks = 0;
+    uint32_t i = 0;
+    while (i < len) {
+        uint8_t kind = options[i];
+        if (kind == 0) {
+            break;
+        }
+        if (kind == 1) {
+            i++;
+            continue;
+        }
+        if (i + 1 >= len || options[i + 1] < 2 || i + options[i + 1] > len) {
+            break;  // malformed: ignore the rest
+        }
+        uint8_t olen = options[i + 1];
+        if (kind == 2 && olen == 4) {
+            o->mss = be16(options + i + 2);
+        } else if (kind == 3 && olen == 3) {
+            o->wscale = options[i + 2] > MAX_WSCALE ? MAX_WSCALE : options[i + 2];  // RFC 7323 2.3
+        } else if (kind == 4 && olen == 2) {
+            o->sack_permitted = true;
+        } else if (kind == 5 && olen >= 10 && (olen - 2) % 8 == 0) {
+            for (uint32_t k = 0; k < (uint32_t) (olen - 2) / 8 && o->sack_blocks < 4; k++) {
+                o->sack_start[o->sack_blocks] = be32(options + i + 2 + 8 * k);
+                o->sack_end[o->sack_blocks] = be32(options + i + 6 + 8 * k);
+                o->sack_blocks++;
+            }
+        }
+        i += olen;
+    }
 }
 
 static void put16(uint8_t* p, uint16_t v) {
@@ -183,7 +248,8 @@ static uint32_t pseudo_sum(uint8_t family, const uint8_t* src, const uint8_t* ds
 
 static uint32_t window_now(const tcb* t) {
     uint32_t free_space = TCP_RX_BUFFER - t->rx_len;
-    return free_space > MAX_WINDOW ? MAX_WINDOW : free_space;
+    uint32_t max = (uint32_t) MAX_WINDOW_FIELD << t->rcv_wscale;
+    return free_space > max ? max : free_space;
 }
 
 static bool valid(int conn) {
@@ -196,13 +262,14 @@ static bool valid(int conn) {
 // One segment. The payload comes from `ring` (with wrap) or is absent.
 static void send_raw(const uint8_t* mac, uint8_t family, const uint8_t* src_ip, const uint8_t* dst_ip,
                      uint16_t src_port, uint16_t dst_port, uint32_t seq, uint32_t ack, uint8_t flags, uint16_t window,
-                     bool mss_option, const uint8_t* ring, uint32_t ring_size, uint32_t ring_pos, uint32_t len) {
-    uint8_t frame[14 + 40 + 24 + OUR_MSS];
+                     const uint8_t* options, uint32_t options_len, const uint8_t* ring, uint32_t ring_size,
+                     uint32_t ring_pos, uint32_t len) {
+    uint8_t frame[14 + 40 + 60 + OUR_MSS];
     for (int i = 0; i < 6; i++) {
         frame[i] = mac[i];
     }
     netdev_get_mac(&frame[6]);
-    uint32_t header_len = mss_option ? 24 : 20;
+    uint32_t header_len = 20 + options_len;  // options_len: a multiple of 4
     uint32_t ip_len = family == 6 ? 40 : 20;
     if (family == 6) {
         frame[12] = 0x86;
@@ -227,10 +294,8 @@ static void send_raw(const uint8_t* mac, uint8_t family, const uint8_t* src_ip, 
     seg[17] = 0;
     seg[18] = 0;
     seg[19] = 0;
-    if (mss_option) {
-        seg[20] = 2;
-        seg[21] = 4;
-        put16(seg + 22, our_mss(family));
+    for (uint32_t i = 0; i < options_len; i++) {
+        seg[20 + i] = options[i];
     }
     uint8_t* payload = seg + header_len;
     for (uint32_t i = 0; i < len; i++) {
@@ -240,6 +305,64 @@ static void send_raw(const uint8_t* mac, uint8_t family, const uint8_t* src_ip, 
     put16(seg + 16, (uint16_t) ~csum_fold(csum_add(sum, seg, header_len + len)));
     netdev_send(frame, 14 + ip_len + header_len + len);
     g_tcp_stats.segments_out++;
+}
+
+// Options for one segment into out (a multiple of 4 bytes); returns
+// their length. A SYN offers MSS, window scaling and SACK (a SYN-ACK only
+// what the SYN offered); a later segment carries SACK blocks while data
+// is waiting beyond a hole.
+static uint32_t build_options(const tcb* t, uint8_t flags, uint8_t* out) {
+    uint32_t n = 0;
+    if (flags & FLAG_SYN) {
+        out[n++] = 2;  // MSS
+        out[n++] = 4;
+        put16(out + n, our_mss(t->family));
+        n += 2;
+        bool offer_ws = t->state == TCP_STATE_SYN_SENT || t->peer_offered_wscale;
+        bool offer_sack = t->state == TCP_STATE_SYN_SENT || t->peer_offered_sack;
+        if (offer_ws) {
+            out[n++] = 1;  // NOP
+            out[n++] = 3;  // window scale
+            out[n++] = 3;
+            out[n++] = OUR_WSCALE;
+        }
+        if (offer_sack) {
+            out[n++] = 1;
+            out[n++] = 1;
+            out[n++] = 4;  // SACK permitted
+            out[n++] = 2;
+        }
+        return n;
+    }
+    if (!t->sack_ok || t->ooo_count == 0) {
+        return 0;
+    }
+    // The range holding the newest out-of-order data first (RFC 2018 4).
+    uint32_t blocks = t->ooo_count < SACK_BLOCKS_SENT ? t->ooo_count : SACK_BLOCKS_SENT;
+    out[n++] = 1;
+    out[n++] = 1;
+    out[n++] = 5;
+    out[n++] = (uint8_t) (2 + 8 * blocks);
+    int first = 0;
+    for (int i = 0; i < t->ooo_count; i++) {
+        if (seq_diff(t->ooo_start[i], t->ooo_latest) <= 0 && seq_diff(t->ooo_latest, t->ooo_end[i]) < 0) {
+            first = i;
+        }
+    }
+    put32(out + n, t->ooo_start[first]);
+    put32(out + n + 4, t->ooo_end[first]);
+    n += 8;
+    uint32_t written = 1;
+    for (int i = 0; i < t->ooo_count && written < blocks; i++) {
+        if (i == first) {
+            continue;
+        }
+        put32(out + n, t->ooo_start[i]);
+        put32(out + n + 4, t->ooo_end[i]);
+        n += 8;
+        written++;
+    }
+    return n;
 }
 
 static void send_segment(tcb* t, uint32_t seq, uint8_t flags, uint32_t ring_offset, uint32_t len) {
@@ -253,12 +376,18 @@ static void send_segment(tcb* t, uint32_t seq, uint8_t flags, uint32_t ring_offs
         window = t->last_adv_wnd;
     }
     bool syn = (flags & FLAG_SYN) != 0;
-    send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, seq, (flags & FLAG_ACK) ? t->rcv_nxt : 0,
-             flags, (uint16_t) window, syn, g_tx_ring[index], TCP_TX_BUFFER, (t->tx_start + ring_offset) % TCP_TX_BUFFER,
-             len);
+    // A SYN's window is never scaled (RFC 7323 2.2); later ones count in
+    // 2^rcv_wscale units, so what the peer sees is rounded down.
+    uint32_t field = syn ? (window > MAX_WINDOW_FIELD ? MAX_WINDOW_FIELD : window) : window >> t->rcv_wscale;
+    uint32_t advertised = syn ? field : field << t->rcv_wscale;
+    uint8_t options[40];
+    uint32_t options_len = build_options(t, flags, options);
+    send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, seq,
+             (flags & FLAG_ACK) ? t->rcv_nxt : 0, flags, (uint16_t) field, options, options_len, g_tx_ring[index],
+             TCP_TX_BUFFER, (t->tx_start + ring_offset) % TCP_TX_BUFFER, len);
     if (flags & FLAG_ACK) {
         t->ack_pending = false;
-        t->last_adv_wnd = window;
+        t->last_adv_wnd = advertised;
     }
 }
 
@@ -360,7 +489,7 @@ static void fail(tcb* t, uint8_t error) {
 }
 
 static void send_reset(tcb* t) {
-    send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, t->snd_nxt, 0, FLAG_RST, 0, false, NULL, 1, 0,
+    send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, t->snd_nxt, 0, FLAG_RST, 0, NULL, 0, NULL, 1, 0,
              0);
     g_tcp_stats.resets_sent++;
 }
@@ -449,44 +578,18 @@ int tcp_connect(const uint8_t* ip, uint16_t port) {
     t->local_port = ephemeral_port();
     t->owned = true;
     t->state = TCP_STATE_SYN_SENT;
+    t->rcv_wscale = OUR_WSCALE;  // offered in the SYN; dropped if the peer doesn't agree
     set_peer_mss(t, DEFAULT_PEER_MSS);
     output(t);
     net_unlock(flags);
     return (int) (t - g_tcb);
 }
 
-static bool is_link_local6(const uint8_t* ip6) {
-    return ip6[0] == 0xFE && (ip6[1] & 0xC0) == 0x80;
-}
 
 int tcp_connect6(const uint8_t* ip6, uint16_t port) {
-    if (!arp_init()) {
-        return -1;  // brings the NIC up
-    }
-    ipv6_init_link_local();
-    bool link_local = is_link_local6(ip6);
-    if (!link_local && !g_ipv6_global_valid) {
-        ndp_do_slaac();  // no global address yet: ask the router for a prefix
-        if (!g_ipv6_global_valid) {
-            return -1;
-        }
-    }
-    // On our /64 (or link-local): the host itself. Elsewhere: the router.
-    bool on_link = link_local;
-    if (!link_local) {
-        on_link = true;
-        for (int i = 0; i < 8; i++) {
-            if (ip6[i] != g_my_ipv6_global[i]) {
-                on_link = false;
-            }
-        }
-    }
     uint8_t mac[6];
-    bool resolved = on_link && ndp_resolve((uint8_t*) ip6, mac);
-    if (!resolved && !link_local) {
-        resolved = ndp_resolve(g_ipv6_default_router, mac);
-    }
-    if (!resolved) {
+    uint8_t src[16];
+    if (!ipv6_route(ip6, src, mac)) {
         return -1;
     }
     uint64_t flags = net_lock();
@@ -496,7 +599,6 @@ int tcp_connect6(const uint8_t* ip6, uint16_t port) {
         return -1;
     }
     t->family = 6;
-    const uint8_t* src = link_local ? g_my_ipv6_link_local : g_my_ipv6_global;
     for (int i = 0; i < 16; i++) {
         t->remote_ip[i] = ip6[i];
         t->local_ip[i] = src[i];
@@ -508,6 +610,7 @@ int tcp_connect6(const uint8_t* ip6, uint16_t port) {
     t->local_port = ephemeral_port();
     t->owned = true;
     t->state = TCP_STATE_SYN_SENT;
+    t->rcv_wscale = OUR_WSCALE;  // offered in the SYN; dropped if the peer doesn't agree
     set_peer_mss(t, DEFAULT_PEER_MSS);
     output(t);
     net_unlock(flags);
@@ -538,6 +641,7 @@ static void store_ooo(tcb* t, uint32_t start, uint32_t end) {
         t->ooo_start[t->ooo_count] = start;
         t->ooo_end[t->ooo_count] = end;
         t->ooo_count++;
+        t->ooo_latest = start;
     }
     // Out of range slots: the bytes are in the ring but unrecorded - the
     // peer retransmits them.
@@ -627,6 +731,109 @@ static void update_rtt(tcb* t, uint32_t sample) {
     t->rto = rto < RTO_MIN ? RTO_MIN : (rto > RTO_MAX ? RTO_MAX : rto);
 }
 
+// Records the peer's SACK blocks that fall inside [snd_una, snd_max).
+static void note_sacks(tcb* t, const tcp_options* o) {
+    for (int b = 0; b < o->sack_blocks; b++) {
+        uint32_t start = o->sack_start[b];
+        uint32_t end = o->sack_end[b];
+        if (seq_diff(end, start) <= 0 || seq_diff(start, t->snd_una) < 0 || seq_diff(end, t->snd_max) > 0) {
+            continue;  // empty, already acked, or never sent: ignored (RFC 2018 needs no more)
+        }
+        for (int i = 0; i < t->sacked_count;) {
+            if (seq_diff(start, t->sacked_end[i]) <= 0 && seq_diff(t->sacked_start[i], end) <= 0) {
+                if (seq_diff(t->sacked_start[i], start) < 0) {
+                    start = t->sacked_start[i];
+                }
+                if (seq_diff(t->sacked_end[i], end) > 0) {
+                    end = t->sacked_end[i];
+                }
+                t->sacked_count--;
+                t->sacked_start[i] = t->sacked_start[t->sacked_count];
+                t->sacked_end[i] = t->sacked_end[t->sacked_count];
+            } else {
+                i++;
+            }
+        }
+        if (t->sacked_count < SACK_RANGES) {
+            t->sacked_start[t->sacked_count] = start;
+            t->sacked_end[t->sacked_count] = end;
+            t->sacked_count++;
+        }
+    }
+}
+
+// Drops scoreboard ranges the cumulative ACK has passed.
+static void trim_sacks(tcb* t) {
+    for (int i = 0; i < t->sacked_count;) {
+        if (seq_diff(t->sacked_end[i], t->snd_una) <= 0) {
+            t->sacked_count--;
+            t->sacked_start[i] = t->sacked_start[t->sacked_count];
+            t->sacked_end[i] = t->sacked_end[t->sacked_count];
+        } else {
+            if (seq_diff(t->sacked_start[i], t->snd_una) < 0) {
+                t->sacked_start[i] = t->snd_una;
+            }
+            i++;
+        }
+    }
+}
+
+// The SACKed range holding seq, or -1.
+static int sacked_at(const tcb* t, uint32_t seq) {
+    for (int i = 0; i < t->sacked_count; i++) {
+        if (seq_diff(seq, t->sacked_start[i]) >= 0 && seq_diff(seq, t->sacked_end[i]) < 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Highest SACKed byte + 1 (snd_una if none): holes below it are lost.
+static uint32_t highest_sacked(const tcb* t) {
+    uint32_t top = t->snd_una;
+    for (int i = 0; i < t->sacked_count; i++) {
+        if (seq_diff(t->sacked_end[i], top) > 0) {
+            top = t->sacked_end[i];
+        }
+    }
+    return top;
+}
+
+// Retransmits the first hole at or after `from` that lies below the
+// highest SACKed byte (RFC 6675's "lost" test, simplified): one segment,
+// stopping at the next SACKed range. Returns the byte after it, or `from`
+// if there was nothing to send.
+static uint32_t resend_hole(tcb* t, uint32_t from) {
+    uint32_t top = highest_sacked(t);
+    uint32_t data_end = t->snd_una + t->tx_len;
+    if (seq_diff(top, data_end) > 0) {
+        top = data_end;
+    }
+    uint32_t seq = seq_diff(from, t->snd_una) < 0 ? t->snd_una : from;
+    while (seq_diff(seq, top) < 0) {
+        int r = sacked_at(t, seq);
+        if (r < 0) {
+            break;
+        }
+        seq = t->sacked_end[r];
+    }
+    if (seq_diff(seq, top) >= 0) {
+        return from;
+    }
+    uint32_t n = top - seq;
+    if (n > t->mss) {
+        n = t->mss;
+    }
+    for (int i = 0; i < t->sacked_count; i++) {  // stop at the next SACKed range
+        if (seq_diff(t->sacked_start[i], seq) > 0 && seq_diff(t->sacked_start[i], seq + n) < 0) {
+            n = t->sacked_start[i] - seq;
+        }
+    }
+    send_segment(t, seq, FLAG_ACK, seq - t->snd_una, n);
+    g_tcp_stats.sack_retransmits++;
+    return seq + n;
+}
+
 // The segment at snd_una again (fast retransmit).
 static void resend_first(tcb* t) {
     if (t->tx_len > 0) {
@@ -637,11 +844,15 @@ static void resend_first(tcb* t) {
     }
 }
 
-static void process_ack(tcb* t, uint32_t ack, uint32_t window, uint32_t seq, uint32_t payload_len, bool fin) {
+static void process_ack(tcb* t, uint32_t ack, uint32_t window, uint32_t seq, uint32_t payload_len, bool fin,
+                        const tcp_options* opts) {
     int32_t acked = seq_diff(ack, t->snd_una);
     if (seq_diff(ack, t->snd_max) > 0) {
         send_ack(t);  // acks something we never sent
         return;
+    }
+    if (t->sack_ok) {
+        note_sacks(t, opts);
     }
     if (acked > 0) {
         uint32_t data_acked = (uint32_t) acked > t->tx_len ? t->tx_len : (uint32_t) acked;
@@ -665,16 +876,36 @@ static void process_ack(tcb* t, uint32_t ack, uint32_t window, uint32_t seq, uin
             t->cwnd += (uint32_t) t->mss * t->mss / t->cwnd + 1;
         }
         t->rto_deadline = t->snd_una == t->snd_max ? 0 : g_tick_count + t->rto;
+        trim_sacks(t);
+        if (t->in_recovery) {
+            if (seq_diff(ack, t->recovery_point) >= 0) {
+                t->in_recovery = false;  // everything outstanding at the loss is in
+                t->cwnd = t->ssthresh;
+            } else if (t->sack_ok) {
+                // Partial ACK: the next hole goes at once.
+                t->rexmit_next = resend_hole(t, seq_diff(t->rexmit_next, t->snd_una) > 0 ? t->rexmit_next : t->snd_una);
+            } else {
+                resend_first(t);  // NewReno (RFC 6582): the next lost segment is at snd_una
+            }
+        }
     } else if (acked == 0 && payload_len == 0 && !fin && window == t->snd_wnd && t->snd_max != t->snd_una) {
         t->dupacks++;
-        if (t->dupacks == 3) {
+        if (t->dupacks == 3 && !t->in_recovery) {
             uint32_t flight = t->snd_max - t->snd_una;
             t->ssthresh = flight / 2 > 2u * t->mss ? flight / 2 : 2u * t->mss;
             t->cwnd = t->ssthresh + 3u * t->mss;
+            t->in_recovery = true;
+            t->recovery_point = t->snd_max;
             g_tcp_stats.fast_retransmits++;
             resend_first(t);
+            t->rexmit_next = t->snd_una + (t->tx_len < t->mss ? t->tx_len : t->mss);
         } else if (t->dupacks > 3) {
             t->cwnd += t->mss;  // each further dup ACK: a segment left the network
+            if (t->in_recovery && t->sack_ok) {
+                // SACK says which segments arrived: fill the next hole
+                // instead of waiting for a partial ACK per lost segment.
+                t->rexmit_next = resend_hole(t, t->rexmit_next);
+            }
         }
     }
     // Window update, newest segment wins (RFC 793 SND.WL1/WL2).
@@ -742,35 +973,14 @@ static void reset_unknown(const uint8_t* mac, uint8_t family, const uint8_t* loc
         return;
     }
     if (flags & FLAG_ACK) {
-        send_raw(mac, family, local_ip, ip, local_port, remote_port, ack, 0, FLAG_RST, 0, false, NULL, 1, 0, 0);
+        send_raw(mac, family, local_ip, ip, local_port, remote_port, ack, 0, FLAG_RST, 0, NULL, 0, NULL, 1, 0, 0);
     } else {
-        send_raw(mac, family, local_ip, ip, local_port, remote_port, 0, seq + seg_len, FLAG_RST | FLAG_ACK, 0, false,
+        send_raw(mac, family, local_ip, ip, local_port, remote_port, 0, seq + seg_len, FLAG_RST | FLAG_ACK, 0, NULL, 0,
                  NULL, 1, 0, 0);
     }
     g_tcp_stats.resets_sent++;
 }
 
-static uint16_t parse_mss(const uint8_t* options, uint32_t len) {
-    uint32_t i = 0;
-    while (i < len) {
-        uint8_t kind = options[i];
-        if (kind == 0) {
-            break;
-        }
-        if (kind == 1) {
-            i++;
-            continue;
-        }
-        if (i + 1 >= len || options[i + 1] < 2 || i + options[i + 1] > len) {
-            break;
-        }
-        if (kind == 2 && options[i + 1] == 4) {
-            return be16(options + i + 2);
-        }
-        i += options[i + 1];
-    }
-    return 0;
-}
 
 static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* src_ip, const uint8_t* dst_ip,
                           const uint8_t* seg, uint32_t seg_len);
@@ -825,6 +1035,8 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
     uint32_t payload_len = seg_len - data_offset;
     bool syn = (flags & FLAG_SYN) != 0;
     bool fin = (flags & FLAG_FIN) != 0;
+    tcp_options opts;
+    parse_options(seg + 20, data_offset - 20, &opts);
 
     tcb* t = find_tcb(family, src_ip, remote_port, local_port);
     if (t == NULL) {
@@ -847,9 +1059,14 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
             t->listener = (int8_t) l;
             t->irs = seq;
             t->rcv_nxt = seq + 1;
-            t->snd_wnd = window;
+            t->snd_wnd = window;  // a SYN's window is never scaled
             t->snd_wl1 = seq;
-            set_peer_mss(t, parse_mss(seg + 20, data_offset - 20));
+            t->peer_offered_wscale = opts.wscale >= 0;
+            t->peer_offered_sack = opts.sack_permitted;
+            t->snd_wscale = opts.wscale >= 0 ? (uint8_t) opts.wscale : 0;
+            t->rcv_wscale = opts.wscale >= 0 ? OUR_WSCALE : 0;
+            t->sack_ok = opts.sack_permitted;
+            set_peer_mss(t, opts.mss);
             t->state = TCP_STATE_SYN_RCVD;
             output(t);
             return;
@@ -857,6 +1074,10 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
         reset_unknown(frame + 6, family, dst_ip, src_ip, remote_port, local_port, seq, ack, flags,
                       payload_len + (syn ? 1 : 0) + (fin ? 1 : 0));
         return;
+    }
+
+    if (!syn) {
+        window <<= t->snd_wscale;
     }
 
     if (payload_len > 0 && g_tcp_debug_drop_every != 0 && ++g_data_segments_seen % g_tcp_debug_drop_every == 0) {
@@ -868,7 +1089,7 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
         bool ack_ok = (flags & FLAG_ACK) && ack == t->iss + 1;
         if ((flags & FLAG_ACK) && !ack_ok) {
             if (!(flags & FLAG_RST)) {
-                send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, ack, 0, FLAG_RST, 0, false,
+                send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, ack, 0, FLAG_RST, 0, NULL, 0,
                          NULL, 1, 0, 0);
             }
             return;
@@ -884,10 +1105,14 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
             t->rcv_nxt = seq + 1;
             t->snd_una = ack;
             t->snd_nxt = ack;
-            t->snd_wnd = window;
+            t->snd_wnd = window;  // a SYN's window is never scaled
             t->snd_wl1 = seq;
             t->snd_wl2 = ack;
-            set_peer_mss(t, parse_mss(seg + 20, data_offset - 20));
+            // Scaling only if both offered it; our SYN did (RFC 7323 1.3).
+            t->snd_wscale = opts.wscale >= 0 ? (uint8_t) opts.wscale : 0;
+            t->rcv_wscale = opts.wscale >= 0 ? OUR_WSCALE : 0;
+            t->sack_ok = opts.sack_permitted;
+            set_peer_mss(t, opts.mss);
             if (t->retries == 0) {
                 update_rtt(t, (uint32_t) (g_tick_count - (t->rto_deadline - t->rto)));
             }
@@ -938,7 +1163,7 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
 
     if (t->state == TCP_STATE_SYN_RCVD) {
         if (ack != t->iss + 1) {
-            send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, ack, 0, FLAG_RST, 0, false, NULL,
+            send_raw(t->next_hop_mac, t->family, t->local_ip, t->remote_ip, t->local_port, t->remote_port, ack, 0, FLAG_RST, 0, NULL, 0, NULL,
                      1, 0, 0);
             return;
         }
@@ -951,7 +1176,7 @@ static void segment_input(const uint8_t* frame, uint8_t family, const uint8_t* s
         t->state = TCP_STATE_ESTABLISHED;
         t->accept_order = ++g_accept_counter;
     } else {
-        process_ack(t, ack, window, seq, payload_len, fin);
+        process_ack(t, ack, window, seq, payload_len, fin, &opts);
     }
 
     if (t->state == TCP_STATE_FIN_WAIT_1 && our_fin_acked(t)) {
@@ -1035,6 +1260,8 @@ static void on_rto(tcb* t) {
         return;
     }
     g_tcp_stats.retransmits++;
+    t->sacked_count = 0;  // RFC 2018 8: the receiver may have dropped SACKed data
+    t->in_recovery = false;
     t->ssthresh = outstanding / 2 > 2u * t->mss ? outstanding / 2 : 2u * t->mss;
     t->cwnd = t->mss;
     t->dupacks = 0;
@@ -1311,6 +1538,10 @@ static bool info_locked(int conn, tcp_info* out) {
     out->remote_port = t->remote_port;
     out->rx_queued = t->rx_len;
     out->tx_queued = t->tx_len;
+    out->snd_wnd = t->snd_wnd;
+    out->snd_wscale = t->snd_wscale;
+    out->rcv_wscale = t->rcv_wscale;
+    out->sack_ok = t->sack_ok;
     return true;
 }
 

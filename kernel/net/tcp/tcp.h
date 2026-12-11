@@ -7,18 +7,21 @@
 #pragma GCC visibility push(hidden)
 
 // TCP (RFC 793/9293) over net_core's receive dispatch: every connection
-// has its own control block, a 64KB receive ring that also holds
+// has its own control block, a 128KB receive ring that also holds
 // out-of-order segments until the hole fills, and a 16KB send ring with
 // a sliding window, retransmission timer (RFC 6298), fast retransmit on
-// three duplicate ACKs and Reno-style congestion control. Segments are
-// checksum-verified on input; the MSS option is sent and honored.
+// three duplicate ACKs and Reno-style congestion control with NewReno
+// partial-ACK recovery. Segments are checksum-verified on input; MSS,
+// window scaling (RFC 7323) and SACK (RFC 2018: blocks for what we hold
+// out of order, and recovery that resends only the peer's holes) are
+// negotiated in the SYNs and used when both sides offer them.
 //
 // The calls below never block. A caller that wants to wait loops on
 // net_poll() + tcp_events() (tcp_wait() does exactly that).
 
 #define TCP_MAX_CONNECTIONS 48
 #define TCP_MAX_LISTENERS 8
-#define TCP_RX_BUFFER 65536
+#define TCP_RX_BUFFER 131072  // > 64KB: window scaling (RFC 7323) lets it all be advertised
 #define TCP_TX_BUFFER 16384
 
 // tcp_events() bits - the same values poll() reports to ring3.
@@ -92,6 +95,7 @@ typedef struct {
     uint64_t resets_sent;
     uint64_t debug_dropped;
     uint64_t icmp_aborts;      // connections ended by ICMP unreachable
+    uint64_t sack_retransmits; // holes resent from the SACK scoreboard
 } tcp_stats_t;
 
 extern tcp_stats_t g_tcp_stats;
@@ -108,6 +112,10 @@ typedef struct {
     uint16_t remote_port;
     uint32_t rx_queued;
     uint32_t tx_queued;
+    uint32_t snd_wnd;         // the peer's window, scaled, in bytes
+    uint8_t snd_wscale;
+    uint8_t rcv_wscale;
+    bool sack_ok;
 } tcp_info;
 
 #define TCP_STATE_FREE 0

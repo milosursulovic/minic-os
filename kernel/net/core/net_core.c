@@ -6,6 +6,7 @@
 #include "../tcp/tcp.h"
 #include "../ndp/ndp.h"
 #include "../arp/arp.h"
+#include "../ipv6/ipv6.h"
 #include "../../isr/isr.h"
 #include "../../../proc/ipc/socket/socket.h"
 #include "../../sched/task.h"
@@ -250,6 +251,27 @@ static void reassemble(const uint8_t* frame, uint16_t len) {
     dispatch(g_reassembled, (uint16_t) (14 + total));
 }
 
+// UDP over IPv6 for a socket's port: the checksum is mandatory there
+// (RFC 8200 8.1) and checked here. False = not a socket's.
+static bool deliver_udp6(const uint8_t* frame, uint16_t len) {
+    const uint8_t* ip = frame + 14;
+    uint32_t payload = ((uint32_t) ip[4] << 8) | ip[5];
+    if (payload < 8 || 14 + 40 + payload > len) {
+        return false;
+    }
+    const uint8_t* udp = ip + 40;
+    uint32_t udp_len = ((uint32_t) udp[4] << 8) | udp[5];
+    if (udp_len < 8 || udp_len > payload || (udp[6] == 0 && udp[7] == 0)) {
+        return false;
+    }
+    if (ipv6_upper_layer_checksum((uint8_t*) ip + 8, (uint8_t*) ip + 24, 17, (uint8_t*) udp, (uint16_t) udp_len) != 0) {
+        return true;  // corrupt: dropped
+    }
+    uint16_t src_port = (uint16_t) ((udp[0] << 8) | udp[1]);
+    uint16_t dst_port = (uint16_t) ((udp[2] << 8) | udp[3]);
+    return socket_udp_deliver6(dst_port, ip + 8, src_port, udp + 8, (uint16_t) (udp_len - 8));
+}
+
 static void dispatch(const uint8_t* frame, uint16_t len) {
     bool ipv4 = len >= 34 && frame[12] == 0x08 && frame[13] == 0x00 && (frame[14] >> 4) == 4;
     if (ipv4 && ((frame[14 + 6] & 0x20) != 0 || (((frame[14 + 6] & 0x1F) << 8) | frame[14 + 7]) != 0)) {
@@ -269,6 +291,9 @@ static void dispatch(const uint8_t* frame, uint16_t len) {
     bool ipv6 = len >= 54 && frame[12] == 0x86 && frame[13] == 0xDD && (frame[14] >> 4) == 6;
     if (ipv6 && frame[14 + 6] == 6) {
         tcp_input6(frame, len);
+        return;
+    }
+    if (ipv6 && frame[14 + 6] == 17 && deliver_udp6(frame, len)) {
         return;
     }
     if (ipv6 && ndp_answer_solicitation(frame, len)) {

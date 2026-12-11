@@ -10,6 +10,10 @@
 #define UDP_MAX_PAYLOAD 1472
 
 bool udp_send(uint8_t* target_ip, uint16_t dst_port, uint16_t src_port, uint8_t* payload, uint16_t payload_len);
+// The same over IPv6 (checksum mandatory), routed by ipv6_route().
+#define UDP6_MAX_PAYLOAD (1500 - 40 - 8)
+bool udp6_send(const uint8_t* dst6, uint16_t dst_port, uint16_t src_port, const uint8_t* payload,
+               uint16_t payload_len);
 uint16_t udp_receive(uint8_t* expected_src_ip, uint16_t expected_src_port, uint16_t expected_dst_port, uint8_t* out, uint16_t max_len);
 // General form: waits up to timeout_ticks for a datagram to dst_port.
 // filter_ip (NULL = any) / filter_port (0 = any) restrict the sender;

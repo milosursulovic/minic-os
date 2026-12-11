@@ -664,6 +664,53 @@ static void cmd_connect(const char* args, bool six) {
     gt_socket_close(sock);
 }
 
+// udp6 <ip6> <port>: UDP over IPv6 against an echo server - sendto6 and
+// recvfrom6 (the sender must be the server), then connect6 + send/receive.
+static void cmd_udp6(const char* args) {
+    char host[64];
+    size_t i = 0;
+    while (args[i] && args[i] != ' ' && i + 1 < sizeof(host)) {
+        host[i] = args[i];
+        i++;
+    }
+    host[i] = 0;
+    uint32_t port = 0;
+    for (const char* p = args + i + (args[i] == ' '); *p >= '0' && *p <= '9'; p++) {
+        port = port * 10 + (uint32_t) (*p - '0');
+    }
+    uint8_t addr[16];
+    if (!parse_ipv6(host, addr) || port == 0 || port > 65535) {
+        print_line("udp6: bad address or port", "", 0);
+        return;
+    }
+    int sock = gt_socket_create(GT_SOCKET_DGRAM);
+    const char* hello = "hello over udp6";
+    int sent = gt_socket_sendto6(sock, (const uint8_t*) hello, (uint32_t) str_len(hello), addr, (uint16_t) port);
+    uint8_t buf[256];
+    uint8_t family = 0, from[16];
+    uint16_t from_port = 0;
+    int got = gt_socket_recvfrom6(sock, buf, sizeof(buf), &family, from, &from_port);
+    bool echo = got == sent && got > 0;
+    for (int k = 0; echo && k < got; k++) {
+        echo = buf[k] == (uint8_t) hello[k];
+    }
+    bool sender = family == 6 && from_port == port;
+    for (int k = 0; sender && k < 16; k++) {
+        sender = from[k] == addr[k];
+    }
+    print_line("udp6: sendto6 bytes=0x", "", (uint64_t) (int64_t) sent);
+    print_line("udp6: echo exact=0x", "", echo);
+    print_line("udp6: sender is the server=0x", "", sender);
+    gt_socket_close(sock);
+
+    sock = gt_socket_create(GT_SOCKET_DGRAM);
+    int c = gt_socket_connect6(sock, addr, (uint16_t) port);
+    int s2 = gt_socket_send(sock, (const uint8_t*) "connected udp6", 14);
+    int r2 = gt_socket_receive(sock, buf, sizeof(buf));
+    print_line("udp6: connect6/send/receive ok=0x", "", c == 0 && s2 == 14 && r2 == 14);
+    gt_socket_close(sock);
+}
+
 // Ticks per 5 RTC seconds, so tick counts above convert to real time.
 static void cmd_clock(void) {
     uint8_t h = 0, m = 0, s0 = 0, s = 0;
@@ -690,6 +737,8 @@ __attribute__((section(".text.start"))) void _start(void) {
         cmd_dnsfake(args + 8);
     } else if (starts_with(args, "dns ")) {
         cmd_dns(args + 4);
+    } else if (starts_with(args, "udp6 ")) {
+        cmd_udp6(args + 5);
     } else if (starts_with(args, "connect6 ")) {
         cmd_connect(args + 9, true);
     } else if (starts_with(args, "connect ")) {

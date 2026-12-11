@@ -6,6 +6,8 @@
 #include "../arp/arp.h"
 #include "../netdev/netdev.h"
 #include "../core/net_core.h"
+#include "../ipv6/ipv6.h"
+#include "../ndp/ndp.h"
 #include "../../isr/isr.h"
 #include "../../sched/task.h"
 
@@ -187,4 +189,44 @@ uint16_t udp_receive_from(uint16_t dst_port, uint8_t* filter_ip, uint16_t filter
 
 uint16_t udp_receive(uint8_t* expected_src_ip, uint16_t expected_src_port, uint16_t expected_dst_port, uint8_t* out, uint16_t max_len) {
     return udp_receive_from(expected_dst_port, expected_src_ip, expected_src_port, out, max_len, 2000, NULL, NULL);
+}
+
+bool udp6_send(const uint8_t* dst6, uint16_t dst_port, uint16_t src_port, const uint8_t* payload,
+               uint16_t payload_len) {
+    if (payload_len > UDP6_MAX_PAYLOAD) {
+        return false;
+    }
+    uint8_t mac[6];
+    uint8_t src[16];
+    if (!ipv6_route(dst6, src, mac)) {
+        return false;
+    }
+    uint8_t frame[14 + 40 + 8 + UDP6_MAX_PAYLOAD];
+    for (int i = 0; i < 6; i++) {
+        frame[i] = mac[i];
+    }
+    netdev_get_mac(&frame[6]);
+    frame[12] = 0x86;
+    frame[13] = 0xDD;
+    uint16_t udp_len = (uint16_t) (8 + payload_len);
+    ipv6_build_header(&frame[14], src, (uint8_t*) dst6, IP_PROTOCOL_UDP, udp_len);
+    uint8_t* udp = &frame[54];
+    udp[0] = (uint8_t) (src_port >> 8);
+    udp[1] = (uint8_t) src_port;
+    udp[2] = (uint8_t) (dst_port >> 8);
+    udp[3] = (uint8_t) dst_port;
+    udp[4] = (uint8_t) (udp_len >> 8);
+    udp[5] = (uint8_t) udp_len;
+    udp[6] = 0;
+    udp[7] = 0;
+    for (uint16_t i = 0; i < payload_len; i++) {
+        udp[8 + i] = payload[i];
+    }
+    uint16_t csum = ipv6_upper_layer_checksum(src, (uint8_t*) dst6, IP_PROTOCOL_UDP, udp, udp_len);
+    if (csum == 0) {
+        csum = 0xFFFF;  // RFC 8200 8.1: 0 means "no checksum", not allowed over IPv6
+    }
+    udp[6] = (uint8_t) (csum >> 8);
+    udp[7] = (uint8_t) csum;
+    return netdev_send(&frame[0], 54 + udp_len);
 }

@@ -30,5 +30,9 @@ bool ndp_do_slaac(void);
 // True if the frame was one (and is consumed).
 bool ndp_answer_solicitation(const uint8_t* frame, uint16_t len);
 void ndp_cache_flush(void);
+// Where an IPv6 packet to dst goes: our source address for it (link-local
+// for a link-local peer, else the SLAAC one - running SLAAC first if
+// needed) and the next hop's MAC (the peer on our /64, else the router).
+bool ipv6_route(const uint8_t* dst, uint8_t* src_out, uint8_t* mac_out);
 
 #pragma GCC visibility pop

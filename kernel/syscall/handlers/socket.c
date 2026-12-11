@@ -78,6 +78,16 @@ static int64_t socket_poll(int caller_process, uint64_t user_entries, uint64_t c
     return ready;
 }
 
+// sendto6/recvfrom6 (180/181)'s argument - mirrored by
+// proc/gui_toolkit/socket.h's gt_socket_msg6.
+typedef struct __attribute__((packed)) {
+    uint64_t buf;
+    uint32_t len;
+    uint8_t addr[16];  // sendto6: destination; recvfrom6: the sender
+    uint16_t port;
+    uint8_t family;    // recvfrom6: 4 or 6 (an IPv4 sender's address in addr[0..3])
+} socket_msg6;
+
 static void unpack_ip(uint32_t packed, uint8_t* out) {
     out[0] = (uint8_t) (packed >> 24);
     out[1] = (uint8_t) (packed >> 16);
@@ -168,7 +178,7 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         *result = ip_renew() ? 0 : (uint64_t) -1;
         return true;
     }
-    bool ours = (num >= 59 && num <= 63) || (num >= 119 && num <= 124) || (num >= 177 && num <= 179);
+    bool ours = (num >= 59 && num <= 63) || (num >= 119 && num <= 124) || (num >= 177 && num <= 181);
     if (!ours) {
         return false;
     }
@@ -270,6 +280,35 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
         }
         uint16_t port = (uint16_t) (target[16] | (target[17] << 8));
         *result = (uint64_t) (int64_t) socket_connect6(slot, target, port);
+        return true;
+    }
+    if (num == 180 || num == 181) {  // sendto6 / recvfrom6 (handle, msg6)
+        if (!user_buf(a2, sizeof(socket_msg6))) {
+            return true;
+        }
+        socket_msg6 m;
+        const uint8_t* in = (const uint8_t*) a2;
+        for (uint32_t i = 0; i < sizeof(m); i++) {
+            ((uint8_t*) &m)[i] = in[i];  // copied once: buf/len checked and used as read
+        }
+        if (!user_buf(m.buf, m.len)) {
+            return true;
+        }
+        if (num == 180) {
+            *result = (uint64_t) (int64_t) socket_sendto6(slot, (const uint8_t*) m.buf, m.len, m.addr, m.port);
+            return true;
+        }
+        uint8_t family = 4;
+        uint8_t src[16] = {0};
+        uint16_t src_port = 0;
+        int n = socket_receive_from(slot, (uint8_t*) m.buf, m.len, SOCKET_SYSCALL_TIMEOUT, &family, src, &src_port);
+        socket_msg6* out = (socket_msg6*) a2;
+        for (int i = 0; i < 16; i++) {
+            out->addr[i] = src[i];
+        }
+        out->port = src_port;
+        out->family = family;
+        *result = (uint64_t) (int64_t) n;
         return true;
     }
     if (num == 178) {  // set_nonblocking(handle, on)

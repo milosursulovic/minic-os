@@ -20,10 +20,12 @@
 #include "../../kernel/net/arp/arp.h"
 #include "../../kernel/net/ip/ip.h"
 #include "../../kernel/net/ipv6/ipv6.h"
+#include "../../kernel/net/rtw89/wifi_manager.h"
 
 // ---- stubs ----
 
 uint64_t g_tick_count = 1000;
+wifi_state g_wifi_state;  // never connected: the Ethernet path
 static const uint8_t OUR_MAC[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
 static const uint8_t PEER_MAC[6] = {0x52, 0x55, 0x0a, 0x00, 0x02, 0x02};
 
@@ -116,6 +118,20 @@ bool ndp_answer_solicitation(const uint8_t* f, uint16_t l) {
     return false;
 }
 void ndp_cache_flush(void) {
+}
+bool ipv6_route(const uint8_t* dst, uint8_t* src, uint8_t* mac) {
+    (void) dst;
+    (void) src;
+    (void) mac;
+    return false;
+}
+bool socket_udp_deliver6(uint16_t port, const uint8_t* src, uint16_t sport, const uint8_t* data, uint16_t len) {
+    (void) port;
+    (void) src;
+    (void) sport;
+    (void) data;
+    (void) len;
+    return false;
 }
 
 static uint8_t g_udp_data[8192];
@@ -451,12 +467,200 @@ static void test_icmp(void) {
     tcp_abort(c);
 }
 
+// ---- window scaling and SACK against a simulated peer ----
+
+// A TCP segment from 10.0.2.2:80 with options and payload.
+static uint16_t tcp_full(uint8_t* f, uint16_t dst_port, uint32_t seq, uint32_t ack, uint8_t flags, uint16_t window,
+                         const uint8_t* opts, uint32_t olen, const uint8_t* data, uint32_t dlen) {
+    uint8_t seg[20 + 40 + 1500];
+    uint32_t hl = 20 + olen;
+    memset(seg, 0, hl);
+    seg[1] = 80;
+    seg[2] = (uint8_t) (dst_port >> 8);
+    seg[3] = (uint8_t) dst_port;
+    for (int i = 0; i < 4; i++) {
+        seg[4 + i] = (uint8_t) (seq >> (24 - 8 * i));
+        seg[8 + i] = (uint8_t) (ack >> (24 - 8 * i));
+    }
+    seg[12] = (uint8_t) ((hl / 4) << 4);
+    seg[13] = flags;
+    seg[14] = (uint8_t) (window >> 8);
+    seg[15] = (uint8_t) window;
+    if (olen > 0) {
+        memcpy(seg + 20, opts, olen);
+    }
+    if (dlen > 0) {
+        memcpy(seg + hl, data, dlen);
+    }
+    uint32_t total = hl + dlen;
+    static uint8_t pseudo[12 + 20 + 40 + 1500 + 1];
+    memcpy(pseudo, GATEWAY, 4);
+    memcpy(pseudo + 4, OUR_IP, 4);
+    pseudo[8] = 0;
+    pseudo[9] = 6;
+    pseudo[10] = (uint8_t) (total >> 8);
+    pseudo[11] = (uint8_t) total;
+    memcpy(pseudo + 12, seg, total);
+    uint16_t c = ip_checksum(pseudo, 12 + total);
+    seg[16] = (uint8_t) (c >> 8);
+    seg[17] = (uint8_t) c;
+    return ip_frame(f, 6, GATEWAY, 11, 0x4000, seg, (uint16_t) total);
+}
+
+// Our captured segment's TCP header (frame g_out[i]).
+static const uint8_t* out_tcp(int i) {
+    return g_out[i] + 34;
+}
+static uint32_t out_seq(int i) {
+    return be32(out_tcp(i) + 4);
+}
+static uint32_t out_payload(int i) {
+    return g_out_len[i] - 34 - (uint32_t) (out_tcp(i)[12] >> 4) * 4;
+}
+static uint16_t out_window(int i) {
+    return (uint16_t) ((out_tcp(i)[14] << 8) | out_tcp(i)[15]);
+}
+
+// The SACK blocks in our segment i (count returned).
+static int out_sacks(int i, uint32_t* start, uint32_t* end) {
+    const uint8_t* t = out_tcp(i);
+    uint32_t hl = (uint32_t) (t[12] >> 4) * 4;
+    int n = 0;
+    for (uint32_t k = 20; k < hl;) {
+        if (t[k] == 0) {
+            break;
+        }
+        if (t[k] == 1) {
+            k++;
+            continue;
+        }
+        if (t[k] == 5) {
+            for (uint32_t b = 0; b < (uint32_t) (t[k + 1] - 2) / 8; b++) {
+                start[n] = be32(t + k + 2 + 8 * b);
+                end[n] = be32(t + k + 6 + 8 * b);
+                n++;
+            }
+        }
+        k += t[k + 1];
+    }
+    return n;
+}
+
+static void test_scaling_and_sack(void) {
+    uint8_t f[1600];
+    static const uint8_t full_opts[12] = {2, 4, 0x05, 0xB4, 1, 3, 3, 7, 1, 1, 4, 2};  // MSS 1460, WS 7, SACKOK
+    g_out_count = 0;
+    int c = tcp_connect(GATEWAY, 80);
+    const uint8_t* syn = out_tcp(0);
+    uint32_t hl = (uint32_t) (syn[12] >> 4) * 4;
+    bool offered = hl == 32 && syn[20] == 2 && syn[25] == 3 && syn[27] == 2 && syn[30] == 4;
+    check("our SYN offers MSS, window scale 2 and SACK", offered);
+    uint32_t iss = be32(syn + 4);
+    uint16_t port = (uint16_t) ((syn[0] << 8) | syn[1]);
+    uint32_t peer = 70000;
+    inject(f, tcp_full(f, port, peer, iss + 1, 0x12, 1000, full_opts, 12, NULL, 0));
+    drain();
+    tcp_info info;
+    tcp_connection_info(c, &info);
+    check("peer agrees: scale 7 theirs, 2 ours, SACK on",
+          info.snd_wscale == 7 && info.rcv_wscale == 2 && info.sack_ok && tcp_established(c));
+    check("a SYN-ACK's window is not scaled", info.snd_wnd == 1000);
+    inject(f, tcp_full(f, port, peer + 1, iss + 1, 0x10, 100, NULL, 0, NULL, 0));
+    drain();
+    tcp_connection_info(c, &info);
+    check("later windows are: 100 << 7 = 12800 bytes", info.snd_wnd == 12800);
+
+    // Receiving: our window field counts 4-byte units over 128KB.
+    uint8_t data[1000];
+    memset(data, 'x', sizeof(data));
+    uint32_t rcv = peer + 1;
+    g_out_count = 0;
+    inject(f, tcp_full(f, port, rcv + 1000, iss + 1, 0x10, 100, NULL, 0, data, 500));  // a hole before it
+    drain();
+    uint32_t ss[4], se[4];
+    int n = out_sacks(g_out_count - 1, ss, se);
+    check("out-of-order data: our duplicate ACK SACKs exactly it", n == 1 && ss[0] == rcv + 1000 && se[0] == rcv + 1500);
+    check("window field = 128KB >> 2", out_window(g_out_count - 1) == 131072 / 4);
+    inject(f, tcp_full(f, port, rcv + 2000, iss + 1, 0x10, 100, NULL, 0, data, 500));
+    drain();
+    n = out_sacks(g_out_count - 1, ss, se);
+    check("a second island: two blocks, the newest first",
+          n == 2 && ss[0] == rcv + 2000 && se[0] == rcv + 2500 && ss[1] == rcv + 1000);
+    inject(f, tcp_full(f, port, rcv, iss + 1, 0x10, 100, NULL, 0, data, 1000));  // fills the first hole
+    drain();
+    n = out_sacks(g_out_count - 1, ss, se);
+    uint32_t acked = be32(out_tcp(g_out_count - 1) + 8);
+    check("hole filled: cumulative ACK past it, one block left",
+          acked == rcv + 1500 && n == 1 && ss[0] == rcv + 2000);
+
+    // Sending: 10 segments, the peer loses the 1st and the 5th. The peer
+    // has sent up to rcv + 2500, so its segments carry that sequence number
+    // (an older one would not update the window - RFC 793 SND.WL1).
+    static uint8_t big[14600];
+    memset(big, 'y', sizeof(big));
+    inject(f, tcp_full(f, port, rcv + 2500, iss + 1, 0x10, 1000, NULL, 0, NULL, 0));  // window 1000 << 7
+    drain();
+    g_out_count = 0;
+    tcp_send(c, big, sizeof(big));
+    int sent = g_out_count;
+    uint32_t seg_seq[10];
+    for (int i = 0; i < 10 && i < sent; i++) {
+        seg_seq[i] = out_seq(i);
+    }
+    check("10 data segments sent (cwnd 10 MSS)", sent == 10 && out_payload(0) == 1460);
+    uint8_t sopts[20] = {1, 1, 5, 18};
+    uint32_t blocks[4] = {seg_seq[1], seg_seq[4], seg_seq[5], seg_seq[9] + 1460};
+    for (int b = 0; b < 4; b++) {
+        for (int k = 0; k < 4; k++) {
+            sopts[4 + 4 * b + k] = (uint8_t) (blocks[b] >> (24 - 8 * k));
+        }
+    }
+    g_out_count = 0;
+    for (int d = 0; d < 4; d++) {
+        inject(f, tcp_full(f, port, rcv + 2500, iss + 1, 0x10, 1000, sopts, 20, NULL, 0));
+        drain();
+    }
+    bool first_hole = g_out_count >= 1 && out_seq(0) == seg_seq[0] && out_payload(0) == 1460;
+    bool second_hole = g_out_count >= 2 && out_seq(1) == seg_seq[4] && out_payload(1) == 1460;
+    bool nothing_else = g_out_count == 2;
+    check("3 dup ACKs: the 1st segment resent", first_hole);
+    check("4th dup ACK with SACK: the 5th resent, SACKed ones not", second_hole && nothing_else);
+    g_out_count = 0;
+    inject(f, tcp_full(f, port, rcv + 2500, seg_seq[4], 0x10, 1000, sopts, 20, NULL, 0));  // partial ACK
+    drain();
+    check("partial ACK: nothing more to resend (rest SACKed)", g_out_count == 0 || out_payload(0) == 0);
+    inject(f, tcp_full(f, port, rcv + 2500, seg_seq[9] + 1460, 0x10, 1000, NULL, 0, NULL, 0));
+    drain();
+    tcp_connection_info(c, &info);
+    check("everything acknowledged", info.tx_queued == 0);
+    tcp_abort(c);
+
+    // A peer that offers neither (QEMU's NAT): no scaling, no SACK blocks.
+    static const uint8_t mss_only[4] = {2, 4, 0x05, 0xB4};
+    g_out_count = 0;
+    c = tcp_connect(GATEWAY, 80);
+    iss = be32(out_tcp(0) + 4);
+    port = (uint16_t) ((out_tcp(0)[0] << 8) | out_tcp(0)[1]);
+    inject(f, tcp_full(f, port, peer, iss + 1, 0x12, 65535, mss_only, 4, NULL, 0));
+    drain();
+    tcp_connection_info(c, &info);
+    check("plain peer: shifts 0, SACK off", info.snd_wscale == 0 && info.rcv_wscale == 0 && !info.sack_ok);
+    g_out_count = 0;
+    inject(f, tcp_full(f, port, peer + 1 + 1000, iss + 1, 0x10, 65535, NULL, 0, data, 500));
+    drain();
+    n = out_sacks(g_out_count - 1, ss, se);
+    check("plain peer: duplicate ACK without SACK, window field 65535",
+          n == 0 && (out_tcp(g_out_count - 1)[12] >> 4) == 5 && out_window(g_out_count - 1) == 65535);
+    tcp_abort(c);
+}
+
 int main(void) {
     ensure_ip_configured();
     test_arp();
     test_backlog();
     test_reassembly();
     test_icmp();
+    test_scaling_and_sack();
     printf("failures: %d\n", g_failures);
     return g_failures != 0;
 }

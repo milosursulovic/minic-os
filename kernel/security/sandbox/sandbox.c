@@ -92,7 +92,7 @@ int sandbox_policy_from_manifest(const app_manifest* manifest) {
         deny_range(p, 20, 25);  // ping/DNS/TCP requests
         deny_range(p, 59, 63);    // sockets
         deny_range(p, 119, 124);  // socket create/bind/listen/connect/sendto/recvfrom
-        deny_range(p, 177, 179);  // socket poll / non-blocking mode / IPv6 connect
+        deny_range(p, 177, 181);  // socket poll / non-blocking / IPv6 connect, sendto, recvfrom
         deny(p, 130);             // network configuration
     }
     if ((manifest->permissions & MANIFEST_PERM_SPAWN) == 0) {

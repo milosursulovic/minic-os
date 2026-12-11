@@ -114,6 +114,44 @@ static __attribute__((unused)) int gt_socket_connect6(int handle, const uint8_t*
     return (int) (int64_t) gt_syscall(179, (uint64_t) handle, (uint64_t) target, 0);
 }
 
+// UDP over IPv6 (syscalls 180/181). Mirrors kernel/syscall/handlers/
+// socket.c's socket_msg6.
+typedef struct __attribute__((packed)) {
+    uint64_t buf;
+    uint32_t len;
+    uint8_t addr[16];
+    uint16_t port;
+    uint8_t family;  // recvfrom6: 4 or 6
+} gt_socket_msg6;
+
+static __attribute__((unused)) int gt_socket_sendto6(int handle, const uint8_t* data, uint32_t len,
+                                                     const uint8_t* addr, uint16_t port) {
+    gt_socket_msg6 msg;
+    msg.buf = (uint64_t) data;
+    msg.len = len;
+    for (int i = 0; i < 16; i++) {
+        msg.addr[i] = addr[i];
+    }
+    msg.port = port;
+    msg.family = 6;
+    return (int) (int64_t) gt_syscall(180, (uint64_t) handle, (uint64_t) &msg, 0);
+}
+
+// Any sender: *family 4 or 6, addr 16 bytes (an IPv4 sender in addr[0..3]).
+static __attribute__((unused)) int gt_socket_recvfrom6(int handle, uint8_t* buf, uint32_t max, uint8_t* family,
+                                                       uint8_t* addr, uint16_t* port) {
+    gt_socket_msg6 msg;
+    msg.buf = (uint64_t) buf;
+    msg.len = max;
+    int n = (int) (int64_t) gt_syscall(181, (uint64_t) handle, (uint64_t) &msg, 0);
+    *family = msg.family;
+    for (int i = 0; i < 16; i++) {
+        addr[i] = msg.addr[i];
+    }
+    *port = msg.port;
+    return n;
+}
+
 // Entries ready (revents set), 0 on timeout, -1 on bad arguments. At most
 // 64 entries; timeout in ticks (0 = just check).
 static __attribute__((unused)) int gt_socket_poll(gt_poll_entry* entries, uint32_t count, uint64_t timeout_ticks) {

@@ -23,7 +23,8 @@ socket_entry g_sockets[SOCKET_SLOTS];
 
 typedef struct {
     uint16_t len;
-    uint8_t src_ip[4];
+    uint8_t family;      // 4 or 6
+    uint8_t src_ip[16];  // 4 bytes used for IPv4
     uint16_t src_port;
     uint8_t data[UDP_RECEIVE_MAX];
 } queued_datagram;
@@ -84,6 +85,7 @@ static int alloc_slot(uint8_t type, uint8_t state, int owner) {
             s->listener = -1;
             s->local_port = 0;
             s->has_peer = false;
+            s->peer_family = 4;
             s->peer_port = 0;
             g_udp_head[i] = 0;
             g_udp_count[i] = 0;
@@ -213,6 +215,7 @@ int socket_connect(int socket_slot, uint8_t* ip, uint16_t port) {
             return -1;
         }
         copy_ip(&s->peer_ip[0], ip);
+        s->peer_family = 4;
         s->peer_port = port;
         s->has_peer = true;
         return 0;
@@ -257,8 +260,17 @@ int socket_connect6(int socket_slot, const uint8_t* ip6, uint16_t port) {
         return -1;
     }
     socket_entry* s = &g_sockets[socket_slot];
-    if (s->type != SOCKET_TYPE_STREAM) {
-        return -1;  // UDP over IPv6 is not supported
+    if (s->type == SOCKET_TYPE_DGRAM) {
+        if (!ensure_dgram_bound(socket_slot)) {
+            return -1;
+        }
+        for (int i = 0; i < 16; i++) {
+            s->peer_ip6[i] = ip6[i];
+        }
+        s->peer_family = 6;
+        s->peer_port = port;
+        s->has_peer = true;
+        return 0;
     }
     if (s->state == SOCKET_STATE_CONNECTING) {
         return socket_connect(socket_slot, NULL, port);  // progress report, same as IPv4
@@ -330,7 +342,8 @@ int socket_send(int socket_slot, const uint8_t* data, uint32_t len) {
         if (!s->has_peer) {
             return -1;
         }
-        return socket_sendto(socket_slot, data, len, &s->peer_ip[0], s->peer_port);
+        return s->peer_family == 6 ? socket_sendto6(socket_slot, data, len, s->peer_ip6, s->peer_port)
+                                   : socket_sendto(socket_slot, data, len, &s->peer_ip[0], s->peer_port);
     }
     settle_connect(s);
     if (s->state != SOCKET_STATE_CONNECTED) {
@@ -369,6 +382,19 @@ int socket_sendto(int socket_slot, const uint8_t* data, uint32_t len, uint8_t* i
     return (int) len;
 }
 
+int socket_sendto6(int socket_slot, const uint8_t* data, uint32_t len, const uint8_t* ip6, uint16_t port) {
+    if (!valid_slot(socket_slot) || g_sockets[socket_slot].type != SOCKET_TYPE_DGRAM) {
+        return -1;
+    }
+    if (len > UDP6_MAX_PAYLOAD || port == 0 || !ensure_dgram_bound(socket_slot)) {
+        return -1;
+    }
+    if (!udp6_send(ip6, port, g_sockets[socket_slot].local_port, data, (uint16_t) len)) {
+        return -1;
+    }
+    return (int) len;
+}
+
 bool socket_udp_port_bound(uint16_t port) {
     uint64_t flags = disable_interrupts();
     bool used = port_in_use(SOCKET_TYPE_DGRAM, port);
@@ -376,29 +402,41 @@ bool socket_udp_port_bound(uint16_t port) {
     return used;
 }
 
-bool socket_udp_deliver(uint16_t port, const uint8_t* src_ip, uint16_t src_port, const uint8_t* data, uint16_t len) {
+static bool peer_matches(const socket_entry* s, uint8_t family, const uint8_t* src_ip, uint16_t src_port) {
+    if (s->peer_family != family || s->peer_port != src_port) {
+        return false;
+    }
+    const uint8_t* peer = family == 6 ? s->peer_ip6 : s->peer_ip;
+    for (int i = 0; i < (family == 6 ? 16 : 4); i++) {
+        if (peer[i] != src_ip[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool deliver(uint16_t port, uint8_t family, const uint8_t* src_ip, uint16_t src_port, const uint8_t* data,
+                    uint16_t len) {
     for (int i = 0; i < SOCKET_SLOTS; i++) {
         socket_entry* s = &g_sockets[i];
         if (!s->used || s->type != SOCKET_TYPE_DGRAM || s->state != SOCKET_STATE_BOUND || s->local_port != port) {
             continue;
         }
-        if (s->has_peer && (src_port != s->peer_port || src_ip[0] != s->peer_ip[0] || src_ip[1] != s->peer_ip[1] ||
-                            src_ip[2] != s->peer_ip[2] || src_ip[3] != s->peer_ip[3])) {
+        if (s->has_peer && !peer_matches(s, family, src_ip, src_port)) {
             return true;  // a connect()ed socket only hears its peer: drop
         }
-        if (g_udp_count[i] == UDP_QUEUE_LEN) {
-            return true;  // queue full: dropped, as UDP may
+        if (g_udp_count[i] == UDP_QUEUE_LEN || len > UDP_RECEIVE_MAX) {
+            return true;  // queue full or too big to keep: dropped, as UDP may
         }
         queued_datagram* d = &g_udp_queue[i][(g_udp_head[i] + g_udp_count[i]) % UDP_QUEUE_LEN];
-        if (len > UDP_RECEIVE_MAX) {
-            return true;  // too big to keep: dropped, as UDP may
-        }
-        uint16_t n = len;
-        for (uint16_t j = 0; j < n; j++) {
+        for (uint16_t j = 0; j < len; j++) {
             d->data[j] = data[j];
         }
-        d->len = n;
-        copy_ip(d->src_ip, src_ip);
+        d->len = len;
+        d->family = family;
+        for (int k = 0; k < 16; k++) {
+            d->src_ip[k] = k < (family == 6 ? 16 : 4) ? src_ip[k] : 0;
+        }
         d->src_port = src_port;
         g_udp_count[i]++;
         return true;
@@ -406,8 +444,30 @@ bool socket_udp_deliver(uint16_t port, const uint8_t* src_ip, uint16_t src_port,
     return false;
 }
 
+bool socket_udp_deliver(uint16_t port, const uint8_t* src_ip, uint16_t src_port, const uint8_t* data, uint16_t len) {
+    return deliver(port, 4, src_ip, src_port, data, len);
+}
+
+bool socket_udp_deliver6(uint16_t port, const uint8_t* src_ip6, uint16_t src_port, const uint8_t* data,
+                         uint16_t len) {
+    return deliver(port, 6, src_ip6, src_port, data, len);
+}
+
 int socket_receive(int socket_slot, uint8_t* buf, uint32_t max_len, uint64_t timeout_ticks,
                    uint8_t* src_ip_out, uint16_t* src_port_out) {
+    uint8_t family = 4;
+    uint8_t src[16] = {0};
+    int n = socket_receive_from(socket_slot, buf, max_len, timeout_ticks, &family, src, src_port_out);
+    if (src_ip_out != NULL) {
+        for (int i = 0; i < 4; i++) {
+            src_ip_out[i] = n >= 0 && family == 4 ? src[i] : 0;  // an IPv6 sender has no IPv4 form
+        }
+    }
+    return n;
+}
+
+int socket_receive_from(int socket_slot, uint8_t* buf, uint32_t max_len, uint64_t timeout_ticks, uint8_t* family_out,
+                        uint8_t* src_ip_out, uint16_t* src_port_out) {
     if (!valid_slot(socket_slot)) {
         return -1;
     }
@@ -430,8 +490,9 @@ int socket_receive(int socket_slot, uint8_t* buf, uint32_t max_len, uint64_t tim
         for (uint32_t j = 0; j < n; j++) {
             buf[j] = d->data[j];
         }
-        if (src_ip_out != NULL) {
-            copy_ip(src_ip_out, d->src_ip);
+        *family_out = d->family;
+        for (int k = 0; k < 16; k++) {
+            src_ip_out[k] = d->src_ip[k];
         }
         if (src_port_out != NULL) {
             *src_port_out = d->src_port;

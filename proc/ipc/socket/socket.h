@@ -54,7 +54,9 @@ typedef struct {
     int listener;    // LISTENING: tcp.c listener
     uint16_t local_port;  // bound/listening port (STREAM), local port (DGRAM, 0 = not yet)
     bool has_peer;   // DGRAM: connect() set a default peer
+    uint8_t peer_family;  // DGRAM peer: 4 or 6
     uint8_t peer_ip[4];
+    uint8_t peer_ip6[16];
     uint16_t peer_port;
 } socket_entry;
 
@@ -72,19 +74,26 @@ void socket_set_nonblocking(int socket_slot, bool on);
 // connect is under way (poll for SOCKET_POLL_OUT), -1 on failure.
 // DGRAM: records the default peer (0).
 int socket_connect(int socket_slot, uint8_t* ip, uint16_t port);
-// The same over IPv6 (STREAM only): ip6 is 16 bytes.
+// The same over IPv6: ip6 is 16 bytes (STREAM connects, DGRAM records
+// the default peer).
 int socket_connect6(int socket_slot, const uint8_t* ip6, uint16_t port);
 // A NEW socket slot for an accepted connection, -1, or
 // SOCKET_WOULD_BLOCK (non-blocking, none waiting).
 int socket_accept(int socket_slot, uint64_t timeout_ticks, uint8_t* remote_ip_out, uint16_t* remote_port_out);
 // Bytes sent/queued, SOCKET_WOULD_BLOCK, or -1. DGRAM needs a peer.
 int socket_send(int socket_slot, const uint8_t* data, uint32_t len);
+// DGRAM only - to an explicit IPv6 destination.
+int socket_sendto6(int socket_slot, const uint8_t* data, uint32_t len, const uint8_t* ip6, uint16_t port);
 // DGRAM only - to an explicit destination.
 int socket_sendto(int socket_slot, const uint8_t* data, uint32_t len, uint8_t* ip, uint16_t port);
 // Bytes received (> 0), 0 at EOF, SOCKET_TIMEOUT, SOCKET_WOULD_BLOCK or
 // -1. src_ip_out/src_port_out (may be NULL) report the sender for DGRAM.
 int socket_receive(int socket_slot, uint8_t* buf, uint32_t max_len, uint64_t timeout_ticks,
                    uint8_t* src_ip_out, uint16_t* src_port_out);
+// The same, any family: *family_out 4 or 6, src_ip_out 16 bytes (4 used
+// for IPv4). DGRAM only fills them.
+int socket_receive_from(int socket_slot, uint8_t* buf, uint32_t max_len, uint64_t timeout_ticks, uint8_t* family_out,
+                        uint8_t* src_ip_out, uint16_t* src_port_out);
 uint32_t socket_events(int socket_slot);
 // Orderly close: a TCP connection finishes its exchange in the background.
 void socket_close(int socket_slot);
@@ -96,5 +105,7 @@ void socket_abort(int socket_slot);
 bool socket_udp_port_bound(uint16_t port);
 // net_core.c: a UDP datagram for `port`. True if a socket took it.
 bool socket_udp_deliver(uint16_t port, const uint8_t* src_ip, uint16_t src_port, const uint8_t* data, uint16_t len);
+bool socket_udp_deliver6(uint16_t port, const uint8_t* src_ip6, uint16_t src_port, const uint8_t* data,
+                         uint16_t len);
 
 #pragma GCC visibility pop

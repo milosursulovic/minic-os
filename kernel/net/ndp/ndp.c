@@ -467,3 +467,43 @@ bool ndp_answer_solicitation(const uint8_t* frame, uint16_t len) {
     netdev_send(&out[0], sizeof(out));
     return true;
 }
+
+static bool is_link_local6(const uint8_t* ip6) {
+    return ip6[0] == 0xFE && (ip6[1] & 0xC0) == 0x80;
+}
+
+bool ipv6_route(const uint8_t* dst, uint8_t* src_out, uint8_t* mac_out) {
+    if (!arp_init()) {
+        return false;  // brings the NIC up
+    }
+    ipv6_init_link_local();
+    bool link_local = is_link_local6(dst);
+    if (!link_local && !g_ipv6_global_valid) {
+        ndp_do_slaac();  // no global address yet: ask the router for a prefix
+        if (!g_ipv6_global_valid) {
+            return false;
+        }
+    }
+    // On our /64 (or link-local): the host itself. Elsewhere: the router.
+    bool on_link = link_local;
+    if (!link_local) {
+        on_link = true;
+        for (int i = 0; i < 8; i++) {
+            if (dst[i] != g_my_ipv6_global[i]) {
+                on_link = false;
+            }
+        }
+    }
+    bool resolved = on_link && ndp_resolve((uint8_t*) dst, mac_out);
+    if (!resolved && !link_local) {
+        resolved = ndp_resolve(g_ipv6_default_router, mac_out);
+    }
+    if (!resolved) {
+        return false;
+    }
+    const uint8_t* src = link_local ? g_my_ipv6_link_local : g_my_ipv6_global;
+    for (int i = 0; i < 16; i++) {
+        src_out[i] = src[i];
+    }
+    return true;
+}
