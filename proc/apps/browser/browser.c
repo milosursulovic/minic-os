@@ -1,11 +1,14 @@
-// Browser, phases B1-B3. A window with an address bar, Go / Reload / Stop,
+// Browser, phases B1-B4. A window with an address bar, Go / Reload / Stop,
 // the page area and a status line; a network thread per load (loader.c:
 // HTTP/1.1 and HTTPS, redirects, chunked, gzip/deflate) that then parses
 // the body into a DOM (page.c, html/: the HTML Standard's tokenizer and
-// tree builder) and computes its styles (css/: the UA sheets, <style>,
-// <link>ed and @imported sheets loaded the same way, the cascade); the
-// response shown as raw text (view.c) or an error page until rendering
-// arrives.
+// tree builder), computes its styles (css/: the UA sheets, <style>,
+// <link>ed and @imported sheets loaded the same way, the cascade) and,
+// for HTML, lays it out (layout/: blocks, lines, lists, tables). The UI
+// thread paints the visible part (layout/paint.c) and scrolls it; a click
+// on a link loads its URL, hovering one shows it in the status line.
+// Anything not HTML - and any page after Ctrl+U - shows as the raw
+// response (view.c); a failed load as an error page.
 //
 // It listens on the app port "browser" so tests can drive it:
 //   load <url>   start loading (as if typed into the address bar)
@@ -22,6 +25,15 @@
 //                <dump bytes> <SHA-256 of the computed-style dump>"
 //                (tools/css_test/css_host_test prints the same), or
 //                "none" / "error memory"
+//   layout       "<viewport w> <h> <dump bytes> <SHA-256 of the geometry
+//                dump>" (tools/layout_test/layout_host_test geom), or
+//                "none" / "error memory"
+//   render       "<width> <height> <SHA-256>" of the whole document
+//                painted (layout_host_test render)
+//   resize <w> <h> the window to w x h (then the page is styled and laid
+//                out again for its new size; state says busy until done)
+//   click <x> <y>  a left click at (x, y) in the page area: the URL a link
+//                there loads, or "none"
 //   url          the final URL (after redirects)
 //   timing       ticks: whole load, connecting, TLS, waiting for the
 //                first response byte
@@ -33,6 +45,7 @@
 #include <stdint.h>
 #include "../../gui_toolkit.h"
 #include "../../lib/crypto/hash.h"
+#include "../../lib/http/url.h"
 #include "../../lib/tls/tls.h"
 #include "loader.h"
 #include "page.h"
@@ -63,6 +76,13 @@ static uint32_t g_bar_w10;  // width of ten characters (the advance isn't a whol
 static volatile bool g_busy;
 static volatile bool g_finished;
 static volatile bool g_cancel;
+static int g_worker = -1;  // the network thread's handle (closed once it has exited)
+// Restyling the page on screen for a new page area size (also on the
+// network thread: a sheet no earlier size needed may have to be loaded).
+// The UI leaves g_shown_page alone while g_restyling.
+static volatile bool g_restyling;
+static volatile bool g_restyled;   // done: the UI thread's turn
+static bool g_restyle_wanted;      // the page area no longer matches the layout
 static char g_job_url[LOAD_URL_MAX];
 static uint32_t g_job_vw, g_job_vh;  // the page area when the load started
 static load_result g_job;
@@ -76,6 +96,17 @@ static bool g_have_page;
 static bool g_last_stopped;   // the last load ended with Stop (the old page stays)
 static text_view g_view;
 static char g_status_text[256];
+
+// ---- the rendered page ----
+
+static bool g_shown_html;      // g_shown is HTML (and laid out, if it fit)
+static bool g_raw;             // Ctrl+U: the raw response instead
+static int64_t g_doc_y;        // scroll position, px
+static layout_painter* g_painter;
+static uint32_t* g_frame;      // the page area's pixels
+static uint64_t g_frame_bytes;
+static const dom_node* g_hover;  // the link under the mouse
+static bool g_dragging_bar;
 
 static void barrier(void) {
     __asm__ volatile("" ::: "memory");
@@ -213,9 +244,80 @@ static void draw_error_page(int id, gt_rect r) {
     gt_window_draw_text_ttf(id, x, y + 102, 13, 0x5A6170, line);
 }
 
+static bool rendered(void) {
+    return !g_restyling && !g_restyled && g_have_page && g_shown.error == LOAD_OK && g_shown_html && !g_raw && g_shown_page.have_layout
+           && g_shown_page.layout_ok;
+}
+
+static uint32_t doc_height(void) {
+    return (uint32_t) ((g_shown_page.layout.doc_h + 63) / 64);
+}
+
+// Clamps the scroll position to the document; true if it changed.
+static bool scroll_to(int64_t y, uint32_t h) {
+    int64_t max = (int64_t) doc_height() - (int64_t) h;
+    y = y > max ? max : y;
+    y = y < 0 ? 0 : y;
+    bool moved = y != g_doc_y;
+    g_doc_y = y;
+    return moved;
+}
+
+static bool scrollbar_drag(int32_t y, uint32_t h) {
+    uint32_t dh = doc_height();
+    if (dh <= h || h == 0) {
+        return false;
+    }
+    return scroll_to((int64_t) (y < 0 ? 0 : y) * (dh - h) / h, h);
+}
+
+// Paints the visible part of the document, then the scroll bar.
+static void draw_rendered(int id, gt_rect r) {
+    page_dom* p = &g_shown_page;
+    uint32_t w = r.width > VIEW_SCROLLBAR_W ? r.width - VIEW_SCROLLBAR_W : 1;
+    uint32_t h = r.height ? r.height : 1;
+    if (p->layout.vw != w || p->layout.vh != h) {
+        // Resized: styled and laid out again on the network thread (on_tick);
+        // until then the old layout, at the new size.
+        g_restyle_wanted = true;
+    }
+    scroll_to(g_doc_y, h);
+    uint64_t need = (uint64_t) w * h * 4;
+    if (need > g_frame_bytes) {
+        if (g_frame) {
+            html_pages_free(g_frame, g_frame_bytes);
+        }
+        g_frame = (uint32_t*) html_pages_alloc(need);
+        g_frame_bytes = g_frame ? need : 0;
+    }
+    if (g_painter == NULL) {
+        g_painter = layout_painter_new(page_fonts());
+    }
+    if (g_frame == NULL || g_painter == NULL) {
+        gt_fill(id, r, 0xFFFFFF);
+        gt_window_draw_text_ttf(id, r.x + 40, r.y + 40, 14, 0x5A6170, "Out of memory painting the page.");
+        return;
+    }
+    layout_paint(g_painter, &p->layout, g_frame, w, h, 0, (int32_t) g_doc_y);
+    gt_window_blit(id, r.x, r.y, w, h, g_frame);
+    int32_t bx = r.x + (int32_t) w;
+    gt_fill(id, gt_make_rect(bx, r.y, VIEW_SCROLLBAR_W, h), 0xEEF0F3);
+    uint32_t dh = doc_height();
+    if (dh > h) {
+        uint32_t thumb = (uint32_t) ((uint64_t) h * h / dh);
+        thumb = thumb < 20 ? 20 : thumb;
+        uint32_t ty = (uint32_t) ((uint64_t) g_doc_y * (h - thumb) / (dh - h));
+        gt_fill(id, gt_make_rect(bx + 2, r.y + (int32_t) ty, VIEW_SCROLLBAR_W - 4, thumb), 0xA9B4C2);
+    }
+}
+
 static void draw_page(gt_widget* g, void* ctx) {
     (void) ctx;
     int id = g->window->id;
+    if (g_restyling || g_restyled) {
+        gt_fill(id, g->r, 0xFFFFFF);  // the network thread owns the page for now
+        return;
+    }
     if (g_have_page && g_shown.error != LOAD_OK) {
         draw_error_page(id, g->r);
         return;
@@ -224,6 +326,10 @@ static void draw_page(gt_widget* g, void* ctx) {
         gt_fill(id, g->r, 0xFFFFFF);
         gt_window_draw_text_ttf(id, g->r.x + 40, g->r.y + 40, 14, 0x5A6170,
                                 "Type an address (http:// or https://) and press Enter.");
+        return;
+    }
+    if (rendered()) {
+        draw_rendered(id, g->r);
         return;
     }
     view_draw(&g_view, id, g->r.x, g->r.y, g->r.width, g->r.height);
@@ -305,12 +411,179 @@ static void worker_entry(void) {
     if (g_job.error == LOAD_OK && !g_cancel) {
         page_parse(g_job.body.p, g_job.body.len, &g_job_page);
         page_style(&g_job_page, g_job.url, g_job_vw, g_job_vh, &g_cancel);
+        if (!g_cancel && page_is_html(g_job.head.p, g_job.head.len)) {
+            page_layout(&g_job_page, g_job_vw, g_job_vh);
+        }
     }
     barrier();
     g_finished = true;
     barrier();
     g_busy = false;
     gt_thread_exit();
+}
+
+static void restyle_entry(void) {
+    page_restyle(&g_shown_page, g_shown.url, g_job_vw, g_job_vh, &g_cancel);
+    barrier();
+    g_restyled = true;
+    barrier();
+    g_busy = false;
+    gt_thread_exit();
+}
+
+// The page area's viewport: its width less the scroll bar.
+static void page_viewport(uint32_t* vw, uint32_t* vh) {
+    *vw = g_page->r.width > VIEW_SCROLLBAR_W ? g_page->r.width - VIEW_SCROLLBAR_W : WINDOW_W;
+    *vh = g_page->r.height ? g_page->r.height : WINDOW_H;
+}
+
+static void close_worker(void) {
+    // Every thread handle counts against the process's 64: wait for the
+    // worker to exit (it is about to), then close it.
+    if (g_worker >= 0) {
+        gt_thread_join(g_worker);
+        gt_handle_close(g_worker);
+        g_worker = -1;
+    }
+}
+
+// ---- links ----
+
+static bool attr_is(const dom_attr* a, const char* s) {
+    size_t n = text_len(s);
+    if (a->value_len != n) {
+        return false;
+    }
+    for (size_t k = 0; k < n; k++) {
+        if (a->value[k] != s[k]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The <a href> (or <area href>) at or around node.
+static const dom_node* link_of(const dom_node* n) {
+    for (; n; n = n->parent) {
+        if (n->type == DOM_ELEMENT && n->ns == DOM_NS_HTML && (n->tag == TAG_A || n->tag == TAG_AREA)
+            && dom_get_attr(n, "href") != NULL) {
+            return n;
+        }
+    }
+    return NULL;
+}
+
+static url_t g_link_base;
+static url_t g_link_url;
+
+// link's href resolved against the page's URL; false unless http(s).
+static bool link_url(const dom_node* link, char* out, size_t cap) {
+    const dom_attr* a = dom_get_attr(link, "href");
+    char ref[LOAD_URL_MAX];
+    size_t s = 0, e = a->value_len;
+    while (s < e && (a->value[s] == ' ' || a->value[s] == '\t' || a->value[s] == '\n' || a->value[s] == '\r'
+                     || a->value[s] == '\f')) {
+        s++;
+    }
+    while (e > s && (a->value[e - 1] == ' ' || a->value[e - 1] == '\t' || a->value[e - 1] == '\n'
+                     || a->value[e - 1] == '\r' || a->value[e - 1] == '\f')) {
+        e--;
+    }
+    if (e - s >= sizeof(ref)) {
+        return false;
+    }
+    for (size_t k = s; k < e; k++) {
+        if (a->value[k] == 0) {
+            return false;
+        }
+        ref[k - s] = a->value[k];
+    }
+    ref[e - s] = 0;
+    return url_parse(g_shown.url, &g_link_base) && url_resolve(&g_link_base, ref, &g_link_url)
+           && url_format(&g_link_url, out, cap) != 0;
+}
+
+// The element whose id is name (the first in tree order), for "#name".
+static const dom_node* element_by_id(const char* name) {
+    const dom_node* n = g_shown_page.doc.root;
+    while (n) {
+        if (n->type == DOM_ELEMENT) {
+            const dom_attr* a = dom_get_attr(n, "id");
+            if (a && attr_is(a, name)) {
+                return n;
+            }
+        }
+        if (n->first) {
+            n = n->first;
+            continue;
+        }
+        while (n && !n->next) {
+            n = n->parent;
+        }
+        n = n ? n->next : NULL;
+    }
+    return NULL;
+}
+
+static void navigate(const char* typed);
+
+// A left click at (x, y) in the page area. Returns the URL loaded, or
+// NULL (no link there, not http(s), or a fragment of this page: scrolled).
+static const char* click_at(int32_t x, int32_t y) {
+    static char url[LOAD_URL_MAX];
+    if (!rendered() || x < 0 || y < 0) {
+        return NULL;
+    }
+    const dom_node* link = link_of(layout_hit(&g_shown_page.layout, x, (int32_t) (y + g_doc_y)));
+    if (link == NULL) {
+        return NULL;
+    }
+    const dom_attr* a = dom_get_attr(link, "href");
+    if (a->value_len > 0 && a->value[0] == '#' && a->value_len < 256) {
+        // Same document: scroll to the target ("#" / "#top": the top).
+        char name[256];
+        for (uint32_t k = 1; k < a->value_len; k++) {
+            name[k - 1] = a->value[k];
+        }
+        name[a->value_len - 1] = 0;
+        const dom_node* target = name[0] ? element_by_id(name) : NULL;
+        int32_t top = 0;
+        if (target == NULL || !layout_node_top(target, &top)) {
+            top = 0;
+        }
+        if (scroll_to(top, g_page->r.height)) {
+            gt_widget_redraw(g_page);
+        }
+        return NULL;
+    }
+    if (!link_url(link, url, sizeof(url))) {
+        return NULL;
+    }
+    navigate(url);
+    return url;
+}
+
+// The status line follows the link under the mouse.
+static void track_hover(void) {
+    int32_t mx, my;
+    uint8_t buttons;
+    const dom_node* link = NULL;
+    if (rendered() && gt_mouse_local(g_window->id, &mx, &my, &buttons) && gt_mouse_over(g_window->id)) {
+        int32_t x = mx - g_page->r.x, y = my - g_page->r.y;
+        if (x >= 0 && y >= 0 && x < (int32_t) g_page->r.width - VIEW_SCROLLBAR_W && y < (int32_t) g_page->r.height) {
+            link = link_of(layout_hit(&g_shown_page.layout, x, (int32_t) (y + g_doc_y)));
+        }
+    }
+    if (link == g_hover) {
+        return;
+    }
+    g_hover = link;
+    char url[LOAD_URL_MAX];
+    if (link && link_url(link, url, sizeof(url))) {
+        set_status(url);
+    } else {
+        status_for_page();
+    }
 }
 
 // Queue a load; it starts once any running one has stopped.
@@ -352,6 +625,7 @@ static void on_tick(gt_app* app, void* ctx) {
     if (g_finished) {
         barrier();
         g_finished = false;
+        close_worker();
         if (g_pending || g_job.error == LOAD_ERR_STOPPED) {
             // Superseded or stopped: keep the page on screen.
             load_result_free(&g_job);
@@ -370,9 +644,7 @@ static void on_tick(gt_app* app, void* ctx) {
             g_shown = g_job;
             g_shown_page = g_job_page;
             g_shown_page.styler.e = &g_shown_page.css;  // moved with the page
-            g_job_page.have_doc = false;
-            g_job_page.have_style = false;
-            g_job_page.status = PAGE_NONE;
+            g_job_page = (page_dom){0};  // all of it moved to g_shown_page
             g_job.head.p = NULL;
             g_job.head.cap = 0;
             g_job.head.len = 0;
@@ -381,6 +653,9 @@ static void on_tick(gt_app* app, void* ctx) {
             g_job.body.len = 0;
             g_have_page = true;
             g_last_stopped = false;
+            g_shown_html = g_shown.error == LOAD_OK && page_is_html(g_shown.head.p, g_shown.head.len);
+            g_doc_y = 0;
+            g_hover = NULL;
             if (g_shown.error == LOAD_OK) {
                 view_set(&g_view, g_shown.head.p, g_shown.head.len, g_shown.body.p, g_shown.body.len);
             }
@@ -390,19 +665,51 @@ static void on_tick(gt_app* app, void* ctx) {
             gt_widget_redraw(g_page);
         }
     }
-    if (g_pending && !g_busy && !g_finished) {
+    if (g_restyled) {
+        barrier();
+        close_worker();
+        g_restyled = false;
+        g_restyling = false;
+        g_hover = NULL;
+        // Cancelled (a new load, Stop): sheets may be missing. If this page
+        // stays, it is styled again (a viewport of 0 never matches).
+        if (g_cancel) {
+            g_shown_page.layout.vw = 0;
+            g_restyle_wanted = true;
+        }
+        gt_widget_redraw(g_page);
+    }
+    if (g_pending && !g_busy && !g_finished && !g_restyling) {
         text_copy(g_job_url, sizeof(g_job_url), g_pending_url);
-        g_job_vw = g_page->r.width ? g_page->r.width : WINDOW_W;
-        g_job_vh = g_page->r.height ? g_page->r.height : WINDOW_H;
+        page_viewport(&g_job_vw, &g_job_vh);
         g_pending = false;
         g_cancel = false;
         g_busy = true;
         barrier();
-        if (gt_thread_create((uint64_t) &worker_entry) < 0) {
+        g_worker = gt_thread_create((uint64_t) &worker_entry);
+        if (g_worker < 0) {
             g_busy = false;
             set_status("Couldn't start the network thread.");
         }
-    } else if (g_busy) {
+    } else if (g_restyle_wanted && !g_busy && !g_finished && !g_restyling) {
+        uint32_t vw, vh;
+        page_viewport(&vw, &vh);
+        g_restyle_wanted = false;
+        if (g_have_page && g_shown_html && g_shown.error == LOAD_OK && g_shown_page.have_style
+            && (g_shown_page.layout.vw != vw || g_shown_page.layout.vh != vh)) {
+            g_job_vw = vw;
+            g_job_vh = vh;
+            g_cancel = false;
+            g_restyling = true;
+            g_busy = true;
+            barrier();
+            g_worker = gt_thread_create((uint64_t) &restyle_entry);
+            if (g_worker < 0) {
+                g_busy = false;
+                g_restyling = false;
+            }
+        }
+    } else if (g_busy && !g_restyling) {
         static uint64_t last;
         uint64_t now = gt_get_ticks();
         if (now - last >= 20) {
@@ -412,6 +719,8 @@ static void on_tick(gt_app* app, void* ctx) {
             text_append(s, sizeof(s), " bytes");
             set_status(s);
         }
+    } else if (!g_pending) {
+        track_hover();
     }
 }
 
@@ -514,9 +823,40 @@ static void bar_press(gt_widget* g, int32_t x, int32_t y, uint8_t buttons, void*
     gt_widget_redraw(g);
 }
 
+// Scrolling the rendered page: wheel, arrows, Page Up/Down, Home/End, space.
+static bool page_scroll_key(const gt_input_event_t* e, uint32_t h) {
+    int64_t page = h > 60 ? (int64_t) h - 40 : 20;
+    if (e->type == GT_INPUT_EVENT_MOUSE_WHEEL) {
+        return scroll_to(g_doc_y + (int64_t) e->wheel_delta * 60, h);
+    }
+    switch (e->scancode) {
+    case GT_KEY_UP: return scroll_to(g_doc_y - 40, h);
+    case GT_KEY_DOWN: return scroll_to(g_doc_y + 40, h);
+    case GT_KEY_PAGE_UP: return scroll_to(g_doc_y - page, h);
+    case GT_KEY_PAGE_DOWN: return scroll_to(g_doc_y + page, h);
+    case GT_KEY_HOME: return scroll_to(0, h);
+    case GT_KEY_END: return scroll_to(doc_height(), h);
+    default: return e->ascii == ' ' && scroll_to(g_doc_y + page, h);
+    }
+}
+
 static void page_event(gt_widget* g, const gt_input_event_t* e, void* ctx) {
     (void) ctx;
     if (!g_have_page || g_shown.error != LOAD_OK) {
+        return;
+    }
+    if (e->type == GT_INPUT_EVENT_KEY_DOWN && (e->modifiers & GT_INPUT_MODIFIER_CTRL)
+        && (e->ascii == 'u' || e->ascii == 'U' || e->ascii == 0x15)) {
+        g_raw = !g_raw;
+        g_hover = NULL;
+        gt_widget_redraw(g);
+        return;
+    }
+    if (rendered() && !(e->type == GT_INPUT_EVENT_KEY_DOWN && (e->ascii == 27 || (e->modifiers & GT_INPUT_MODIFIER_CTRL)))) {
+        if (page_scroll_key(e, g->r.height)) {
+            g_hover = NULL;
+            gt_widget_redraw(g);
+        }
         return;
     }
     uint32_t h = g->r.height;
@@ -552,13 +892,20 @@ static void page_event(gt_widget* g, const gt_input_event_t* e, void* ctx) {
     }
 }
 
-static bool g_dragging_bar;
-
 static void page_press(gt_widget* g, int32_t x, int32_t y, uint8_t buttons, void* ctx) {
-    (void) buttons;
     (void) ctx;
     focus(g);
     g_dragging_bar = x >= (int32_t) g->r.width - VIEW_SCROLLBAR_W;
+    if (rendered()) {
+        if (g_dragging_bar) {
+            if (scrollbar_drag(y, g->r.height)) {
+                gt_widget_redraw(g);
+            }
+        } else if (buttons & 1) {
+            click_at(x, y);
+        }
+        return;
+    }
     if (g_dragging_bar && g_have_page && g_shown.error == LOAD_OK && view_scrollbar_drag(&g_view, y, g->r.height)) {
         gt_widget_redraw(g);
     }
@@ -568,6 +915,12 @@ static void page_drag(gt_widget* g, int32_t x, int32_t y, uint8_t buttons, void*
     (void) x;
     (void) buttons;
     (void) ctx;
+    if (g_dragging_bar && rendered()) {
+        if (scrollbar_drag(y, g->r.height)) {
+            gt_widget_redraw(g);
+        }
+        return;
+    }
     if (g_dragging_bar && g_have_page && g_shown.error == LOAD_OK && view_scrollbar_drag(&g_view, y, g->r.height)) {
         gt_widget_redraw(g);
     }
@@ -587,7 +940,7 @@ static void hex_digest(const uint8_t* data, size_t len, char* out) {
 }
 
 static bool loading(void) {
-    return g_busy || g_pending || g_finished;
+    return g_busy || g_pending || g_finished || g_restyling || g_restyled || g_restyle_wanted;
 }
 
 static void reply_text(uint8_t* reply, uint32_t* reply_len, const char* text) {
@@ -675,6 +1028,57 @@ static void on_message(gt_app* app, const uint8_t* msg, uint32_t len, int sender
         } else {
             page_describe_style(&g_shown_page, out, sizeof(out));
         }
+    } else if (starts_with(text, "layout")) {
+        if (loading()) {
+            text_copy(out, sizeof(out), "busy");
+        } else if (!g_have_page || g_last_stopped) {
+            text_copy(out, sizeof(out), "none");
+        } else {
+            page_describe_layout(&g_shown_page, out, sizeof(out));
+        }
+    } else if (starts_with(text, "render")) {
+        if (loading()) {
+            text_copy(out, sizeof(out), "busy");
+        } else if (!g_have_page || g_last_stopped) {
+            text_copy(out, sizeof(out), "none");
+        } else {
+            if (g_painter == NULL && g_shown_page.have_layout) {
+                g_painter = layout_painter_new(page_fonts());
+            }
+            page_describe_render(&g_shown_page, g_painter, out, sizeof(out));
+        }
+    } else if (starts_with(text, "resize ")) {
+        const char* s = text + 7;
+        uint32_t v[2] = {0, 0};
+        for (int k = 0; k < 2; k++) {
+            while (*s == ' ') {
+                s++;
+            }
+            while (*s >= '0' && *s <= '9' && v[k] < 100000) {
+                v[k] = v[k] * 10 + (uint32_t) (*s++ - '0');
+            }
+        }
+        int32_t bx, by;
+        uint32_t bw, bh;
+        if (gt_window_set_bounds(g_window->id, 40, 40, v[0], v[1]) && gt_window_query(g_window->id, &bx, &by, &bw, &bh)) {
+            gt_app_window_layout(g_window, bw, bh);  // now, so the restyle is already wanted
+            text_copy(out, sizeof(out), "ok");
+        } else {
+            text_copy(out, sizeof(out), "error");
+        }
+    } else if (starts_with(text, "click ")) {
+        const char* s = text + 6;
+        int32_t v[2] = {0, 0};
+        for (int k = 0; k < 2; k++) {
+            while (*s == ' ') {
+                s++;
+            }
+            while (*s >= '0' && *s <= '9' && v[k] < 100000) {
+                v[k] = v[k] * 10 + (*s++ - '0');
+            }
+        }
+        const char* url = loading() ? NULL : click_at(v[0], v[1]);
+        text_copy(out, sizeof(out), url ? url : "none");
     } else if (starts_with(text, "url")) {
         text_copy(out, sizeof(out), g_have_page ? g_shown.url : "");
     } else if (starts_with(text, "stop")) {

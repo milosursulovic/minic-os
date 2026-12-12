@@ -210,6 +210,8 @@ bool window_draw_text_ttf(int id, int32_t x, int32_t y, uint32_t pixel_size, uin
 bool window_query(int id, int32_t* body_x, int32_t* body_y, uint32_t* body_width, uint32_t* body_height);
 // Fills the background, then draws every window bottom-to-top.
 void compositor_redraw(void);
+// Redraws so far, their total and longest TSC cycles (syslat prints them).
+void compositor_stats(uint64_t* count, uint64_t* total_cycles, uint64_t* max_cycles, bool reset);
 // After drawing into window `id`: recomposite now, or once at the end of
 // its current batch.
 void window_content_changed(int id);

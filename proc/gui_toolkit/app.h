@@ -105,6 +105,8 @@ struct gt_app_window {
     gt_widget* focused;  // the text box keys go to
     uint32_t width;
     uint32_t height;
+    uint32_t body_w;   // the body size the widgets are laid out for
+    uint32_t body_h;
     bool was_down;
     bool has_menu;
     gt_menu_bar menu;
@@ -469,6 +471,22 @@ static __attribute__((unused)) void gt_widget_redraw(gt_widget* g) {
     gt_batch_end(g->window->id);
 }
 
+// Lays the widgets out for a body bw x bh and paints the whole window.
+static __attribute__((unused)) void gt_app_window_layout(gt_app_window* w, uint32_t bw, uint32_t bh) {
+    uint32_t top = w->has_menu ? GT_MENU_BAR_HEIGHT : 0;
+    w->body_w = bw;
+    w->body_h = bh;
+    w->menu.r.width = bw;
+    gt_widget_layout(w->root, gt_make_rect(0, (int32_t) top, bw, bh > top ? bh - top : 0));
+    gt_batch_begin(w->id);
+    gt_fill(w->id, gt_make_rect(0, 0, bw, bh), 0xF5F6F8);
+    if (w->has_menu) {
+        gt_menu_bar_draw(&w->menu);
+    }
+    gt_widget_draw(w->root);
+    gt_batch_end(w->id);
+}
+
 static __attribute__((unused)) void gt_app_window_show(gt_app_window* w) {
     int32_t bx;
     int32_t by;
@@ -477,16 +495,8 @@ static __attribute__((unused)) void gt_app_window_show(gt_app_window* w) {
     if (!gt_window_query(w->id, &bx, &by, &bw, &bh)) {
         return;
     }
-    uint32_t top = w->has_menu ? GT_MENU_BAR_HEIGHT : 0;
-    gt_widget_layout(w->root, gt_make_rect(0, (int32_t) top, bw, bh - top));
     w->shown = true;
-    gt_batch_begin(w->id);
-    gt_fill(w->id, gt_make_rect(0, 0, bw, bh), 0xF5F6F8);
-    if (w->has_menu) {
-        gt_menu_bar_draw(&w->menu);
-    }
-    gt_widget_draw(w->root);
-    gt_batch_end(w->id);
+    gt_app_window_layout(w, bw, bh);
     gt_focus_window(w->id);
 }
 
@@ -581,6 +591,11 @@ static __attribute__((unused)) void gt_app_window_poll(gt_app_window* w) {
         w->closed = true;  // closed from its titlebar
         w->used = false;
         return;
+    }
+    if (w->shown && bw != 0 && bh != 0 && (bw != w->body_w || bh != w->body_h)
+        && (!w->has_menu || w->menu.open_menu < 0)) {
+        // Maximized, restored or resized: lay out again for the new body.
+        gt_app_window_layout(w, bw, bh);
     }
     if (w->has_menu) {
         int pick = gt_menu_bar_poll(&w->menu);

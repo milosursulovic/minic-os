@@ -46,6 +46,9 @@ bool clone_address_space_cow(uint64_t parent_pml4_phys, uint64_t child_pml4_phys
 // Unmaps one user page and frees its frame unless something else still
 // owns it (a COW relative, a shared-memory region).
 void release_user_page(uint64_t pml4_phys, uint64_t vaddr);
+// The same for `pages` consecutive pages from base, with one TLB sync per
+// batch of them.
+void release_user_pages(uint64_t pml4_phys, uint64_t base, uint32_t pages);
 void free_address_space(uint64_t pml4_phys);
 // Present 4KB pages in a process's own part of its address space (2GB
 // and up - below that is the shared identity map). COW-shared pages

@@ -227,6 +227,7 @@ void yield(void) {
     fpu_save(prev_task->fpu_state);
     fpu_restore(next_task->fpu_state);
     syslat_switch_out(prev_task);
+    syslat_interrupt_switch();
     switch_context(&prev_task->saved_rsp, next_task->saved_rsp);
     // Resumes here once some other task switches back.
     syslat_switch_in(prev_task);

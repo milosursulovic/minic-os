@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "css/cascade.h"
 #include "html/dom.h"
+#include "layout/layout.h"
 
 #pragma GCC visibility push(hidden)
 
@@ -23,7 +24,7 @@ typedef enum {
 } page_status;
 
 #define PAGE_SHEET_MAX (8u << 20)  // a bigger style sheet is ignored
-#define PAGE_SHEETS_MAX 128        // <link>ed and @imported sheets loaded per page
+#define PAGE_SHEETS_MAX 128        // <link>ed and @imported sheets per page (loaded or from the cache)
 
 typedef struct {
     page_status status;
@@ -38,6 +39,16 @@ typedef struct {
     uint32_t vw, vh;     // the viewport styled for (@media, vw/vh units)
     uint32_t sheets;     // style sheets loaded over the network
     uint64_t style_ticks;
+    // Every sheet fetched for this page, by absolute URL (failures too), so
+    // styling again at another viewport (page_restyle) needs the network
+    // only for sheets no earlier viewport asked for.
+    arena sheet_mem;
+    hbuf sheet_cache;    // page_sheet*
+    // The layout (page_layout): HTML pages only.
+    bool have_layout;    // layout is set up (free it)
+    bool layout_ok;      // false: ran out of memory
+    layout_tree layout;
+    uint64_t layout_ticks;
 } page_dom;
 
 void page_parse(const uint8_t* body, size_t len, page_dom* out);
@@ -46,7 +57,19 @@ void page_parse(const uint8_t* body, size_t len, page_dom* out);
 // page's final URL) - 2xx, and text/css unless a same-origin sheet of a
 // quirks-mode page (the HTML Standard's rule). cancel stops sheet loads.
 void page_style(page_dom* p, const char* url, uint32_t vw, uint32_t vh, volatile bool* cancel);
+// Lays the styled page out for a viewport vw x vh (again, after a
+// resize). The fonts (page_fonts) load on first use.
+void page_layout(page_dom* p, uint32_t vw, uint32_t vh);
+// Styles and lays the page out again for another viewport (@media, vw/vh
+// units, percentages): a new cascade over the same sheets, from the cache.
+void page_restyle(page_dom* p, const char* url, uint32_t vw, uint32_t vh, volatile bool* cancel);
 void page_free(page_dom* p);
+// DejaVu Sans and DejaVu Sans Mono from /ext2/fonts, read once (the first
+// layout, on the network thread; afterwards read-only).
+const layout_fonts* page_fonts(void);
+// Is the response (its header block) HTML: Content-Type text/html or
+// application/xhtml+xml, or none at all?
+bool page_is_html(uint8_t* head, size_t len);
 
 // "<nodes> <quirks> <dump bytes> <SHA-256 of the html5lib-format dump>",
 // the browser port's `dom` answer; tools/html_test/html_host_test prints
@@ -57,5 +80,14 @@ void page_describe(const page_dom* p, char* out, size_t cap);
 // css_dump_styles()>", the port's `style` answer, or "none" / "error
 // memory"; tools/css_test/css_host_test prints the same for the same page.
 void page_describe_style(const page_dom* p, char* out, size_t cap);
+
+// "<vw> <vh> <dump bytes> <SHA-256 of layout_dump()>", the port's
+// `layout` answer, or "none" / "error memory";
+// tools/layout_test/layout_host_test geom prints the same dump.
+void page_describe_layout(const page_dom* p, char* out, size_t cap);
+// "<width> <height> <SHA-256>" of the whole document painted (RGB bytes,
+// row by row), the port's `render` answer; layout_host_test render prints
+// the same.
+void page_describe_render(const page_dom* p, layout_painter* painter, char* out, size_t cap);
 
 #pragma GCC visibility pop

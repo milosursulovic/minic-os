@@ -300,17 +300,52 @@ uint32_t count_private_pages(uint64_t pml4_phys) {
     return pages;
 }
 
-void release_user_page(uint64_t pml4_phys, uint64_t vaddr) {
-    uint64_t paddr = unmap_page_in(pml4_phys, vaddr);
-    if (paddr == 0) {
-        return;
-    }
+static void release_frame(uint64_t paddr) {
     void* frame = (void*) paddr;
     // Same order and reasoning as free_address_space(): cow_should_free()
     // always runs (it drops a COW refcount even when the answer is no).
     bool shared = shared_memory_page_unmapped(frame);
     if (cow_should_free(frame) && !shared) {
         free_frame(frame);
+    }
+}
+
+void release_user_page(uint64_t pml4_phys, uint64_t vaddr) {
+    uint64_t paddr = unmap_page_in(pml4_phys, vaddr);
+    if (paddr != 0) {
+        release_frame(paddr);
+    }
+}
+
+// One TLB sync per RELEASE_BATCH pages instead of one per page (an IPI and
+// a wait for every other CPU in this address space - most of the time a
+// big unmap took). The frames are freed only after the sync: until then
+// another CPU may still reach them through a stale TLB entry.
+#define RELEASE_BATCH 64
+
+void release_user_pages(uint64_t pml4_phys, uint64_t base, uint32_t pages) {
+    uint64_t frames[RELEASE_BATCH];
+    uint32_t p = 0;
+    while (p < pages) {
+        uint32_t n = 0;
+        // Interrupts off: the batch depth is global, and a task switch in
+        // the middle would hold back every other path's syncs.
+        uint64_t flags;
+        __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(flags) : : "memory");
+        smp_tlb_batch_begin();
+        uint32_t end = pages - p < RELEASE_BATCH ? pages : p + RELEASE_BATCH;
+        while (p < end) {
+            uint64_t paddr = unmap_page_in(pml4_phys, base + (uint64_t) p * 4096);
+            if (paddr != 0) {
+                frames[n++] = paddr;
+            }
+            p = p + 1;
+        }
+        smp_tlb_batch_end();
+        __asm__ volatile("push %0\n\tpopfq" : : "r"(flags) : "memory", "cc");
+        for (uint32_t i = 0; i < n; i++) {
+            release_frame(frames[i]);
+        }
     }
 }
 

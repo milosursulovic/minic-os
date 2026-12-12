@@ -4,6 +4,8 @@
 //   browsertest suite        every case of tools/browser_test/server.py,
 //                            served by the host (10.0.2.2) on 8100 (http),
 //                            8443 (https, test PKI) and 8444 (expired cert)
+//   browsertest clicks       just the link clicks on /html/links.html and
+//                            the window resizes on /html/responsive.html
 //   browsertest <url>...     just these
 //
 // For each URL it prints the browser's own `check` line - status,
@@ -12,10 +14,17 @@
 // the `dom` line (node count, quirks mode, size and SHA-256 of the
 // DOM's html5lib-format dump) and the `style` line (viewport, element,
 // distinct-style and rule counts, size and SHA-256 of the computed-style
-// dump, linked and @imported sheets included).
+// dump, linked and @imported sheets included), the `layout` line
+// (viewport, size and SHA-256 of the geometry dump; "none" for anything
+// not HTML) and the `render` line (the whole document painted: size and
+// SHA-256 of its pixels). The suite then clicks links on
+// /html/links.html and prints where each click went, and resizes the
+// window on /html/responsive.html, printing the style, layout and render
+// lines at each size ("resized<N>").
 // tools/browser_test/check.py fetches the same URLs with curl on the host
-// (parses the bodies with tools/html_test/html_host_test and styles them
-// with tools/css_test/css_host_test) and compares the lines.
+// (parses the bodies with tools/html_test/html_host_test, styles them with
+// tools/css_test/css_host_test, lays out and paints them with
+// tools/layout_test/layout_host_test) and compares the lines.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -124,7 +133,86 @@ static void run(const char* url, bool stop_early) {
         send("style", reply, sizeof(reply));
         join(g_line, sizeof(g_line), "browser: ", url, " style=", reply);
         print_line();
+        send("layout", reply, sizeof(reply));
+        join(g_line, sizeof(g_line), "browser: ", url, " layout=", reply);
+        print_line();
+        send("render", reply, sizeof(reply));
+        join(g_line, sizeof(g_line), "browser: ", url, " render=", reply);
+        print_line();
     }
+}
+
+// Clicks at (x, y) in the page area of the page last loaded; prints the
+// URL loaded ("none": no link, not http(s), or a same-page fragment) and,
+// after a load, the URL it ended at.
+static void click(const char* name, const char* xy) {
+    char msg[64];
+    char reply[260];
+    join(msg, sizeof(msg), "click ", xy, NULL, NULL);
+    send(msg, reply, sizeof(reply));
+    join(g_line, sizeof(g_line), "browser: click ", name, " => ", reply);
+    print_line();
+    if (!starts_with(reply, "none")) {
+        wait_done();
+        send("url", reply, sizeof(reply));
+        join(g_line, sizeof(g_line), "browser: click ", name, " final=", reply);
+        print_line();
+    }
+}
+
+static void load_quiet(const char* url) {
+    char msg[300];
+    char reply[64];
+    join(msg, sizeof(msg), "load ", url, NULL, NULL);
+    send(msg, reply, sizeof(reply));
+    wait_done();
+}
+
+// Prints the style, layout and render lines of the page on screen as
+// "browser: <tag> <url> ...".
+static void describe_one(const char* tag, const char* url, const char* what) {
+    char reply[260];
+    send(what, reply, sizeof(reply));
+    join(g_line, sizeof(g_line), "browser: ", tag, " ", url);
+    size_t n = text_len(g_line);
+    join(g_line + n, sizeof(g_line) - n, " ", what, "=", reply);
+    print_line();
+}
+
+static void describe(const char* tag, const char* url) {
+    describe_one(tag, url, "style");
+    describe_one(tag, url, "layout");
+    describe_one(tag, url, "render");
+}
+
+// /html/responsive.html at two more window sizes: styled and laid out
+// again each time (narrow.css only loads once the window is narrow).
+static void resize_suite(void) {
+    const char* page = "http://10.0.2.2:8100/html/responsive.html";
+    char reply[64];
+    load_quiet(page);
+    describe("resized0", page);
+    send("resize 540 420", reply, sizeof(reply));
+    wait_done();
+    describe("resized1", page);
+    send("resize 760 560", reply, sizeof(reply));
+    wait_done();
+    describe("resized2", page);
+}
+
+// /html/links.html: a 100px block link, then one line each (19px at 16px
+// DejaVu Sans) for a relative link, a javascript: one and "#end", which
+// lies past 2000px of filler.
+static void click_suite(void) {
+    const char* page = "http://10.0.2.2:8100/html/links.html";
+    load_quiet(page);
+    click("block", "50 50");
+    load_quiet(page);
+    click("relative", "10 109");
+    load_quiet(page);
+    click("javascript", "10 128");
+    click("fragment", "10 147");
+    click("after-fragment", "50 50");  // scrolled to the end: the filler is under it now
 }
 
 // Paths on the test server (tools/browser_test/server.py).
@@ -136,7 +224,10 @@ static const char suite_http[] =
     "/csspages/cascade.html /csspages/colors.html /csspages/display.html /csspages/hints.html "
     "/csspages/linked.html /csspages/media.html /csspages/nesting.html /csspages/quirks.html "
     "/csspages/selectors.html /csspages/shorthands.html /csspages/structural.html "
-    "/csspages/ua_defaults.html /csspages/units.html /csspages/vars.html /csspages/vars2.html ";
+    "/csspages/ua_defaults.html /csspages/units.html /csspages/vars.html /csspages/vars2.html "
+    // The layout engine's pages (tools/layout_test/pages).
+    "/layoutpages/blocks.html /layoutpages/inline.html /layoutpages/lists.html /layoutpages/tables.html "
+    "/layoutpages/inlineblock.html /layoutpages/quirks.html /layoutpages/document.html /html/links.html ";
 static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http /html/doc.html /csspages/linked.html ";
 
 static void run_list(const char* base, const char* list) {
@@ -181,6 +272,11 @@ __attribute__((section(".text.start"))) void _start(void) {
         run("http://no-such-host.invalid/", false);  // NXDOMAIN
         run("https://10.0.2.2:8444/plain", false);   // expired certificate
         run("ftp://10.0.2.2/", false);               // not ours
+        click_suite();
+        resize_suite();
+    } else if (starts_with(args, "clicks")) {
+        click_suite();
+        resize_suite();
     } else {
         char* p = args;
         while (*p) {

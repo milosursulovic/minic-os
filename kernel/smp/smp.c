@@ -165,9 +165,18 @@ void smp_evict_address_space(uint64_t cr3) {
 
 // --- the big kernel lock (a ticket lock: FIFO, so no CPU starves) ---
 
+static uint64_t spin_rdtsc(void) {
+    uint32_t lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t) hi << 32) | lo;
+}
+
 static void bkl_spin(cpu_state* c) {
     uint32_t ticket = __atomic_fetch_add(&g_bkl_next_ticket, 1, __ATOMIC_ACQ_REL);
     uint32_t spins = 0;
+    // Waiting for the lock is the holder's stretch: an interrupt being
+    // timed (syslat) doesn't count it.
+    uint64_t wait_start = c->isr_start != 0 ? spin_rdtsc() : 0;
     while (__atomic_load_n(&g_bkl_now_serving, __ATOMIC_ACQUIRE) != ticket) {
         // Interrupts are off while spinning, so a TLB-sync IPI can't be
         // taken here - answer it by polling, or the CPU holding the lock
@@ -183,6 +192,9 @@ static void bkl_spin(cpu_state* c) {
             audio_tick();
         }
         cpu_relax();
+    }
+    if (wait_start != 0 && c->isr_start != 0) {
+        c->isr_start = c->isr_start + (spin_rdtsc() - wait_start);
     }
 }
 

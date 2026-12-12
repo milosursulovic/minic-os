@@ -215,6 +215,10 @@ USER_RUNTIME_OBJ := $(BUILD_DIR)/user/proc/runtime/runtime.o
 # The runtime is the one file that must not have its own loops turned
 # into calls to itself.
 $(USER_RUNTIME_OBJ): USER_CFLAGS += -fno-tree-loop-distribute-patterns
+# Layout arithmetic on absurd lengths may overflow (Blink saturates its
+# LayoutUnits): wrapping is defined here and only gives wrong geometry -
+# paint clips everything it touches.
+$(BUILD_DIR)/user/proc/apps/browser/layout/%.o: USER_CFLAGS += -fwrapv
 
 -include $(shell find $(BUILD_DIR)/user -name '*.d' 2>/dev/null)
 
@@ -269,12 +273,14 @@ archive_EXTRA_OBJS := $(INFLATE_LIB_OBJS)
 # The browser (proc/apps/browser/): HTTP/HTTPS through proc/lib/http and
 # proc/lib/tls, gzip/deflate through proc/lib/inflate.
 HTTP_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/http/http.o $(BUILD_DIR)/user/proc/lib/http/url.o
-# proc/apps/browser/html/ (the HTML parser) and css/ (the CSS engine) are
+# proc/apps/browser/html/ (the HTML parser), css/ (the CSS engine) and
+# layout/ (layout and paint, text through proc/lib/ttf) are
 # subdirectories, which the app's own wildcard doesn't reach.
 BROWSER_HTML_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/html/*.c))
 BROWSER_CSS_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/css/*.c))
+BROWSER_LAYOUT_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/layout/*.c))
 browser_EXTRA_OBJS := $(HTTP_LIB_OBJS) $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS) $(INFLATE_LIB_OBJS) $(BROWSER_HTML_OBJS) \
-    $(BROWSER_CSS_OBJS)
+    $(BROWSER_CSS_OBJS) $(BROWSER_LAYOUT_OBJS) $(TTF_LIB_OBJS)
 APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software media_player browser
 
 define APP_RULES
@@ -644,6 +650,24 @@ CSS_PARSING_TESTS_URL := https://github.com/SimonSapin/css-parsing-tests.git
 build/tools/css_host_test: $(CSS_HOST_SRCS) $(wildcard proc/apps/browser/css/*.h) $(wildcard proc/apps/browser/html/*.h)
 	@mkdir -p build/tools
 	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(CSS_HOST_SRCS)
+
+LAYOUT_HOST_SRCS := tools/layout_test/layout_host_test.c $(wildcard proc/apps/browser/layout/*.c) \
+    $(wildcard proc/apps/browser/css/*.c) $(wildcard proc/apps/browser/html/*.c) proc/lib/ttf/ttf.c \
+    kernel/security/hash/sha256.c
+build/tools/layout_host_test: $(LAYOUT_HOST_SRCS) $(wildcard proc/apps/browser/layout/*.h) \
+    $(wildcard proc/apps/browser/css/*.h) $(wildcard proc/apps/browser/html/*.h) proc/lib/ttf/ttf.h
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fwrapv -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(LAYOUT_HOST_SRCS)
+
+# The browser's layout and paint (proc/apps/browser/layout/) on the host:
+# every page in tools/layout_test/pages against Chrome's geometry in
+# tools/layout_test/ref (compare.py; --chrome remakes the refs), then the
+# hostile pages of stress.py (time, peak blocks, the stack - ASan's frames
+# need more than the browser thread's 1MB).
+.PHONY: layouttest-host
+layouttest-host: build/tools/layout_host_test
+	python3 tools/layout_test/compare.py build/tools/layout_host_test tools/layout_test/pages tools/layout_test/ref
+	LAYOUT_STACK_KB=8192 python3 tools/layout_test/stress.py build/tools/layout_host_test build/layout_test/stress
 
 build/css_test/css-parsing-tests/An+B.json:
 	@mkdir -p build/css_test

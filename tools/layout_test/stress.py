@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Hostile inputs for layout and paint, through layout_host_test's stat
+mode (lays out, then paints the first and the last viewport):
+
+  stress.py <layout_host_test> <work dir>     (LAYOUT_STACK_KB: the stack, 1024)
+
+Each case is a generated page; it must finish within its time limit (the
+host tool runs under ASan/UBSan, so the limits are generous) on the stack
+a browser thread has (1MB; give an ASan build more) and keep the number of
+live html_pages_alloc blocks well below the browser's 256 mappings.
+Exits 1 if any case does not.
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+
+MAX_BLOCKS = 64
+
+
+def page(style, body, quirks=False):
+    return ("" if quirks else "<!DOCTYPE html>") + "<html><head><style>" + style + "</style></head><body>" + body
+
+
+def deep(n, tag="div", inner="x"):
+    return "<%s>" % tag * n + inner + "</%s>" % tag * n
+
+
+CASES = [
+    ("deep 100k blocks", page("div { margin: 1px; padding: 1px; border: 1px solid }", deep(100000)), 20),
+    ("deep 100k inlines", page("span { padding: 1px; border: 1px solid }", deep(100000, "span")), 20),
+    ("deep 2k inline-blocks (intrinsic widths at every level)",
+     page("span { display: inline-block; padding: 1px }", deep(2000, "span", "a b c")), 20),
+    ("deep 500 auto tables", page("", "<table><tr><td>" * 500 + "x" + "</td></tr></table>" * 500), 20),
+    ("deep 500 lists", page("", "<ol><li>" * 500 + "x" + "</li></ol>" * 500), 20),
+    ("100k paragraphs", page("", "<p>some words in a paragraph</p>" * 100000), 30),
+    ("100k list items", page("", "<ol>" + "<li>item</li>" * 100000 + "</ol>"), 30),
+    ("50k inline-blocks", page("b { display: inline-block; width: 7px }", "<b>x</b> " * 50000), 30),
+    ("one 1MB word", page("", "<p>" + "x" * 1000000 + "</p>"), 30),
+    ("one 1MB word, overflow-wrap anywhere",
+     page("p { overflow-wrap: anywhere }", "<p>" + "x" * 1000000 + "</p>"), 30),
+    ("200k words in one paragraph", page("", "<p>" + "word " * 200000 + "</p>"), 30),
+    ("pre with 100k lines", page("", "<pre>" + "line\n" * 100000 + "</pre>"), 30),
+    ("10k cells in one row", page("td { border: 1px solid }", "<table><tr>" + "<td>c</td>" * 10000 + "</tr></table>"), 30),
+    ("20k rows", page("", "<table>" + "<tr><td>a</td><td>b</td></tr>" * 20000 + "</table>"), 30),
+    ("colspan 1000 x rowspan 65534",
+     page("", "<table><tr><td colspan=1000 rowspan=65534>x</td><td>y</td></tr>" + "<tr><td>z</td></tr>" * 100
+          + "</table>"), 20),
+    ("200 tables of 200 spanning cells",
+     page("table { border-collapse: collapse } td { border: 3px double }",
+          ("<table>" + "".join("<tr><td colspan=%d>x</td><td>y</td></tr>" % (k % 13 + 1) for k in range(200))
+           + "</table>") * 200), 30),
+    ("huge lengths",
+     page("p { width: 1e9px; margin: -1e9px 1e9px; padding: 1e9px; border: 1e9px solid; font-size: 100000px; "
+          "letter-spacing: 1e9px; word-spacing: -1e9px; line-height: 1e9 } div { height: 1e9px; width: -5px }",
+          "<p>a b c</p><div>x</div>" * 100), 20),
+    ("huge dotted borders and bullets",
+     page("div { border: 1px dotted; width: 3e7px; height: 3e7px } li { font-size: 3000px } "
+          "ul { list-style: circle inside }", "<div></div><ul><li>a</li></ul><ol><li>b</li></ol>" * 20), 20),
+    ("huge font sizes", page("", "".join("<p style='font-size:%dpx'>Ag</p>" % (k * 997 % 4000) for k in range(2000))), 30),
+    ("every glyph of the BMP", page("", "<p>" + "".join(chr(c) + " " for c in range(0x20, 0x10000)
+                                                        if not 0xD800 <= c < 0xE000) + "</p>"), 60),
+]
+
+
+def main():
+    tool, work = sys.argv[1:3]
+    os.makedirs(work, exist_ok=True)
+    failed = False
+    for name, html, limit in CASES:
+        path = os.path.join(work, re.sub(r"[^a-z0-9]+", "_", name.lower())[:40] + ".html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(html)
+        t = time.time()
+        stack_kb = int(os.environ.get("LAYOUT_STACK_KB", "1024"))
+        r = subprocess.run(["bash", "-c", 'ulimit -s %d && exec "$0" "$@"' % stack_kb, tool, "stat", path, "800", "600"],
+                           capture_output=True, text=True)
+        secs = time.time() - t
+        out = r.stdout.strip()
+        problems = []
+        if r.returncode != 0:
+            problems.append("exit %d: %s" % (r.returncode, r.stderr.strip()[-400:]))
+        else:
+            if secs > limit:
+                problems.append("%.1fs > %ds" % (secs, limit))
+            blocks = int(re.search(r"peak-blocks (\d+)", out).group(1))
+            if blocks > MAX_BLOCKS:
+                problems.append("%d blocks live > %d" % (blocks, MAX_BLOCKS))
+        print("%-4s %-60s %5.1fs  %s" % ("FAIL" if problems else "ok", name, secs, out))
+        for p in problems:
+            print("     " + p)
+        failed = failed or bool(problems)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

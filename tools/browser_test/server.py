@@ -29,6 +29,7 @@ BIG = b" ".join(rng.choice(WORDS) for _ in range(500000))[: 3 * 1024 * 1024]
 PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages")
 # The CSS engine's test pages (and their sheets, under css/), served as is.
 CSS_PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "css_test", "pages")
+LAYOUT_PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "layout_test", "pages")
 
 
 def generated_page():
@@ -120,8 +121,9 @@ def respond(path, host, https, conn):
             return chunked(b"200 OK", gzip.compress(generated_page(), mtime=0), 4093,
                            extra=[(b"Content-Encoding", b"gzip"), (b"Content-Type", b"text/html; charset=utf-8")])
         if "/" not in name and os.path.isfile(os.path.join(PAGES, name)):
+            ctype = b"text/css" if name.endswith(".css") else b"text/html; charset=utf-8"
             with open(os.path.join(PAGES, name), "rb") as f:
-                return fixed(b"200 OK", f.read(), b"text/html; charset=utf-8")
+                return fixed(b"200 OK", f.read(), ctype)
     if path.startswith("/csspages/"):
         parts = path[len("/csspages/"):].split("/")
         name = os.path.join(CSS_PAGES, *parts)
@@ -129,6 +131,11 @@ def respond(path, host, https, conn):
             ctype = b"text/css" if name.endswith(".css") else b"text/html; charset=utf-8"
             with open(name, "rb") as f:
                 return fixed(b"200 OK", f.read(), ctype)
+    if path.startswith("/layoutpages/"):
+        name = path[len("/layoutpages/"):]
+        if "/" not in name and name.endswith(".html") and os.path.isfile(os.path.join(LAYOUT_PAGES, name)):
+            with open(os.path.join(LAYOUT_PAGES, name), "rb") as f:
+                return fixed(b"200 OK", f.read(), b"text/html; charset=utf-8")
     if path == "/to-http" and https:
         name = host.split(b":")[0]
         return fixed(b"302 Found", b"", extra=[(b"Location", b"http://" + name + b":8100/plain")])

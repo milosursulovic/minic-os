@@ -16,6 +16,7 @@ bool ata_write_sector(uint32_t lba, uint8_t* buffer);
 // ports, just the drive-select bit. 2/3 = master/slave on the secondary
 // channel (0x170) - the ext2 volume's drive.
 bool ata_read_sector_drive(uint8_t drive, uint32_t lba, uint8_t* buffer);
+bool ata_read_sectors_drive(uint8_t drive, uint32_t lba, uint32_t count, uint8_t* buffer);
 bool ata_write_sector_drive(uint8_t drive, uint32_t lba, uint8_t* buffer);
 // FLUSH CACHE: everything written so far reaches the medium.
 bool ata_flush_drive(uint8_t drive);

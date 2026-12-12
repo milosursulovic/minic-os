@@ -131,6 +131,24 @@ void cmd_objs(void) {
         serial_print(" data_index=0x");
         print_hex((uint64_t) g_objects[0].data_index);
     }
+    // Handles in use per live process (of HANDLES_PER_PROCESS each) - a
+    // count that keeps growing with use is a handle leak.
+    for (int p = 0; p < MAX_PROCESSES; p++) {
+        if (!g_processes[p].used) {
+            continue;
+        }
+        int used = 0;
+        for (int h = 0; h < HANDLES_PER_PROCESS; h++) {
+            used += g_handle_tables[p][h].used ? 1 : 0;
+        }
+        vga_print("\nhandles: ");
+        serial_print("\nhandles: ");
+        vga_print(g_processes[p].name);
+        serial_print(g_processes[p].name);
+        vga_print("=");
+        serial_print("=");
+        print_decimal((uint64_t) used);
+    }
 }
 
 // Faza I point 14, item 17: spawn_process_from_path() now refuses

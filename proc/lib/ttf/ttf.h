@@ -76,6 +76,11 @@ uint16_t ttf_advance_width(const ttf_font* font, uint32_t glyph);  // font units
 // (space) gives 0x0. False if the outline is malformed or too complex.
 bool ttf_outline_glyph(const ttf_font* font, uint32_t glyph, uint32_t pixel_size, ttf_workspace* ws,
                        ttf_bitmap* out);
+// The same at a size in 1/64 pixels per em, moved right by x_offset64/64
+// of a pixel (subpixel glyph positions); ttf_outline_glyph(size) is
+// ttf_outline_glyph_fx(size << 6, 0).
+bool ttf_outline_glyph_fx(const ttf_font* font, uint32_t glyph, uint32_t size64, int32_t x_offset64, ttf_workspace* ws,
+                          ttf_bitmap* out);
 // int32_t cells of accumulator ttf_rasterize() needs for that box.
 uint32_t ttf_accumulator_cells(const ttf_bitmap* box);
 // Step 2: coverage (box->width * box->height bytes) from ws's outline.

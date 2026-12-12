@@ -43,6 +43,8 @@ typedef struct {
     uint64_t timer_ticks;  // LAPIC timer interrupts taken (APs)
     volatile bool halted;  // inside cpu_idle_halt()'s hlt right now
     uint64_t idle_ticks;   // timer ticks that found this CPU halted
+    uint64_t isr_start;    // TSC when the interrupt being handled began, 0 = none (syslat)
+    uint64_t isr_vector;
     uint32_t tss[26];      // this CPU's 104-byte TSS (APs; CPU 0 uses boot.s's)
 } cpu_state;
 

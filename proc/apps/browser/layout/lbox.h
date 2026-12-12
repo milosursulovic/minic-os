@@ -1,0 +1,206 @@
+#pragma once
+// Layout internals shared by build.c, block.c, inline.c, table.c and
+// layout.c: the box tree, fonts, and the layout context.
+
+#include "layout.h"
+#include "../css/props.h"
+
+#pragma GCC visibility push(hidden)
+
+// Boxes deeper than this are not built (their content is not shown):
+// layout recurses once per nesting level and the browser's threads have
+// 1MB stacks. Chrome's HTML parser stops nesting at 512 too.
+#define LAYOUT_MAX_DEPTH 512
+
+#define LU_NONE INT32_MIN
+
+enum {
+    LB_BLOCK,     // a block container (block-level, or inline-level with LBF_INLINE_LEVEL: inline-block)
+    LB_INLINE,    // an inline box
+    LB_TEXT,      // a run of text (one DOM text node)
+    LB_BR,        // a forced line break
+    LB_REPLACED,  // a replaced element (img, canvas, svg...): a box of its own size
+    LB_TABLE,     // a table wrapper (block-level, or inline-level: inline-table)
+    LB_TGROUP,    // a row group
+    LB_TROW,
+    LB_TCELL,     // a table cell (a block container)
+    LB_TCAPTION,  // a table caption (a block container)
+    LB_MARKER,    // an inside list marker (inline-level, in the item's first line)
+};
+
+#define LBF_ANON 1               // anonymous: no node; inherits st, has no margins/borders/padding/background
+#define LBF_INLINE_LEVEL 2       // LB_BLOCK/LB_TABLE/LB_REPLACED placed in a line
+#define LBF_BFC 4                // establishes a block formatting context (margins don't collapse through)
+#define LBF_LIST_ITEM 8          // display: list-item (has a marker)
+#define LBF_INLINE_CHILDREN 16   // a block container whose children are all inline-level: lines
+#define LBF_INTRINSIC 32         // min_w / max_w are valid
+#define LBF_COLLAPSE_THROUGH 64  // a block whose top and bottom margins collapse together (empty)
+#define LBF_HAS_LINES 128        // LBF_INLINE_CHILDREN: at least one non-empty line
+#define LBF_ROOT 256             // the root element's box
+#define LBF_CLIP 512             // overflow other than visible: children are clipped when painted
+
+typedef struct {
+    lu pos;  // the largest positive margin
+    lu neg;  // the most negative margin
+} lstrut;
+
+struct lbox {
+    uint8_t kind;
+    uint8_t face;  // LF_*: the font of this box's text
+    uint16_t flags;
+    dom_node* node;        // NULL when anonymous
+    const css_style* st;   // anonymous boxes: the parent's
+    lbox* parent;
+    lbox* first;
+    lbox* last;
+    lbox* next;
+    char* text;            // LB_TEXT: after white-space processing and text-transform
+    uint32_t len;
+    // The border box; relative to the parent's border box until layout ends,
+    // then document coordinates.
+    lu x, y, w, h;
+    lu m[4], b[4], p[4];   // used margins, border widths, paddings: top, right, bottom, left
+    lu base_first;         // first / last line baseline below the border-box top, LU_NONE
+    lu base_last;
+    lstrut mt, mb;         // the margins collapsing through the top / bottom border edges
+    lu min_w, max_w;       // min-/max-content border-box widths (LBF_INTRINSIC)
+    lfrag* frags;          // LBF_INLINE_CHILDREN: the line fragments, in order
+    lfrag* frags_last;
+    uint32_t col, row, span, rspan;  // table cells
+    int32_t ordinal;       // list items: the marker's number
+};
+
+// One piece of inline content on one line.
+#define LFRAG_START 1  // an inline box's fragment holding its start edge
+#define LFRAG_END 2    // ... its end edge
+struct lfrag {
+    lbox* box;      // LB_TEXT, LB_INLINE, LB_BR, or an atomic inline
+    lu x, y, w, h;  // text: the text's box (ascent + descent); inline: border box; relative to the block's border box
+    lu baseline;    // the baseline's y, same coordinates
+    uint32_t start; // LB_TEXT: the bytes [start, start + len) of box->text
+    uint32_t len;
+    uint8_t edges;
+    lu expand;      // justified text: extra space per U+0020, in 1/65536 px
+    lfrag* next;
+};
+
+// A font at a size, measured the way Blink does it: advances in 1/65536 px
+// (HarfBuzz's 16.16 positions), ascent and descent rounded to whole pixels.
+typedef struct {
+    const layout_fonts* fonts;
+    uint8_t face;
+    float size;        // the size the font is used at (Blink keys fonts by size in 1/100 px)
+    float scale;       // size / units per em
+    lu ascent, descent;
+    lu line_spacing;   // ascent + descent + line gap: line-height normal
+    lu x_height;
+    int64_t letter_spacing;  // per character, 1/65536 px
+    int64_t word_spacing;    // per U+0020
+} lfont;
+
+void lfont_get(const layout_fonts* fonts, const lbox* b, lfont* out);
+// The advance of code point cp in 1/65536 px (letter-spacing included;
+// word-spacing too for U+0020); falls back to the other face for a code
+// point this one lacks.
+int64_t lfont_advance(const lfont* f, uint32_t cp);
+// The glyph for cp and the face it comes from (the same fallback as
+// lfont_advance).
+uint32_t lfont_glyph(const lfont* f, uint32_t cp, uint8_t* face);
+// The used line-height of box b in its font.
+lu lfont_line_height(const lfont* f, const css_style* st);
+uint32_t lfont_utf8(const char* s, uint32_t len, uint32_t* i);  // decodes at *i, advances it
+
+typedef struct {
+    layout_tree* t;
+    dom_document* doc;
+    bool oom;
+    hbuf items;    // inline.c: a stack of item arrays (nested formatting contexts above)
+    hbuf lines;    // inline.c: the same for lines
+    void* open;    // inline.c: the inline boxes open on a line (one line at a time)
+    lu icb_h;      // the viewport's height
+} lctx;
+
+lbox* lbox_new(lctx* l, uint8_t kind, dom_node* node, const css_style* st);
+void* lctx_alloc(lctx* l, uint64_t size);
+bool lbuild(lctx* l, dom_document* doc);  // l->t->root
+
+// Lengths. A percentage of basis (-1: indefinite, percentages give 0 and
+// *pct_unresolved is set when given).
+lu llen(const css_value* v, const css_style* st, lu basis, bool* is_auto);
+bool lis_auto(const css_value* v);
+// Margins, borders and paddings of b against a containing block cb_w wide
+// (auto margins: 0 and flagged in auto_ml / auto_mr).
+void ledges(lbox* b, lu cb_w, bool* auto_ml, bool* auto_mr);
+
+// block.c
+void lblock_width(lctx* l, lbox* b, lu cb_w);       // a block-level box in normal flow
+void lblock_content(lctx* l, lbox* b, lu cb_h);     // lays out b's content for its width b->w; sets h
+void llayout_atomic(lctx* l, lbox* b, lu cb_w, lu cb_h);  // an inline-level box: width, content, baseline
+void lintrinsic(lctx* l, lbox* b);                  // b->min_w / max_w (border box)
+// The margin-box contribution of b to its parent's min/max-content width.
+void lcontribution(lctx* l, lbox* b, lu* min, lu* max);
+lu lspec_height(const lbox* b, lu cb_h);            // the border-box height b's style gives, or LU_NONE
+lu lclamp_height(const lbox* b, lu h, lu cb_h);     // min-/max-height applied to a border-box height
+
+// inline.c
+lu linline_layout(lctx* l, lbox* b, lu width);      // the lines of b in a content box `width` wide; returns their height
+void linline_intrinsic(lctx* l, lbox* b, lu* min, lu* max);
+void lcollapse_white_space(lctx* l, lbox* b);       // b: an LBF_INLINE_CHILDREN block
+
+// list.c
+// The marker of list item li: K_DISC / K_CIRCLE / K_SQUARE (a symbol),
+// K_NONE, or K_INVALID with its text in out.
+uint16_t lmarker_text(const lbox* li, char* out, uint32_t cap, uint32_t* len);
+lu lmarker_symbol_width(const lfont* f);
+void lmarker_bullet(const lfont* f, lu* dx, lu* dy, lu* size);  // the bullet in a symbol marker's box
+lu lmarker_outside_offset(const lfont* f, lu width, bool symbol);  // an outside marker's x from the content edge
+void lmarker_layout(lctx* l, lbox* m);
+
+// table.c
+void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, bool inline_level);
+void ltable_intrinsic(lctx* l, lbox* t);
+
+static inline lstrut lstrut_of(lu m) {
+    lstrut s = {m > 0 ? m : 0, m < 0 ? m : 0};
+    return s;
+}
+static inline lstrut lstrut_merge(lstrut a, lstrut b) {
+    lstrut s = {a.pos > b.pos ? a.pos : b.pos, a.neg < b.neg ? a.neg : b.neg};
+    return s;
+}
+static inline lu lstrut_sum(lstrut s) {
+    return s.pos + s.neg;
+}
+static inline lu lmax(lu a, lu b) {
+    return a > b ? a : b;
+}
+static inline lu lmin(lu a, lu b) {
+    return a < b ? a : b;
+}
+// Blink's LayoutUnit(float): truncation toward zero.
+static inline lu lu_from_px(float px) {
+    float v = px * 64.0f;
+    if (v > 2.0e9f) {
+        return 2000000000;
+    }
+    if (v < -2.0e9f) {
+        return -2000000000;
+    }
+    return (lu) v;
+}
+// 1/65536 px to a LayoutUnit, rounding up (Blink's LayoutUnit::FromFloatCeil
+// of a text width).
+static inline lu lu_from_hu_ceil(int64_t hu) {
+    return (lu) ((hu + 1023) >> 10);
+}
+static inline bool lblock_level(const lbox* b) {
+    return !(b->flags & LBF_INLINE_LEVEL) && (b->kind == LB_BLOCK || b->kind == LB_TABLE || b->kind == LB_REPLACED);
+}
+static inline bool latomic(const lbox* b) {
+    return (b->flags & LBF_INLINE_LEVEL) != 0;
+}
+static inline uint16_t lkw(const lbox* b, int p) {
+    return b->st->v[p].type == CV_KW ? b->st->v[p].kw : 0;
+}
+
+#pragma GCC visibility pop

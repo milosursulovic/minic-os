@@ -48,6 +48,14 @@ bool vfs_mount_at(const char* prefix, uint32_t backend, const char* backend_root
 // this older raw path too. A path with no owner/mode set yet (or on a
 // non-MiniFS mount) is unaffected - no restriction to check.
 int vfs_read(const char* path, uint8_t* buf, uint32_t max_len, uint8_t caller_uid);
+// A piece of a file: up to len bytes (at most VFS_READ_AT_MAX - a read
+// runs with interrupts off) from offset; the count, 0 past the end, -1 on
+// error or a backend without it (only ext2, which has files too big to
+// read in one go, so far). Syscall 4 reads through it in pieces.
+#define VFS_READ_AT_MAX (64u * 1024u)
+// Whether path's backend has vfs_read_at.
+bool vfs_has_read_at(const char* path);
+int vfs_read_at(const char* path, uint64_t offset, uint8_t* buf, uint32_t len);
 // The whole file in a new kalloc'd buffer sized to it (kfree it), with
 // its length in *len_out. NULL if it can't be read, is a directory, or
 // is bigger than max_len. Same caller_uid check as vfs_read.

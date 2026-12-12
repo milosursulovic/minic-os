@@ -82,6 +82,8 @@ struct dom_node {
     // first, from the last, of its type from the first, of its type from
     // the last - for :nth-*(); set by css_index_siblings().
     uint32_t sib[4];
+    // Element, text: its layout box (layout/), NULL if it has none.
+    void* box;
 };
 
 typedef struct {

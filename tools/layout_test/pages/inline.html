@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html><head><title>inline</title>
+<style>
+body { margin: 8px; width: 500px; }
+p { margin: 6px 0; }
+.box { padding: 2px 4px; border: 1px solid; margin: 0 3px; }
+.big { font-size: 24px; }
+.small { font-size: 11px; }
+.lh1 { line-height: 1.5; }
+.lh2 { line-height: 30px; }
+.lh3 { line-height: 150%; }
+.lh4 { line-height: 1; }
+.narrow { width: 120px; }
+</style></head>
+<body>
+<p>The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump!</p>
+<p>Text with <b>bold</b>, <i>italic</i>, <span class="box">a padded box</span> and <span class="box">another padded box that wraps across the end of the line maybe</span> done.</p>
+<p>Mixed <span class="big">big text</span> and <span class="small">small text</span> on one line, wrapping onto a second line of text.</p>
+<p class="lh1">Line height one and a half. Line height one and a half. Line height one and a half. Line height one and a half.</p>
+<p class="lh2">Line height thirty pixels, wrapping around to show more than one line box in this paragraph.</p>
+<p class="lh3">Line height 150 percent: <span class="big">big</span> inside.</p>
+<p class="lh4">Line height one, <span class="big">big</span> inside.</p>
+<p>Sub<sub>script</sub> and super<sup>script</sup> and <span style="vertical-align:middle">middle</span> and <span style="vertical-align:5px">raised</span> and <span style="vertical-align:-20%">lowered</span>.</p>
+<p>Top <span style="vertical-align:top;font-size:30px">T</span> bottom <span style="vertical-align:bottom;font-size:30px">B</span> text-top <span style="vertical-align:text-top">tt</span> text-bottom <span style="vertical-align:text-bottom">tb</span>.</p>
+<p style="text-align:center">Centered text that is long enough to wrap onto a second line, so both lines get centered.</p>
+<p style="text-align:right">Right aligned text that is long enough to wrap onto a second line in this paragraph.</p>
+<p style="text-align:justify">Justified text that is long enough to wrap onto several lines, the last line stays at the start. Justified text that is long enough to wrap.</p>
+<p style="text-indent:40px">Indented first line of a paragraph that wraps onto a second line which is not indented at all.</p>
+<p style="text-indent:-20px;padding-left:20px">Hanging indent paragraph that wraps onto a second line which starts further in.</p>
+<pre>pre  formatted   text
+second line	tab
+    indented</pre>
+<p style="white-space:nowrap">No wrap: this line does not wrap even though it is far longer than the width of the body element here.</p>
+<p style="white-space:pre-wrap">pre-wrap   keeps   spaces   and wraps the line when it is too long for the box it is in.
+And newlines.</p>
+<p style="white-space:pre-line">pre-line    collapses    spaces
+but keeps newlines.</p>
+<p>Line one<br>line two<br><br>line four after an empty one</p>
+<p class="narrow">Averyveryverylongwordthatcannotbreak and then more words.</p>
+<p class="narrow" style="overflow-wrap:break-word">Averyveryverylongwordthatcannotbreak with break-word.</p>
+<p class="narrow" style="word-break:break-all">Break all breaks between any letters here.</p>
+<p class="narrow">well-known hyphen-separated self-explanatory words 10-20</p>
+<p style="letter-spacing:2px">Letter spacing two pixels.</p>
+<p style="word-spacing:10px">Word spacing ten pixels between words.</p>
+<p style="text-transform:uppercase">uppercase text</p>
+<p style="text-transform:capitalize">capitalize every word here</p>
+<p>Ćirilica: Ђурђевдан је празник. Latinica: Đurđevdan, šćž.</p>
+<p><span>nested <span>deeper <span class="box">boxed</span> back</span> out</span></p>
+<p><a href="#">a link</a> <code>code</code> <kbd>kbd</kbd> <tt>tt</tt> <small>small</small> <big>big</big></p>
+<p><span></span></p>
+<p><span class="box"></span></p>
+<p>   leading and trailing spaces   </p>
+<div>first<div>block in middle</div>last</div>
+<div style="font-size:0">zero font</div>
+</body></html>

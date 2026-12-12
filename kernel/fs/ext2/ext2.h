@@ -31,6 +31,8 @@ bool ext2_mounted(void);
 bool ext2_writable(void);
 
 int ext2_read_file(const char* path, uint8_t* out_buffer, uint32_t max_len);
+// Up to len bytes from offset: the count (0 past the end), -1 on error.
+int ext2_read_at(const char* path, uint64_t offset, uint8_t* out_buffer, uint32_t len);
 // Creates or replaces a regular file's contents.
 bool ext2_write_file(const char* path, const uint8_t* data, uint32_t len);
 // Regular files, or empty directories.

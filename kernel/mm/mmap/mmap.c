@@ -152,11 +152,11 @@ uint64_t mem_map(int process_index, uint64_t length, uint64_t prot) {
         if (frame == NULL) {
             break;
         }
-        uint32_t b = 0;
-        while (b < 4096) {
-            frame[b] = 0;
-            b = b + 1;
-        }
+        // rep stosq: the kernel builds at -O0, where a byte loop made
+        // zeroing most of what a big mem_map cost.
+        uint64_t words = 512;
+        uint8_t* dst = frame;
+        __asm__ volatile("rep stosq" : "+D"(dst), "+c"(words) : "a"((uint64_t) 0) : "memory");
         if (!map_page_in(cr3, base + (uint64_t) mapped * 4096, (uint64_t) frame, flags)) {
             free_frame(frame);
             break;
@@ -164,10 +164,7 @@ uint64_t mem_map(int process_index, uint64_t length, uint64_t prot) {
         mapped = mapped + 1;
     }
     if (mapped < pages) {
-        while (mapped > 0) {
-            mapped = mapped - 1;
-            release_user_page(cr3, base + (uint64_t) mapped * 4096);
-        }
+        release_user_pages(cr3, base, mapped);
         region->used = false;
         return 0;
     }
@@ -188,12 +185,7 @@ bool mem_unmap(int process_index, uint64_t base, uint64_t length) {
     region->used = false;  // claimed: a concurrent unmap of the same region now fails
     restore_interrupts(saved_flags);
 
-    uint64_t cr3 = g_processes[process_index].cr3;
-    uint32_t p = 0;
-    while (p < pages) {
-        release_user_page(cr3, base + (uint64_t) p * 4096);
-        p = p + 1;
-    }
+    release_user_pages(g_processes[process_index].cr3, base, pages);
     return true;
 }
 

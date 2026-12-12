@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html><head><title>blocks</title>
+<style>
+body { margin: 10px; }
+.a { margin: 20px 0; background: #eef; }
+.b { margin-top: 30px; margin-bottom: -5px; }
+.c { padding: 4px 6px; border: 3px solid #333; margin: 7px; }
+.w1 { width: 300px; }
+.w2 { width: 50%; margin-left: auto; margin-right: auto; }
+.w3 { width: 200px; margin-left: auto; }
+.w4 { width: 60%; padding: 0 10%; box-sizing: border-box; }
+.w5 { max-width: 150px; min-width: 50px; }
+.w6 { width: 20px; min-width: 100px; }
+.h1 { height: 40px; }
+.h2 { height: 50px; padding: 5px; box-sizing: border-box; }
+.h3 { min-height: 30px; }
+.h4 { max-height: 10px; }
+.bfc { overflow: hidden; }
+.e1 { margin: 12px 0 8px; }
+.neg { margin-top: -10px; }
+</style></head>
+<body>
+<div class="a"><div class="b">collapse through a</div></div>
+<div class="a">second <div class="b">inner</div></div>
+<div class="e1"></div><div class="e1"></div>
+<p>paragraph after empties</p>
+<div class="c">padded and bordered</div>
+<div class="c"><div class="c">nested</div></div>
+<div class="w1 c">fixed width 300</div>
+<div class="w2">centered half</div>
+<div class="w3">right with auto margin</div>
+<div class="w4">border-box sixty percent with padding</div>
+<div class="w5">max-width limited block with some text in it</div>
+<div class="w6">min wins</div>
+<div class="h1 c">h 40</div>
+<div class="h2 c">h 50 border-box</div>
+<div class="h3">min-height</div>
+<div class="h4">max height ten pixels with text</div>
+<div class="bfc a"><div class="b">margins stay inside a BFC</div></div>
+<div class="a"><div class="neg">negative</div></div>
+<div style="margin-bottom:20px"><div style="margin-bottom:30px">bottom collapse</div></div>
+<div style="padding-top:1px"><div style="margin-top:15px">padding stops collapse</div></div>
+<div style="border-bottom:2px solid red"><div style="margin-bottom:15px">border stops bottom collapse</div></div>
+<div style="height:100px"><div style="height:50%">half of 100</div><div style="height:25%;border:1px solid">quarter</div></div>
+<div><div style="height:50%">percent of auto: auto</div></div>
+<hr>
+<div style="margin:5px 0"><div style="margin:-3px 0">mixed signs</div></div>
+<div style="margin:-8px 0"><div style="margin:-12px 0">both negative</div></div>
+<div style="margin:2em 1em; font-size:20px">em margins</div>
+<div style="width:calc(50% + 20px)">calc width</div>
+<div style="padding:5%">percent padding</div>
+</body></html>

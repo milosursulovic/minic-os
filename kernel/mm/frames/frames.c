@@ -71,10 +71,37 @@ static bool frame_test(uint32_t frame) {
     return (g_frame_bitmap[byte_index] & mask) != 0;
 }
 
+// No frame below this index is free: searches start here instead of at
+// frame 0, which (one bit and one call at a time, the kernel is -O0) made
+// every allocation cost a scan over all the memory in use - most of what a
+// big mem_map took. Lowered by every free.
+static uint32_t g_first_free;
+
 static void frame_clear(uint32_t frame) {
     uint32_t byte_index = frame / 8;
     uint8_t mask = (uint8_t) (1 << (frame % 8));
     g_frame_bitmap[byte_index] = g_frame_bitmap[byte_index] & (uint8_t) (~mask);
+    if (frame < g_first_free) {
+        g_first_free = frame;
+    }
+}
+
+// The first free frame at or after g_first_free (g_total_frames if none),
+// skipping whole bytes of the bitmap that are all in use.
+static uint32_t first_free_from_hint(void) {
+    uint32_t i = g_first_free;
+    while (i < g_total_frames) {
+        if ((i % 8) == 0 && g_frame_bitmap[i / 8] == 0xFF) {
+            i = i + 8;
+            continue;
+        }
+        if (!frame_test(i)) {
+            break;
+        }
+        i = i + 1;
+    }
+    g_first_free = i;
+    return i;
 }
 
 // Real range-clamp-then-clear logic shared by both multiboot1's and
@@ -157,16 +184,12 @@ void frames_init(void) {
 
 void* alloc_frame(void) {
     uint64_t saved_flags = disable_interrupts();
-    uint32_t i = 0;
-    while (i < g_total_frames) {
-        if (!frame_test(i)) {
-            frame_set(i);
-            g_free_frame_count = g_free_frame_count - 1;
-            uint64_t addr = (uint64_t) i * 4096;
-            restore_interrupts(saved_flags);
-            return (void*) addr;
-        }
-        i = i + 1;
+    uint32_t i = first_free_from_hint();
+    if (i < g_total_frames) {
+        frame_set(i);
+        g_free_frame_count = g_free_frame_count - 1;
+        restore_interrupts(saved_flags);
+        return (void*) ((uint64_t) i * 4096);
     }
     restore_interrupts(saved_flags);
     return NULL;
@@ -180,7 +203,7 @@ void* alloc_frames_contiguous(uint32_t count) {
     }
     uint64_t saved_flags = disable_interrupts();
     uint32_t run = 0;
-    uint32_t i = 0;
+    uint32_t i = first_free_from_hint();
     while (i < g_total_frames) {
         if (frame_test(i)) {
             run = 0;

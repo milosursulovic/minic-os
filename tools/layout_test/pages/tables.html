@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html><head><title>tables</title>
+<style>
+table { margin: 10px 0; }
+.b td, .b th { border: 1px solid #444; }
+.c { border-collapse: collapse; }
+.c td { border: 2px solid black; padding: 3px; }
+</style></head>
+<body>
+<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>
+<table class="b" border="1"><tr><th>Name</th><th>Value</th></tr><tr><td>alpha</td><td>1</td></tr><tr><td>beta gamma delta</td><td>22</td></tr></table>
+<table class="b" cellspacing="0" cellpadding="5"><tr><td colspan="2">spans two</td><td>c</td></tr><tr><td>a</td><td>b</td><td rowspan="2">rows</td></tr><tr><td>x</td><td>y</td></tr></table>
+<table class="b" style="width:400px"><tr><td>wide table</td><td>second column with more text</td></tr></table>
+<table class="b" style="width:100%"><tr><td>full</td><td>width</td></tr></table>
+<table class="b"><tr><td style="width:200px">fixed 200</td><td>auto</td></tr></table>
+<table class="c"><tr><td>collapsed</td><td>borders</td></tr><tr><td>three</td><td>four</td></tr></table>
+<table class="b" style="border-spacing:10px 4px"><tr><td>spacing</td><td>ten by four</td></tr></table>
+<table class="b"><caption>A caption</caption><tr><td>with caption</td></tr></table>
+<table class="b"><thead><tr><th>head</th></tr></thead><tfoot><tr><td>foot</td></tr></tfoot><tbody><tr><td>body</td></tr></tbody></table>
+<table class="b"><tr><td style="height:60px;vertical-align:top">top</td><td style="vertical-align:middle">middle</td><td style="vertical-align:bottom">bottom</td><td>baseline</td><td><span style="font-size:30px">Big</span></td></tr></table>
+<table class="b" style="width:300px"><tr><td>The quick brown fox jumps over the lazy dog many times over</td><td>short</td></tr></table>
+<div style="display:table"><div style="display:table-cell">anon</div><div style="display:table-cell">table</div></div>
+<table class="b"><tr><td></td><td>empty neighbor</td></tr></table>
+<table class="b" align="center"><tr><td>centered</td></tr></table>
+</body></html>

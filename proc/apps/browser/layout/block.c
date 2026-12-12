@@ -1,0 +1,507 @@
+// Block layout (CSS 2 10.3.3, 10.6.3, 8.3.1): widths, heights, and
+// vertical margin collapsing, done Blink's way with margin struts: a box
+// reports the margins that collapse through its top and bottom edges, and
+// its parent resolves them where content separates them. Also intrinsic
+// (min-/max-content) widths and replaced elements.
+
+#include "lbox.h"
+
+static lu horizontal_bp(const lbox* b) {
+    return b->b[1] + b->b[3] + b->p[1] + b->p[3];
+}
+
+static lu vertical_bp(const lbox* b) {
+    return b->b[0] + b->b[2] + b->p[0] + b->p[2];
+}
+
+static bool border_box_sizing(const lbox* b) {
+    return b->st->v[P_BOX_SIZING].kw == K_BORDER_BOX;
+}
+
+// A width property (width / min-width / max-width) as a border-box
+// width; LU_NONE for auto / none.
+static lu width_value(lctx* l, lbox* b, int p, lu cb_w) {
+    const css_value* v = &b->st->v[p];
+    if (v->type == CV_KW) {
+        if (v->kw == K_MIN_CONTENT || v->kw == K_MAX_CONTENT || v->kw == K_FIT_CONTENT) {
+            lintrinsic(l, b);
+            if (v->kw == K_MIN_CONTENT) {
+                return b->min_w;
+            }
+            if (v->kw == K_MAX_CONTENT) {
+                return b->max_w;
+            }
+            lu avail = cb_w - b->m[1] - b->m[3];
+            return lmin(lmax(b->min_w, avail), b->max_w);
+        }
+        return LU_NONE;
+    }
+    if ((v->type == CV_LEN && v->pct != 0 && cb_w < 0) || v->type == CV_NONE) {
+        return LU_NONE;
+    }
+    lu w = llen(v, b->st, cb_w, NULL);
+    if (!border_box_sizing(b)) {
+        w += horizontal_bp(b);
+    }
+    return w;
+}
+
+static lu clamp_width(lctx* l, lbox* b, lu w, lu cb_w) {
+    if (b->flags & LBF_ANON) {
+        return w;
+    }
+    lu mx = width_value(l, b, P_MAX_WIDTH, cb_w);
+    if (mx != LU_NONE && w > mx) {
+        w = mx;
+    }
+    lu mn = width_value(l, b, P_MIN_WIDTH, cb_w);
+    if (mn != LU_NONE && w < mn) {
+        w = mn;
+    }
+    return lmax(w, horizontal_bp(b));
+}
+
+lu lspec_height(const lbox* b, lu cb_h) {
+    if (b->flags & LBF_ANON) {
+        return LU_NONE;
+    }
+    const css_value* v = &b->st->v[P_HEIGHT];
+    if (v->type != CV_LEN && v->type != CV_CALC) {
+        return LU_NONE;
+    }
+    if ((v->type == CV_CALC || v->pct != 0) && cb_h < 0) {
+        return LU_NONE;
+    }
+    lu h = llen(v, b->st, cb_h, NULL);
+    if (h < 0) {
+        h = 0;
+    }
+    if (!border_box_sizing(b)) {
+        h += vertical_bp(b);
+    }
+    return h;
+}
+
+static lu height_limit(const lbox* b, int p, lu cb_h) {
+    const css_value* v = &b->st->v[p];
+    if (v->type != CV_LEN && v->type != CV_CALC) {
+        return LU_NONE;
+    }
+    if ((v->type == CV_CALC || v->pct != 0) && cb_h < 0) {
+        return LU_NONE;
+    }
+    lu h = llen(v, b->st, cb_h, NULL);
+    if (!border_box_sizing(b)) {
+        h += vertical_bp(b);
+    }
+    return h;
+}
+
+lu lclamp_height(const lbox* b, lu h, lu cb_h) {
+    if (!(b->flags & LBF_ANON)) {
+        lu mx = height_limit(b, P_MAX_HEIGHT, cb_h);
+        if (mx != LU_NONE && h > mx) {
+            h = mx;
+        }
+        lu mn = height_limit(b, P_MIN_HEIGHT, cb_h);
+        if (mn != LU_NONE && h < mn) {
+            h = mn;
+        }
+    }
+    return lmax(h, vertical_bp(b));
+}
+
+// Resolves auto margins (and the over-constrained right margin) for a
+// block-level box of border-box width w in a containing block cb_w wide.
+static void horizontal_margins(lbox* b, lu cb_w, lu w, bool aml, bool amr) {
+    if (aml || amr) {
+        lu free = cb_w - w - (aml ? 0 : b->m[3]) - (amr ? 0 : b->m[1]);
+        if (free < 0) {
+            free = 0;
+        }
+        if (aml && amr) {
+            b->m[3] = free / 2;
+            b->m[1] = free - b->m[3];
+        } else if (aml) {
+            b->m[3] = free;
+        } else {
+            b->m[1] = free;
+        }
+    } else {
+        b->m[1] = cb_w - w - b->m[3];
+    }
+}
+
+// ---- replaced elements ----
+
+static void replaced_default(const lbox* b, lu* w, lu* h) {
+    const dom_node* n = b->node;
+    *w = 0;
+    *h = 0;
+    if (n == NULL) {
+        return;
+    }
+    if (n->ns == DOM_NS_SVG || (n->ns == DOM_NS_HTML && n->tag != TAG_IMG && n->tag != TAG_INPUT
+                                && n->tag != TAG_SELECT && n->tag != TAG_TEXTAREA)) {
+        *w = 300 * LU_ONE;  // iframe, canvas, video, embed, svg
+        *h = 150 * LU_ONE;
+    } else if (n->tag == TAG_INPUT || n->tag == TAG_SELECT) {
+        *w = 150 * LU_ONE;
+        *h = 18 * LU_ONE;
+    } else if (n->tag == TAG_TEXTAREA) {
+        *w = 180 * LU_ONE;
+        *h = 36 * LU_ONE;
+    }
+}
+
+static void replaced_size(lctx* l, lbox* b, lu cb_w, lu cb_h, bool* aml, bool* amr) {
+    ledges(b, cb_w, aml, amr);
+    lu dw, dh;
+    replaced_default(b, &dw, &dh);
+    lu w = width_value(l, b, P_WIDTH, cb_w);
+    lu h = lspec_height(b, cb_h);
+    if (w == LU_NONE) {
+        w = dw + horizontal_bp(b);
+    }
+    if (h == LU_NONE) {
+        h = dh + vertical_bp(b);
+    }
+    b->w = clamp_width(l, b, w, cb_w);
+    b->h = lclamp_height(b, h, cb_h);
+    b->mt = lstrut_of(b->m[0]);
+    b->mb = lstrut_of(b->m[2]);
+    b->base_first = LU_NONE;
+    b->base_last = LU_NONE;
+}
+
+// ---- widths ----
+
+void lblock_width(lctx* l, lbox* b, lu cb_w) {
+    bool aml, amr;
+    ledges(b, cb_w, &aml, &amr);
+    lu w = width_value(l, b, P_WIDTH, cb_w);
+    bool is_auto = w == LU_NONE || (b->flags & LBF_ANON);
+    if (is_auto) {
+        w = cb_w - b->m[1] - b->m[3];
+    }
+    w = clamp_width(l, b, w, cb_w);
+    if (is_auto && w == cb_w - b->m[1] - b->m[3]) {
+        aml = amr = false;  // auto margins are 0 when the width fills
+    }
+    horizontal_margins(b, cb_w, w, aml, amr);
+    b->w = w;
+}
+
+void llayout_atomic(lctx* l, lbox* b, lu cb_w, lu cb_h) {
+    bool aml, amr;
+    if (b->kind == LB_MARKER) {
+        lmarker_layout(l, b);
+        return;
+    }
+    if (b->kind == LB_REPLACED) {
+        replaced_size(l, b, cb_w, cb_h, &aml, &amr);
+        return;
+    }
+    if (b->kind == LB_TABLE) {
+        ltable_layout(l, b, cb_w, cb_h, true);
+        return;
+    }
+    ledges(b, cb_w, &aml, &amr);
+    lu w = width_value(l, b, P_WIDTH, cb_w);
+    if (w == LU_NONE) {
+        // Shrink-to-fit (CSS 2 10.3.9).
+        lintrinsic(l, b);
+        lu avail = cb_w - b->m[1] - b->m[3];
+        w = lmin(lmax(b->min_w, avail), b->max_w);
+    }
+    b->w = clamp_width(l, b, w, cb_w);
+    lblock_content(l, b, cb_h);
+}
+
+// ---- heights and children ----
+
+static bool is_body(const lbox* b) {
+    return b->node && b->node->ns == DOM_NS_HTML && b->node->tag == TAG_BODY && b->parent
+           && (b->parent->flags & LBF_ROOT);
+}
+
+// Quirks mode: a margin the UA style sheet gave (Blink's "__qem" margins on
+// p, lists, headings, pre...) doesn't collapse into a body or table cell
+// it starts or ends. The style doesn't say where a margin came from, so a
+// margin equal to the UA's value counts.
+static bool quirky_margin(const lbox* c, int side) {
+    if (c->node == NULL || c->node->ns != DOM_NS_HTML) {
+        return false;
+    }
+    float k;
+    switch (c->node->tag) {
+    case TAG_P:
+    case TAG_UL:
+    case TAG_OL:
+    case TAG_DL:
+    case TAG_DIR:
+    case TAG_MENU:
+    case TAG_PRE:
+    case TAG_XMP:
+    case TAG_LISTING:
+    case TAG_PLAINTEXT:
+    case TAG_BLOCKQUOTE:
+    case TAG_H3:
+        k = 1.0f;
+        break;
+    case TAG_H1:
+        k = 0.67f;
+        break;
+    case TAG_H2:
+        k = 0.83f;
+        break;
+    case TAG_H4:
+        k = 1.33f;
+        break;
+    case TAG_H5:
+        k = 1.67f;
+        break;
+    case TAG_H6:
+        k = 2.33f;
+        break;
+    default:
+        return false;
+    }
+    const css_value* v = &c->st->v[P_MARGIN_TOP + side];
+    if (v->type != CV_LEN || v->pct != 0) {
+        return false;
+    }
+    float want = c->st->v[P_FONT_SIZE].num * k;
+    float d = v->num - want;
+    return d < 0.01f && d > -0.01f;
+}
+
+static bool quirk_container(const lctx* l, const lbox* b) {
+    return l->t->quirks && b->node != NULL && b->node->ns == DOM_NS_HTML
+           && (b->node->tag == TAG_BODY || b->kind == LB_TCELL);
+}
+
+static void layout_child(lctx* l, lbox* c, lu cw, lu cb_h) {
+    bool aml, amr;
+    if (c->kind == LB_TABLE) {
+        ltable_layout(l, c, cw, cb_h, false);
+    } else if (c->kind == LB_REPLACED) {
+        replaced_size(l, c, cw, cb_h, &aml, &amr);
+        horizontal_margins(c, cw, c->w, aml, amr);
+    } else {
+        lblock_width(l, c, cw);
+        lblock_content(l, c, cb_h);
+    }
+}
+
+void lblock_content(lctx* l, lbox* b, lu cb_h) {
+    lu cw = lmax(b->w - horizontal_bp(b), 0);
+    lu spec = lspec_height(b, cb_h);
+    if (b->flags & LBF_ROOT) {
+        cb_h = l->icb_h;  // the root's percentages resolve against the viewport
+    }
+    lu child_cb_h = spec != LU_NONE ? lmax(lclamp_height(b, spec, cb_h) - vertical_bp(b), 0) : -1;
+    if (b->parent == NULL) {
+        child_cb_h = l->icb_h;  // the initial containing block
+    } else if (l->t->quirks && spec == LU_NONE) {
+        // Quirks mode: percentages skip auto heights up to a definite one;
+        // the root and the body are as tall as the viewport.
+        if (b->flags & LBF_ROOT) {
+            child_cb_h = lmax(l->icb_h - b->m[0] - b->m[2] - vertical_bp(b), 0);
+        } else if (is_body(b)) {
+            const lbox* r = b->parent;
+            child_cb_h = lmax(l->icb_h - r->m[0] - r->m[2] - vertical_bp(r) - b->m[0] - b->m[2] - vertical_bp(b), 0);
+        } else if (b->kind != LB_TCELL) {
+            child_cb_h = cb_h;
+        }
+    }
+    bool qc = quirk_container(l, b);
+    bool bfc = (b->flags & LBF_BFC) != 0 || b->parent == NULL;
+    lu own_mt = b->m[0];
+    lu own_mb = b->m[2];
+    lu top_edge = b->b[0] + b->p[0];
+    lu content_h = 0;
+    bool through = false;  // nothing separates the top and bottom margins
+    b->base_first = LU_NONE;
+    b->base_last = LU_NONE;
+    if (b->flags & LBF_INLINE_CHILDREN) {
+        content_h = linline_layout(l, b, cw);
+        b->mt = lstrut_of(own_mt);
+        b->mb = lstrut_of(own_mb);
+        through = !(b->flags & LBF_HAS_LINES);
+    } else {
+        bool top_open = !bfc && b->b[0] == 0 && b->p[0] == 0;
+        lstrut top = lstrut_of(own_mt);
+        lstrut s = {0, 0};
+        lu y = 0;
+        bool at_top = true;  // nothing placed yet
+        for (lbox* c = b->first; c; c = c->next) {
+            layout_child(l, c, cw, child_cb_h);
+            c->x = b->b[3] + b->p[3] + c->m[3];
+            if (qc && at_top && quirky_margin(c, 0)) {
+                c->mt = lstrut_of(0);
+            }
+            if (qc && b->kind == LB_TCELL && c->next == NULL && quirky_margin(c, 2)) {
+                c->mb = lstrut_of(0);
+            }
+            if (c->flags & LBF_COLLAPSE_THROUGH) {
+                lstrut both = lstrut_merge(c->mt, c->mb);
+                if (at_top && top_open) {
+                    top = lstrut_merge(top, both);
+                    c->y = top_edge;
+                } else {
+                    s = lstrut_merge(s, c->mt);
+                    c->y = top_edge + y + lstrut_sum(s);
+                    s = lstrut_merge(s, c->mb);
+                }
+                continue;
+            }
+            if (at_top && top_open) {
+                top = lstrut_merge(top, lstrut_merge(s, c->mt));
+                y = 0;
+            } else {
+                s = lstrut_merge(s, c->mt);
+                y += lstrut_sum(s);
+            }
+            at_top = false;
+            c->y = top_edge + y;
+            if (b->base_first == LU_NONE && c->base_first != LU_NONE) {
+                b->base_first = c->y + c->base_first;
+            }
+            if (c->base_last != LU_NONE) {
+                b->base_last = c->y + c->base_last;
+            }
+            y += c->h;
+            s = c->mb;
+        }
+        bool bottom_open = !bfc && b->b[2] == 0 && b->p[2] == 0 && spec == LU_NONE;
+        if (at_top) {
+            // Only empty children: their margins and ours may all collapse.
+            through = !bfc && top_open && spec == LU_NONE;
+            if (through) {
+                b->mt = lstrut_merge(top, s);
+                b->mb = lstrut_merge(b->mt, lstrut_of(own_mb));
+                b->mt = b->mb;
+            } else {
+                b->mt = top_open ? top : lstrut_of(own_mt);
+                if (bottom_open && !top_open) {
+                    b->mb = lstrut_merge(lstrut_of(own_mb), s);
+                } else {
+                    content_h = lmax(lstrut_sum(s), 0);
+                    b->mb = lstrut_of(own_mb);
+                }
+            }
+        } else {
+            b->mt = top_open ? top : lstrut_of(own_mt);
+            if (bottom_open) {
+                content_h = y;
+                b->mb = lstrut_merge(lstrut_of(own_mb), s);
+            } else {
+                content_h = y + lstrut_sum(s);
+                b->mb = lstrut_of(own_mb);
+            }
+        }
+    }
+    lu h = spec != LU_NONE ? spec : content_h + vertical_bp(b);
+    // Quirks mode: the root and the body stretch to the viewport.
+    if (l->t->quirks && spec == LU_NONE && (b->flags & LBF_ROOT)) {
+        h = lmax(h, l->icb_h - b->m[0] - b->m[2]);
+    } else if (l->t->quirks && spec == LU_NONE && is_body(b)) {
+        const lbox* r = b->parent;
+        h = lmax(h, l->icb_h - r->m[0] - r->m[2] - vertical_bp(r) - b->m[0] - b->m[2]);
+    }
+    b->h = lclamp_height(b, h, cb_h);
+    if (through && (bfc || b->h != 0 || (b->flags & LBF_HAS_LINES))) {
+        through = false;
+    }
+    if (through && (b->flags & LBF_INLINE_CHILDREN)) {
+        b->mt = lstrut_merge(lstrut_of(own_mt), lstrut_of(own_mb));
+        b->mb = b->mt;
+    } else if (!through && (b->flags & LBF_INLINE_CHILDREN)) {
+        b->mt = lstrut_of(own_mt);
+        b->mb = lstrut_of(own_mb);
+    }
+    if (through) {
+        b->flags |= LBF_COLLAPSE_THROUGH;
+    } else {
+        b->flags &= (uint16_t) ~LBF_COLLAPSE_THROUGH;
+    }
+}
+
+// ---- intrinsic widths ----
+
+static bool fixed_width(const lbox* b) {
+    const css_value* v = &b->st->v[P_WIDTH];
+    return !(b->flags & LBF_ANON) && v->type == CV_LEN && v->pct == 0;
+}
+
+void lintrinsic(lctx* l, lbox* b) {
+    if (b->flags & LBF_INTRINSIC) {
+        return;
+    }
+    b->flags |= LBF_INTRINSIC;  // set first: a cycle through percentages ends here
+    lu mn = 0, mx = 0;
+    if (b->kind == LB_TABLE) {
+        ltable_intrinsic(l, b);
+        return;
+    }
+    if (b->kind == LB_MARKER) {
+        lmarker_layout(l, b);
+        return;
+    }
+    ledges(b, 0, NULL, NULL);
+    lu bp = horizontal_bp(b);
+    if (b->kind == LB_REPLACED) {
+        lu dw, dh;
+        replaced_default(b, &dw, &dh);
+        mn = mx = dw;
+    } else if (b->flags & LBF_INLINE_CHILDREN) {
+        linline_intrinsic(l, b, &mn, &mx);
+    } else {
+        for (lbox* c = b->first; c; c = c->next) {
+            lu cmn, cmx;
+            lcontribution(l, c, &cmn, &cmx);
+            mn = lmax(mn, cmn);
+            mx = lmax(mx, cmx);
+        }
+        ledges(b, 0, NULL, NULL);  // the children's contributions reused the scratch fields of b? no: restore anyway
+    }
+    if (fixed_width(b)) {
+        lu w = lu_from_px(b->st->v[P_WIDTH].num);
+        if (!border_box_sizing(b)) {
+            w += bp;
+        }
+        mn = mx = lmax(w, bp) - bp;
+    }
+    b->min_w = mn + bp;
+    b->max_w = lmax(mx, mn) + bp;
+    if (!(b->flags & LBF_ANON)) {
+        const css_value* mxw = &b->st->v[P_MAX_WIDTH];
+        if (mxw->type == CV_LEN && mxw->pct == 0) {
+            lu v = lu_from_px(mxw->num) + (border_box_sizing(b) ? 0 : bp);
+            b->min_w = lmin(b->min_w, lmax(v, bp));
+            b->max_w = lmin(b->max_w, lmax(v, bp));
+        }
+        const css_value* mnw = &b->st->v[P_MIN_WIDTH];
+        if (mnw->type == CV_LEN && mnw->pct == 0) {
+            lu v = lu_from_px(mnw->num) + (border_box_sizing(b) ? 0 : bp);
+            b->min_w = lmax(b->min_w, v);
+            b->max_w = lmax(b->max_w, v);
+        }
+    }
+}
+
+void lcontribution(lctx* l, lbox* c, lu* min, lu* max) {
+    lintrinsic(l, c);
+    lu m = 0;
+    if (!(c->flags & LBF_ANON) && c->kind != LB_TCELL && c->kind != LB_TROW && c->kind != LB_TGROUP) {
+        for (int s = 1; s <= 3; s += 2) {
+            const css_value* v = &c->st->v[P_MARGIN_TOP + s];
+            if (v->type == CV_LEN) {
+                m += lu_from_px(v->num);
+            }
+        }
+    }
+    *min = c->min_w + m;
+    *max = c->max_w + m;
+}

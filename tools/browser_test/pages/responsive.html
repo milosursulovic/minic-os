@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><title>responsive</title>
+<link rel="stylesheet" href="narrow.css" media="(max-width: 600px)">
+<link rel="stylesheet" href="wide.css" media="(min-width: 601px)">
+<style>
+.box { width: 50vw; height: 10vh; background: #9c6; border: 2px solid #363 }
+@media (max-width: 600px) { body { background: #fee } h1 { font-size: 20px } }
+@media (min-height: 500px) { .tall { padding-top: 30px } }
+</style></head>
+<body>
+<h1>Responsive page</h1>
+<p class="a">A paragraph that wraps differently at different widths, long enough to need a few lines in a narrow window and fewer in a wide one.</p>
+<div class="box"></div>
+<p class="tall">padded only when the viewport is at least 500px tall</p>
+<table border="1" style="width: 80%"><tr><td>80% wide table</td><td>second cell</td></tr></table>
+</body></html>

@@ -22,6 +22,34 @@ typedef struct __attribute__((packed)) {
     uint8_t* mode_out;
 } vfs_stat_args;
 
+// A backend read runs with interrupts off, and a disk read is slow under a
+// hypervisor (every port access a VM exit - one vfs_read of a 760KB font
+// held the CPU ~850ms): on a backend with vfs_read_at, 4 reads in pieces
+// this big and yields between them, so no stretch holds the CPU for much
+// more than one piece.
+#define READ_AT_PIECE (16u * 1024u)
+
+// [offset, offset + len) of path into buf: the count (short at the end of
+// the file) or -1.
+static int read_in_pieces(const char* path, uint64_t offset, uint8_t* buf, uint32_t len) {
+    uint32_t done = 0;
+    while (done < len) {
+        uint32_t piece = len - done < READ_AT_PIECE ? len - done : READ_AT_PIECE;
+        int n = vfs_read_at(path, offset + done, buf + done, piece);
+        if (n < 0) {
+            return -1;
+        }
+        done += (uint32_t) n;
+        if ((uint32_t) n < piece) {
+            break;  // end of file
+        }
+        if (done < len) {
+            yield();
+        }
+    }
+    return (int) done;
+}
+
 bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result) {
     bool known = num == 4 || num == 5 || num == 37 || num == 38 || num == 39 || num == 50 || num == 51 || num == 97
                  || num == 98 || num == 158 || num == 159;
@@ -39,7 +67,8 @@ bool syscall_vfs(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* 
         uint8_t caller_uid = caller_process < 0 ? 0 : g_processes[caller_process].uid;
         const char* path = syscall_path();  // copied and checked at syscall entry
         uint8_t* buf = (uint8_t*) a2;
-        int n = vfs_read(path, buf, (uint32_t) a3, caller_uid);
+        uint32_t max_len = a3 > 0x7FFFFFFFu ? 0x7FFFFFFFu : (uint32_t) a3;
+        int n = vfs_has_read_at(path) ? read_in_pieces(path, 0, buf, max_len) : vfs_read(path, buf, max_len, caller_uid);
         if (n < 0) {
             *result = (uint64_t) -1;
             return true;

@@ -4,15 +4,31 @@
 #include "../lib/strings.h"
 #include "../drivers/io/io.h"
 #include "../isr/isr.h"
+#include "../gfx/window/window.h"
+#include "../smp/smp.h"
 
 typedef struct {
     uint64_t max_cycles;
+    uint64_t total_cycles;
     uint64_t stretches;
     uint64_t over_1ms;
     uint64_t over_1ms_resumed;  // of those, began in yield()
 } syslat_entry;
 
 static syslat_entry g_syslat[SYSLAT_SYSCALLS];
+// Per interrupt vector: count, total and longest cycles.
+static uint64_t g_irq_count[256];
+static uint64_t g_irq_cycles[256];
+static uint64_t g_irq_max[256];
+
+void syslat_interrupt(uint64_t vector, uint64_t cycles) {
+    vector &= 0xFF;
+    g_irq_count[vector]++;
+    g_irq_cycles[vector] += cycles;
+    if (cycles > g_irq_max[vector]) {
+        g_irq_max[vector] = cycles;
+    }
+}
 static uint64_t g_cycles_per_ms;  // measured at the first report
 
 static uint64_t rdtsc(void) {
@@ -21,10 +37,27 @@ static uint64_t rdtsc(void) {
     return ((uint64_t) hi << 32) | lo;
 }
 
+void syslat_interrupt_switch(void) {
+    cpu_state* c = &g_cpus[cpu_index()];
+    if (c->isr_start != 0) {
+        syslat_interrupt(c->isr_vector, rdtsc() - c->isr_start);
+        c->isr_start = 0;
+    }
+}
+
+// syscall_stretch_start is 0 while no stretch runs: from a switch-out to
+// the next switch-in. switch_context ends with `sti; ret`, so a tick that
+// came due while the task was blocked lands at the end of yield(), before
+// syslat_switch_in() - if its handler switches tasks, that switch-out must
+// not count the whole blocked time as a stretch.
 static void record(task* t) {
+    if (t->syscall_stretch_start == 0) {
+        return;
+    }
     uint64_t cycles = rdtsc() - t->syscall_stretch_start;
     syslat_entry* e = &g_syslat[t->syscall_num % SYSLAT_SYSCALLS];
     e->stretches++;
+    e->total_cycles += cycles;
     if (cycles > e->max_cycles) {
         e->max_cycles = cycles;
     }
@@ -53,6 +86,7 @@ void syslat_leave(task* t) {
 void syslat_switch_out(task* t) {
     if (t->in_syscall) {
         record(t);
+        t->syscall_stretch_start = 0;
     }
 }
 
@@ -84,9 +118,17 @@ static void calibrate(void) {
 void syslat_reset(void) {
     for (int i = 0; i < SYSLAT_SYSCALLS; i++) {
         g_syslat[i].max_cycles = 0;
+        g_syslat[i].total_cycles = 0;
         g_syslat[i].stretches = 0;
         g_syslat[i].over_1ms = 0;
         g_syslat[i].over_1ms_resumed = 0;
+    }
+    uint64_t c, t, m;
+    compositor_stats(&c, &t, &m, true);
+    for (int v = 0; v < 256; v++) {
+        g_irq_count[v] = 0;
+        g_irq_cycles[v] = 0;
+        g_irq_max[v] = 0;
     }
     calibrate();
 }
@@ -103,6 +145,24 @@ void syslat_report(void) {
     field("syslat: cycles per ms=", g_cycles_per_ms);
     vga_print("\n");
     serial_print("\n");
+    uint64_t redraws, redraw_cycles, redraw_max;
+    compositor_stats(&redraws, &redraw_cycles, &redraw_max, false);
+    field("syslat: compositor redraws=", redraws);
+    field(" total_ms=", redraw_cycles / g_cycles_per_ms);
+    field(" longest_us=", redraw_max * 1000 / g_cycles_per_ms);
+    vga_print("\n");
+    serial_print("\n");
+    for (int v = 0; v < 256; v++) {
+        if (g_irq_cycles[v] / g_cycles_per_ms == 0) {
+            continue;  // under 1ms in all
+        }
+        field("syslat: interrupt ", (uint64_t) v);
+        field(" count=", g_irq_count[v]);
+        field(" total_ms=", g_irq_cycles[v] / g_cycles_per_ms);
+        field(" longest_us=", g_irq_max[v] * 1000 / g_cycles_per_ms);
+        vga_print("\n");
+        serial_print("\n");
+    }
     for (int rank = 0; rank < 10; rank++) {
         int best = -1;
         for (int i = 0; i < SYSLAT_SYSCALLS; i++) {
@@ -118,6 +178,7 @@ void syslat_report(void) {
         syslat_entry* e = &g_syslat[best];
         field("syslat: syscall ", (uint64_t) best);
         field(" longest_us=", e->max_cycles * 1000 / g_cycles_per_ms);
+        field(" total_ms=", e->total_cycles / g_cycles_per_ms);
         field(" stretches=", e->stretches);
         field(" over_1ms=", e->over_1ms);
         field(" resumed=", e->over_1ms_resumed);

@@ -208,15 +208,14 @@ static uint32_t unix_now(void) {
 
 // --- block I/O ---
 
+// `count` consecutive blocks from `block` on.
+static bool read_blocks(uint32_t block, uint32_t count, uint8_t* buf) {
+    return blockdev_read_sectors(BLOCKDEV_EXT2, block * g_ext2.sectors_per_block, count * g_ext2.sectors_per_block,
+                                 buf);
+}
+
 static bool read_block(uint32_t block, uint8_t* buf) {
-    uint32_t s = 0;
-    while (s < g_ext2.sectors_per_block) {
-        if (!blockdev_read_sector(BLOCKDEV_EXT2, block * g_ext2.sectors_per_block + s, &buf[s * 512])) {
-            return false;
-        }
-        s = s + 1;
-    }
-    return true;
+    return read_blocks(block, 1, buf);
 }
 
 static bool write_block(uint32_t block, const uint8_t* buf) {
@@ -926,43 +925,80 @@ bool ext2_writable(void) {
     return g_ext2.mounted && g_ext2.writable;
 }
 
+// Bytes [offset, offset + len) of a regular file (fewer at its end, 0
+// past it); -1 if it isn't one or a block can't be read. Caller holds
+// interrupts off (g_data_buf).
+static int read_range_locked(const char* path, uint64_t offset, uint8_t* out_buffer, uint32_t len) {
+    ext2_inode in;
+    uint32_t ino = lookup(path);
+    if (ino == 0 || !read_inode(ino, &in) || !is_regular(&in)) {
+        return -1;
+    }
+    uint64_t size = in.size_high != 0 ? 0xFFFFFFFFu : in.size;
+    if (offset >= size) {
+        return 0;
+    }
+    uint64_t left = size - offset;
+    uint32_t n = left < len ? (uint32_t) left : len;
+    if (n > 0x7FFFFFFFu) {
+        n = 0x7FFFFFFFu;  // the int return value
+    }
+    uint32_t done = 0;
+    while (done < n) {
+        uint64_t pos = offset + done;
+        uint32_t fb = (uint32_t) (pos / g_ext2.block_size);
+        uint32_t in_block = (uint32_t) (pos % g_ext2.block_size);
+        uint32_t chunk = g_ext2.block_size - in_block;
+        if (n - done < chunk) {
+            chunk = n - done;
+        }
+        uint32_t phys = bmap(&in, fb, false);
+        if (phys != 0 && in_block == 0 && n - done >= 2 * g_ext2.block_size) {
+            // Whole blocks: read the run that lies consecutively on disk
+            // straight into the output with one command.
+            uint32_t max_run = (n - done) / g_ext2.block_size;
+            uint32_t limit = BLOCKDEV_RUN_MAX / g_ext2.sectors_per_block;
+            if (max_run > limit) {
+                max_run = limit;
+            }
+            uint32_t run = 1;
+            while (run < max_run && bmap(&in, fb + run, false) == phys + run) {
+                run = run + 1;
+            }
+            if (!read_blocks(phys, run, &out_buffer[done])) {
+                return -1;
+            }
+            done = done + run * g_ext2.block_size;
+            continue;
+        }
+        if (phys == 0) {
+            zero_bytes(&out_buffer[done], chunk);  // sparse hole
+        } else if (read_block(phys, g_data_buf)) {
+            copy_bytes(&out_buffer[done], &g_data_buf[in_block], chunk);
+        } else {
+            return -1;
+        }
+        done = done + chunk;
+    }
+    return (int) n;
+}
+
 int ext2_read_file(const char* path, uint8_t* out_buffer, uint32_t max_len) {
     if (!g_ext2.mounted) {
         return -1;
     }
     uint64_t flags = disable_interrupts();
-    int result = -1;
-    ext2_inode in;
-    uint32_t ino = lookup(path);
-    if (ino != 0 && read_inode(ino, &in) && is_regular(&in)) {
-        uint32_t size = in.size_high != 0 ? 0xFFFFFFFFu : in.size;
-        uint32_t n = size < max_len ? size : max_len;
-        if (n > 0x7FFFFFFFu) {
-            n = 0x7FFFFFFFu;  // the int return value
-        }
-        uint32_t done = 0;
-        bool ok = true;
-        while (done < n) {
-            uint32_t fb = done / g_ext2.block_size;
-            uint32_t chunk = g_ext2.block_size;
-            if (n - done < chunk) {
-                chunk = n - done;
-            }
-            uint32_t phys = bmap(&in, fb, false);
-            if (phys == 0) {
-                zero_bytes(&out_buffer[done], chunk);  // sparse hole
-            } else if (read_block(phys, g_data_buf)) {
-                copy_bytes(&out_buffer[done], g_data_buf, chunk);
-            } else {
-                ok = false;
-                break;
-            }
-            done = done + chunk;
-        }
-        if (ok) {
-            result = (int) n;
-        }
+    int result = read_range_locked(path, 0, out_buffer, max_len);
+    restore_interrupts(flags);
+    return result;
+}
+
+int ext2_read_at(const char* path, uint64_t offset, uint8_t* out_buffer, uint32_t len) {
+    if (!g_ext2.mounted) {
+        return -1;
     }
+    uint64_t flags = disable_interrupts();
+    int result = read_range_locked(path, offset, out_buffer, len);
     restore_interrupts(flags);
     return result;
 }

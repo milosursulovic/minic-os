@@ -24,6 +24,12 @@ static const uint8_t ATA_CMD_READ = 0x20;
 static const uint8_t ATA_CMD_WRITE = 0x30;
 static const uint8_t ATA_CMD_FLUSH = 0xE7;
 static const uint8_t ATA_CMD_IDENTIFY = 0xEC;
+static const uint8_t ATA_CMD_READ_MULTIPLE = 0xC4;
+static const uint8_t ATA_CMD_SET_MULTIPLE = 0xC6;
+
+// Sectors per DRQ block for READ MULTIPLE, per drive (0/1 = plain READ
+// SECTORS, one DRQ per sector). Set at IDENTIFY time.
+static uint8_t g_multiple[4];
 
 static uint16_t channel_base(uint8_t drive) {
     return drive < 2 ? ATA_PRIMARY_BASE : ATA_SECONDARY_BASE;
@@ -82,18 +88,34 @@ static bool ata_setup(uint8_t drive, uint32_t lba, uint8_t sector_count) {
     return true;
 }
 
-// Transfers 256 16-bit words - the ATA data port is 16 bits wide.
-bool ata_read_sector_drive(uint8_t drive, uint32_t lba, uint8_t* buffer) {
-    if (!ata_setup(drive, lba, 1)) {
+// One command for `count` (1..255) consecutive sectors. READ MULTIPLE
+// when the drive took a block size at IDENTIFY: one DRQ (and one string
+// transfer) per block of g_multiple sectors, otherwise READ SECTORS with
+// one per sector. Each sector is 256 16-bit words (the data port is 16
+// bits wide). Under a hypervisor every port access is a VM exit - QEMU
+// also reads the image once per DRQ block - so a command per sector was
+// most of what a big read cost.
+bool ata_read_sectors_drive(uint8_t drive, uint32_t lba, uint32_t count, uint8_t* buffer) {
+    if (count == 0 || count > 255 || !ata_setup(drive, lba, (uint8_t) count)) {
         return false;
     }
     uint16_t base = channel_base(drive);
-    outb((uint16_t) (base + ATA_REG_COMMAND), ATA_CMD_READ);
-    if (!wait_drq_on(base)) {
-        return false;
+    uint32_t block = g_multiple[drive] > 1 ? g_multiple[drive] : 1;
+    outb((uint16_t) (base + ATA_REG_COMMAND), block > 1 ? ATA_CMD_READ_MULTIPLE : ATA_CMD_READ);
+    uint32_t done = 0;
+    while (done < count) {
+        uint32_t n = count - done < block ? count - done : block;
+        if (!wait_drq_on(base)) {
+            return false;
+        }
+        insw((uint16_t) (base + ATA_REG_DATA), (uint16_t*) &buffer[done * 512], 256 * n);
+        done = done + n;
     }
-    insw((uint16_t) (base + ATA_REG_DATA), (uint16_t*) buffer, 256);
     return true;
+}
+
+bool ata_read_sector_drive(uint8_t drive, uint32_t lba, uint8_t* buffer) {
+    return ata_read_sectors_drive(drive, lba, 1, buffer);
 }
 
 // Leaves the sector in the drive's write cache (reads see it anyway):
@@ -163,5 +185,21 @@ bool ata_identify(uint8_t drive, uint32_t* sectors_out) {
         i = i + 1;
     }
     *sectors_out = (uint32_t) id[60] | ((uint32_t) id[61] << 16);  // LBA28 addressable sectors
+    // Word 47: the most sectors a READ MULTIPLE DRQ block may hold. Take
+    // the largest power of two up to 16 and set it (SET MULTIPLE MODE).
+    uint32_t max_block = id[47] & 0xFF;
+    uint32_t block = 1;
+    while (block * 2 <= max_block && block * 2 <= 16) {
+        block = block * 2;
+    }
+    g_multiple[drive] = 0;
+    if (block > 1) {
+        outb((uint16_t) (base + ATA_REG_DRIVE_HEAD), (drive & 1) == 0 ? 0xE0 : 0xF0);
+        outb((uint16_t) (base + ATA_REG_SECTOR_COUNT), (uint8_t) block);
+        outb((uint16_t) (base + ATA_REG_COMMAND), ATA_CMD_SET_MULTIPLE);
+        if (wait_ready_on(base) && (inb((uint16_t) (base + ATA_REG_STATUS)) & ATA_STATUS_ERR) == 0) {
+            g_multiple[drive] = (uint8_t) block;
+        }
+    }
     return true;
 }

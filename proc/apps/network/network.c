@@ -63,6 +63,7 @@ static bool g_wifi_connected;
 // is bumped, so the UI never reads a half-written line.
 static volatile int g_job;
 static volatile bool g_busy;
+static int g_worker = -1;  // the last worker thread's handle
 static char g_job_host[HOST_MAX];
 static char g_log[LOG_LINES][LOG_TEXT_MAX];
 static volatile int g_log_count;
@@ -289,7 +290,14 @@ static void start_job(int job) {
     }
     g_job = job;
     g_busy = true;
-    if (gt_thread_create((uint64_t) &worker_entry) < 0) {
+    // The last worker has cleared g_busy and is exiting: wait for it and
+    // close its handle (a process has 64; each thread holds one).
+    if (g_worker >= 0) {
+        gt_thread_join(g_worker);
+        gt_handle_close(g_worker);
+    }
+    g_worker = gt_thread_create((uint64_t) &worker_entry);
+    if (g_worker < 0) {
         g_busy = false;
         g_job = JOB_NONE;
         log_line("Couldn't start the request.");

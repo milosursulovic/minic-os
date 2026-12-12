@@ -22,6 +22,10 @@ void syslat_switch_in(task* t);            // ... and t runs again
 
 // Prints the syscalls with the longest stretches (shell `syslat`).
 void syslat_report(void);
+// An interrupt handled in `cycles` (interrupt_handler(), no task switch).
+void syslat_interrupt(uint64_t vector, uint64_t cycles);
+// yield() is switching away on this CPU: an interrupt being timed ends here.
+void syslat_interrupt_switch(void);
 void syslat_reset(void);
 
 #pragma GCC visibility pop

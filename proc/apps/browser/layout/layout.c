@@ -1,0 +1,329 @@
+// Layout's entry point: builds the box tree, lays out the root in the
+// initial containing block, then turns every position into document
+// coordinates. Also the geometry dump (compared with Chrome's) and hit
+// testing.
+
+#include "lbox.h"
+
+static void clear_boxes(dom_document* doc) {
+    dom_node* n = doc->root;
+    while (n) {
+        n->box = NULL;
+        if (n->first) {
+            n = n->first;
+            continue;
+        }
+        while (n && n->next == NULL) {
+            n = n->parent;
+        }
+        if (n) {
+            n = n->next;
+        }
+    }
+}
+
+static void grow_doc(layout_tree* t, lu right, lu bottom) {
+    t->doc_w = lmax(t->doc_w, right);
+    t->doc_h = lmax(t->doc_h, bottom);
+}
+
+static void finalize(layout_tree* t, lbox* b, lu ax, lu ay);
+
+static void finalize_frags(layout_tree* t, lbox* b) {
+    for (lfrag* f = b->frags; f; f = f->next) {
+        f->x += b->x;
+        f->y += b->y;
+        f->baseline += b->y;
+        lbox* o = f->box;
+        if (o->kind == LB_TEXT || o->kind == LB_INLINE || o->kind == LB_BR) {
+            if (o->frags == NULL) {
+                o->frags = f;
+                o->x = f->x;
+                o->y = f->y;
+                o->w = f->w;
+                o->h = f->h;
+            } else {
+                lu r = lmax(o->x + o->w, f->x + f->w);
+                lu btm = lmax(o->y + o->h, f->y + f->h);
+                o->x = lmin(o->x, f->x);
+                o->y = lmin(o->y, f->y);
+                o->w = r - o->x;
+                o->h = btm - o->y;
+            }
+            o->frags_last = f;
+            grow_doc(t, f->x + f->w, f->y + f->h);
+        } else {
+            finalize(t, o, f->x, f->y);
+        }
+    }
+}
+
+static void clear_inline_frags(lbox* b) {
+    for (lbox* c = b->first; c; c = c->next) {
+        if (c->kind == LB_TEXT || c->kind == LB_INLINE || c->kind == LB_BR) {
+            c->frags = NULL;
+            c->frags_last = NULL;
+            c->x = c->y = c->w = c->h = 0;
+            if (c->kind == LB_INLINE) {
+                clear_inline_frags(c);
+            }
+        }
+    }
+}
+
+static void finalize(layout_tree* t, lbox* b, lu ax, lu ay) {
+    b->x = ax;
+    b->y = ay;
+    grow_doc(t, b->x + b->w, b->y + b->h);
+    if (b->flags & LBF_INLINE_CHILDREN) {
+        clear_inline_frags(b);
+        finalize_frags(t, b);
+        return;
+    }
+    for (lbox* c = b->first; c; c = c->next) {
+        finalize(t, c, b->x + c->x, b->y + c->y);
+    }
+}
+
+static uint32_t argb(const css_value* v, const css_style* st) {
+    if (v->type == CV_COLOR && v->kw == K_CURRENTCOLOR) {
+        v = &st->v[P_COLOR];
+    }
+    if (v->type != CV_COLOR) {
+        return 0;
+    }
+    float a = v->num * 255.0f + 0.5f;
+    uint32_t alpha = a <= 0 ? 0 : a >= 255 ? 255 : (uint32_t) a;
+    return (alpha << 24) | (v->u.rgb & 0xFFFFFF);
+}
+
+bool layout_document(layout_tree* t, dom_document* doc, const layout_fonts* fonts, uint32_t vw, uint32_t vh) {
+    *t = (layout_tree){0};
+    t->fonts = fonts;
+    t->vw = vw;
+    t->vh = vh;
+    t->quirks = doc->quirks == DOM_QUIRKS;
+    t->root_bg = 0xFFFFFFFFu;
+    clear_boxes(doc);
+    lctx l = {0};
+    l.t = t;
+    l.doc = doc;
+    l.icb_h = (lu) vh * LU_ONE;
+    bool ok = lbuild(&l, doc);
+    lbox* icb = t->root;
+    if (ok && icb) {
+        icb->w = (lu) vw * LU_ONE;
+        lblock_content(&l, icb, l.icb_h);
+        icb->h = l.icb_h;
+        t->doc_w = (lu) vw * LU_ONE;
+        t->doc_h = (lu) vh * LU_ONE;
+        finalize(t, icb, 0, 0);
+        lbox* html = icb->first;
+        if (html) {
+            grow_doc(t, html->x + html->w + html->m[1], html->y + html->h + html->m[2]);
+            // The canvas takes the root's background, or the body's.
+            uint32_t bg = argb(&html->st->v[P_BACKGROUND_COLOR], html->st);
+            if ((bg >> 24) == 0) {
+                for (lbox* c = html->first; c; c = c->next) {
+                    if (c->node && c->node->tag == TAG_BODY && c->node->ns == DOM_NS_HTML) {
+                        bg = argb(&c->st->v[P_BACKGROUND_COLOR], c->st);
+                        break;
+                    }
+                }
+            }
+            if ((bg >> 24) != 0) {
+                t->root_bg = bg;
+            }
+        }
+    }
+    hbuf_free(&l.items);
+    hbuf_free(&l.lines);
+    t->out_of_memory = !ok || l.oom;
+    return !t->out_of_memory;
+}
+
+void layout_free(layout_tree* t, dom_document* doc) {
+    if (doc) {
+        clear_boxes(doc);
+    }
+    arena_free(&t->mem);
+    *t = (layout_tree){0};
+}
+
+// ---- the geometry dump ----
+
+static void put_s(hbuf* out, const char* s) {
+    while (*s) {
+        hbuf_putc(out, (uint8_t) *s++);
+    }
+}
+
+static void put_u(hbuf* out, uint64_t v) {
+    char tmp[24];
+    int n = 0;
+    do {
+        tmp[n++] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v);
+    while (n) {
+        hbuf_putc(out, (uint8_t) tmp[--n]);
+    }
+}
+
+// A LayoutUnit exactly, as JavaScript prints the same double.
+static void put_lu(hbuf* out, lu v) {
+    if (v < 0) {
+        hbuf_putc(out, '-');
+        v = -v;
+    }
+    put_u(out, (uint64_t) (v / LU_ONE));
+    uint32_t frac = (uint32_t) (v % LU_ONE);
+    if (frac) {
+        hbuf_putc(out, '.');
+        uint32_t f = frac * 15625;  // /64 = *15625 / 1000000
+        char d[6];
+        for (int k = 5; k >= 0; k--) {
+            d[k] = (char) ('0' + f % 10);
+            f /= 10;
+        }
+        int n = 6;
+        while (n > 1 && d[n - 1] == '0') {
+            n--;
+        }
+        for (int k = 0; k < n; k++) {
+            hbuf_putc(out, (uint8_t) d[k]);
+        }
+    }
+}
+
+static void put_rect(hbuf* out, lu x, lu y, lu w, lu h) {
+    put_lu(out, x);
+    hbuf_putc(out, ' ');
+    put_lu(out, y);
+    hbuf_putc(out, ' ');
+    put_lu(out, w);
+    hbuf_putc(out, ' ');
+    put_lu(out, h);
+    hbuf_putc(out, '\n');
+}
+
+bool layout_dump(const layout_tree* t, const dom_document* doc, hbuf* out, layout_dump_flush flush, void* ctx) {
+    put_s(out, "viewport ");
+    put_u(out, t->vw);
+    hbuf_putc(out, ' ');
+    put_u(out, t->vh);
+    hbuf_putc(out, '\n');
+    uint32_t index = 0;
+    const dom_node* n = doc->root->first;
+    while (n != NULL) {
+        if (n->type == DOM_ELEMENT) {
+            put_u(out, index++);
+            hbuf_putc(out, ' ');
+            hbuf_push(out, n->name, n->name_len);
+            hbuf_putc(out, ' ');
+            const lbox* b = (const lbox*) n->box;
+            if (b == NULL || ((b->kind == LB_INLINE || b->kind == LB_BR) && b->frags == NULL)) {
+                put_s(out, "0 0 0 0\n");
+            } else {
+                put_rect(out, b->x, b->y, b->w, b->h);
+            }
+            for (const dom_node* c = n->first; c; c = c->next) {
+                const lbox* tb = (const lbox*) c->box;
+                if (c->type != DOM_TEXT || tb == NULL) {
+                    continue;
+                }
+                for (const lfrag* f = tb->frags; f; f = f->next) {
+                    if (f->box == tb) {
+                        put_s(out, "t ");
+                        put_rect(out, f->x, f->y, f->w, f->h);
+                    }
+                    if (f == tb->frags_last) {
+                        break;
+                    }
+                }
+            }
+            if (flush != NULL && out->len >= 65536 && !out->failed) {
+                flush(ctx, out->p, out->len);
+                out->len = 0;
+            }
+        }
+        if (n->first != NULL && n->type == DOM_ELEMENT) {
+            n = n->first;
+            continue;
+        }
+        while (n != NULL && n->next == NULL) {
+            n = n->parent;
+            if (n == doc->root) {
+                n = NULL;
+            }
+        }
+        if (n != NULL) {
+            n = n->next;
+        }
+    }
+    if (flush != NULL && out->len != 0 && !out->failed) {
+        flush(ctx, out->p, out->len);
+        out->len = 0;
+    }
+    return !out->failed;
+}
+
+// ---- hit testing ----
+
+static bool inside(lu x, lu y, lu bx, lu by, lu bw, lu bh) {
+    return x >= bx && y >= by && x < bx + bw && y < by + bh;
+}
+
+static dom_node* hit_box(const lbox* b, lu x, lu y, uint32_t depth) {
+    if (depth > LAYOUT_MAX_DEPTH + 8) {
+        return NULL;
+    }
+    if (b->flags & LBF_INLINE_CHILDREN) {
+        dom_node* found = NULL;
+        for (const lfrag* f = b->frags; f; f = f->next) {
+            if (!inside(x, y, f->x, f->y, f->w, f->h)) {
+                continue;
+            }
+            const lbox* o = f->box;
+            if (o->kind == LB_TEXT || o->kind == LB_INLINE || o->kind == LB_BR) {
+                found = o->node ? o->node : found;
+            } else {
+                dom_node* d = hit_box(o, x, y, depth + 1);
+                found = d ? d : o->node;
+            }
+        }
+        if (found) {
+            return found;
+        }
+    } else {
+        dom_node* found = NULL;
+        for (const lbox* c = b->first; c; c = c->next) {
+            if (c->kind == LB_TGROUP || c->kind == LB_TROW || inside(x, y, c->x, c->y, c->w, c->h)) {
+                dom_node* d = hit_box(c, x, y, depth + 1);
+                if (d) {
+                    found = d;
+                }
+            }
+        }
+        if (found) {
+            return found;
+        }
+    }
+    return inside(x, y, b->x, b->y, b->w, b->h) ? b->node : NULL;
+}
+
+dom_node* layout_hit(const layout_tree* t, int32_t x, int32_t y) {
+    if (t->root == NULL) {
+        return NULL;
+    }
+    return hit_box(t->root, (lu) x * LU_ONE, (lu) y * LU_ONE, 0);
+}
+
+bool layout_node_top(const dom_node* n, int32_t* y) {
+    const lbox* b = (const lbox*) n->box;
+    if (b == NULL) {
+        return false;
+    }
+    *y = (int32_t) (b->y >> 6);
+    return true;
+}

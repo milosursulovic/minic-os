@@ -19,6 +19,7 @@
 #include "../syscall/handlers/system.h"
 #include "../../proc/process.h"
 #include "../smp/smp.h"
+#include "../syscall/syslat.h"
 #include "../smp/lapic.h"
 #include "../mm/ustack/ustack.h"
 #include "../security/random/random.h"
@@ -675,7 +676,31 @@ void console_type_char(char c) {
     }
 }
 
+static void interrupt_handler_timed(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs);
+
+static uint64_t isr_rdtsc(void) {
+    uint32_t lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t) hi << 32) | lo;
+}
+
+// Times every interrupt for syslat (it runs inside whatever stretch it
+// interrupted): until it returns, or until it switches tasks (yield() ends
+// the timing there - syslat_interrupt_switch()).
 void interrupt_handler(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
+    cpu_state* c = &g_cpus[cpu_index()];
+    uint64_t outer_start = c->isr_start;  // nested in another one's timing
+    c->isr_start = isr_rdtsc();
+    c->isr_vector = vector;
+    interrupt_handler_timed(vector, error_code, saved_rip, saved_cs);
+    c = &g_cpus[cpu_index()];
+    if (c->isr_start != 0) {
+        syslat_interrupt(vector, isr_rdtsc() - c->isr_start);
+    }
+    c->isr_start = outer_start != 0 ? isr_rdtsc() : 0;
+}
+
+static void interrupt_handler_timed(uint64_t vector, uint64_t error_code, uint64_t saved_rip, uint64_t saved_cs) {
     // Every interrupt's arrival time (and where it landed) feeds the
     // CSPRNG's entropy pool - lock-free, safe before the kernel lock.
     random_add_event((vector << 56) ^ saved_rip);

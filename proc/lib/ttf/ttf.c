@@ -583,17 +583,22 @@ static int64_t ceil16(int64_t v) {
 
 bool ttf_outline_glyph(const ttf_font* font, uint32_t glyph, uint32_t pixel_size, ttf_workspace* ws,
                        ttf_bitmap* out) {
+    return ttf_outline_glyph_fx(font, glyph, pixel_size << 6, 0, ws, out);
+}
+
+bool ttf_outline_glyph_fx(const ttf_font* font, uint32_t glyph, uint32_t size64, int32_t x_offset64, ttf_workspace* ws,
+                          ttf_bitmap* out) {
     out->width = 0;
     out->height = 0;
     out->left = 0;
     out->top = 0;
     out->coverage = NULL;
     xform t;
-    t.a = ((int64_t) pixel_size << 16) / font->units_per_em;
+    t.a = ((int64_t) size64 << 10) / font->units_per_em;
     t.d = t.a;
     t.b = 0;
     t.c = 0;
-    t.e = 0;
+    t.e = (int64_t) x_offset64 << 10;
     t.f = 0;
     ws->edge_count = 0;
     ws->overflow = false;

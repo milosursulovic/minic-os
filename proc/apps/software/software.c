@@ -52,6 +52,7 @@ static int g_scroll;
 // line and clears g_busy. g_done tells the UI to reload its lists.
 static volatile int g_job;
 static volatile bool g_busy;
+static int g_worker = -1;  // the last worker thread's handle
 static volatile bool g_done;
 static char g_job_name[32];
 static char g_job_status[96];
@@ -154,7 +155,14 @@ static void start_job(int job, const char* name, const char* working) {
     g_job = job;
     g_busy = true;
     gt_widget_set_text(g_status, working);
-    if (gt_thread_create((uint64_t) &worker_entry) < 0) {
+    // The last worker has cleared g_busy and is exiting: wait for it and
+    // close its handle (a process has 64; each thread holds one).
+    if (g_worker >= 0) {
+        gt_thread_join(g_worker);
+        gt_handle_close(g_worker);
+    }
+    g_worker = gt_thread_create((uint64_t) &worker_entry);
+    if (g_worker < 0) {
         g_busy = false;
         g_job = JOB_NONE;
         gt_widget_set_text(g_status, "Couldn't start the request.");

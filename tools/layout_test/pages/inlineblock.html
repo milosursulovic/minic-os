@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><title>inline-block</title>
+<style>
+.ib { display: inline-block; border: 1px solid; padding: 3px; margin: 2px; }
+.w { width: 100px; }
+</style></head>
+<body>
+<p>before <span class="ib">inline block</span> after</p>
+<p>before <span class="ib w">fixed width inline block with wrapping text</span> after</p>
+<p>before <span class="ib">two<br>lines</span> after</p>
+<p>before <span class="ib" style="font-size:30px">big</span> after</p>
+<p>before <span class="ib" style="overflow:hidden">clipped baseline</span> after</p>
+<p>before <span class="ib"></span> empty</p>
+<div style="width:250px"><span class="ib">one</span> <span class="ib">two</span> <span class="ib">three</span> <span class="ib">four</span> <span class="ib">five</span> <span class="ib">six</span></div>
+<p>before <span class="ib" style="vertical-align:middle;height:40px">mid</span> after <span class="ib" style="vertical-align:top">top</span></p>
+<p>table: <span style="display:inline-table;border:1px solid"><span style="display:table-cell">cell</span></span> after</p>
+<div style="display:inline-block;width:45%">half</div><div style="display:inline-block;width:45%">half</div>
+<p><button>Button</button> text</p>
+</body></html>

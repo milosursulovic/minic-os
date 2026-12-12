@@ -81,19 +81,29 @@ void serial_print(const char* s) {
     }
 }
 
-void vga_putc(char c) {
+static void vga_put_char(char c) {
     g_vga[g_vga_cursor].character = (uint8_t) c;
     g_vga[g_vga_cursor].color = 0x0F;
     g_vga_cursor = g_vga_cursor + 1;
-    vga_update_cursor(g_vga_cursor);
     term_scrollback_append(c);
 }
 
+void vga_putc(char c) {
+    vga_put_char(c);
+    vga_update_cursor(g_vga_cursor);
+}
+
+// The hardware cursor moves once per string: it is four port writes, each
+// a VM exit under a hypervisor - per character they made printing a line
+// cost milliseconds.
 void vga_print(const char* s) {
     int i = 0;
     while (s[i] != '\0') {
-        vga_putc(s[i]);
+        vga_put_char(s[i]);
         i = i + 1;
+    }
+    if (i > 0) {
+        vga_update_cursor(g_vga_cursor);
     }
 }
 

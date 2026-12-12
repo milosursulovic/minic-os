@@ -145,6 +145,25 @@ int vfs_read(const char* path, uint8_t* buf, uint32_t max_len, uint8_t caller_ui
     return -1;
 }
 
+bool vfs_has_read_at(const char* path) {
+    int m = vfs_find_mount(path);
+    return m >= 0 && g_mounts[m].backend == BACKEND_EXT2;
+}
+
+int vfs_read_at(const char* path, uint64_t offset, uint8_t* buf, uint32_t len) {
+    int m = vfs_find_mount(path);
+    if (m < 0) {
+        return -1;
+    }
+    if (len > VFS_READ_AT_MAX) {
+        len = VFS_READ_AT_MAX;
+    }
+    if (g_mounts[m].backend == BACKEND_EXT2) {
+        return ext2_read_at(vfs_strip_prefix(path, m), offset, buf, len);
+    }
+    return -1;
+}
+
 uint8_t* vfs_read_whole(const char* path, uint32_t max_len, uint32_t* len_out, uint8_t caller_uid) {
     uint32_t size;
     bool is_dir;

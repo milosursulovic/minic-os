@@ -119,6 +119,31 @@ bool blockdev_read_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
     return ata_read_sector_drive(dev, lba, buffer);
 }
 
+// `count` consecutive sectors. ATA reads them with one command per
+// BLOCKDEV_RUN_MAX sectors (the sound mixer is fed between runs); the
+// other backends go a sector at a time.
+bool blockdev_read_sectors(uint8_t dev, uint32_t lba, uint32_t count, uint8_t* buffer) {
+    if (dev >= BLOCKDEV_COUNT || g_backend[dev] != BACKEND_ATA) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (!blockdev_read_sector(dev, lba + i, &buffer[i * 512])) {
+                return false;
+            }
+        }
+        return true;
+    }
+    while (count > 0) {
+        uint32_t run = count < BLOCKDEV_RUN_MAX ? count : BLOCKDEV_RUN_MAX;
+        audio_tick();
+        if (!ata_read_sectors_drive(dev, lba, run, buffer)) {
+            return false;
+        }
+        lba += run;
+        buffer += run * 512;
+        count -= run;
+    }
+    return true;
+}
+
 bool blockdev_write_sector(uint8_t dev, uint32_t lba, uint8_t* buffer) {
     if (dev >= BLOCKDEV_COUNT || g_backend[dev] == BACKEND_NONE) {
         return false;

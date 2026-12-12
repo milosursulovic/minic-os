@@ -122,15 +122,42 @@ void bb_put_pixel(uint32_t x, uint32_t y, uint32_t color) {
     g_backbuffer[y * g_bb_width + x] = color;
 }
 
+// Row fills and copies with one string instruction each: the kernel builds
+// at -O0, where a bb_put_pixel() call per pixel made a full redraw (several
+// screen-sized passes) cost tens of milliseconds.
+static void fill32(uint32_t* dst, uint32_t value, uint64_t n) {
+    __asm__ volatile("rep stosl" : "+D"(dst), "+c"(n) : "a"(value) : "memory");
+}
+
+static void copy32(void* dst, const uint32_t* src, uint64_t n) {
+    __asm__ volatile("rep movsl" : "+D"(dst), "+S"(src), "+c"(n) : : "memory");
+}
+
+// Clips [x, x + w) to [0, limit) - x is a signed screen coordinate passed
+// as uint32_t (a window partly off the left edge). Returns the visible
+// width; *skip is how many columns were cut off at the start.
+static uint32_t clip_span(uint32_t x, uint32_t w, uint32_t limit, uint32_t* skip) {
+    int64_t start = (int32_t) x;
+    int64_t end = start + (int64_t) w;
+    *skip = 0;
+    if (start < 0) {
+        *skip = (uint32_t) -start;
+        start = 0;
+    }
+    if (end > (int64_t) limit) {
+        end = limit;
+    }
+    return end > start ? (uint32_t) (end - start) : 0;
+}
+
 static void bb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color) {
-    uint32_t row = 0;
-    while (row < h) {
-        uint32_t col = 0;
-        while (col < w) {
-            bb_put_pixel(x + col, y + row, color);
-            col = col + 1;
-        }
-        row = row + 1;
+    uint32_t skip_x, skip_y;
+    uint32_t cols = clip_span(x, w, g_bb_width, &skip_x);
+    uint32_t rows = clip_span(y, h, g_bb_height, &skip_y);
+    uint32_t x0 = (uint32_t) ((int32_t) x + (int32_t) skip_x);
+    uint32_t y0 = (uint32_t) ((int32_t) y + (int32_t) skip_y);
+    for (uint32_t row = 0; row < rows && cols > 0; row++) {
+        fill32(&g_backbuffer[(uint64_t) (y0 + row) * g_bb_width + x0], color, cols);
     }
 }
 
@@ -660,16 +687,14 @@ bool window_query(int id, int32_t* body_x, int32_t* body_y, uint32_t* body_width
 }
 
 static void draw_window_content(window* w) {
-    uint32_t body_height = window_body_height(w);
-    uint32_t body_y = window_body_screen_y(w);
-    uint32_t row = 0;
-    while (row < body_height) {
-        uint32_t col = 0;
-        while (col < w->width) {
-            bb_put_pixel((uint32_t) w->x + col, body_y + row, w->content[row * w->content_w + col]);
-            col = col + 1;
-        }
-        row = row + 1;
+    uint32_t skip_x, skip_y;
+    uint32_t cols = clip_span((uint32_t) w->x, w->width, g_bb_width, &skip_x);
+    uint32_t rows = clip_span(window_body_screen_y(w), window_body_height(w), g_bb_height, &skip_y);
+    uint32_t x0 = (uint32_t) (w->x + (int32_t) skip_x);
+    uint32_t y0 = (uint32_t) ((int32_t) window_body_screen_y(w) + (int32_t) skip_y);
+    for (uint32_t row = 0; row < rows && cols > 0; row++) {
+        copy32(&g_backbuffer[(uint64_t) (y0 + row) * g_bb_width + x0],
+               &w->content[(uint64_t) (skip_y + row) * w->content_w + skip_x], cols);
     }
 }
 
@@ -836,10 +861,46 @@ static void draw_title_text(window* w) {
     }
 }
 
+// Redraw timing for `syslat`: a redraw often runs from the timer ISR, so
+// its time lands on whatever syscall that interrupted.
+static uint64_t g_redraw_count;
+static uint64_t g_redraw_cycles;
+static uint64_t g_redraw_max_cycles;
+
+static uint64_t redraw_rdtsc(void) {
+    uint32_t lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t) hi << 32) | lo;
+}
+
+static void compositor_redraw_frame(void);
+
 void compositor_redraw(void) {
     if (!g_fb_enabled || !ensure_backbuffer()) {
         return;
     }
+    uint64_t start = redraw_rdtsc();
+    compositor_redraw_frame();
+    uint64_t cycles = redraw_rdtsc() - start;
+    g_redraw_count++;
+    g_redraw_cycles += cycles;
+    if (cycles > g_redraw_max_cycles) {
+        g_redraw_max_cycles = cycles;
+    }
+}
+
+void compositor_stats(uint64_t* count, uint64_t* total_cycles, uint64_t* max_cycles, bool reset) {
+    *count = g_redraw_count;
+    *total_cycles = g_redraw_cycles;
+    *max_cycles = g_redraw_max_cycles;
+    if (reset) {
+        g_redraw_count = 0;
+        g_redraw_cycles = 0;
+        g_redraw_max_cycles = 0;
+    }
+}
+
+static void compositor_redraw_frame(void) {
     bb_fill_rect(0, 0, g_fb_width, g_fb_height, WINDOW_BACKGROUND_COLOR);
     int i = 0;
     while (i < g_window_zorder_count) {
@@ -874,14 +935,8 @@ void compositor_redraw(void) {
     // a guest-side timer preemption from landing here too - belt and
     // suspenders, not a substitute for the back buffer itself.
     uint64_t saved_flags = disable_interrupts();
-    uint32_t y = 0;
-    while (y < g_fb_height) {
-        uint32_t x = 0;
-        while (x < g_fb_width) {
-            fb_put_pixel(x, y, g_backbuffer[y * g_bb_width + x]);
-            x = x + 1;
-        }
-        y = y + 1;
+    for (uint32_t y = 0; y < g_fb_height; y++) {
+        copy32((void*) (g_fb_vaddr + (uint64_t) y * g_fb_pitch), &g_backbuffer[(uint64_t) y * g_bb_width], g_fb_width);
     }
     restore_interrupts(saved_flags);
 }

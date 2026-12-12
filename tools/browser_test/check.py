@@ -19,7 +19,13 @@
 # sheets read from the files the server sends. Element, distinct-style and
 # rule counts, dump size and the dump's SHA-256 must match.
 #
-# usage: check.py <serial log> <build/tls_test dir> [html_host_test] [css_host_test]
+# And, for HTML, a `layout` line (the geometry dump's size and SHA-256,
+# against tools/layout_test/layout_host_test geom at the browser's
+# viewport) and a `render` line (the whole document painted, against
+# layout_host_test render); anything else must answer "none". The clicks on
+# /html/links.html must go where CLICKS says.
+#
+# usage: check.py <serial log> <build/tls_test dir> [html_host_test] [css_host_test] [layout_host_test]
 import hashlib
 import os
 import re
@@ -30,10 +36,20 @@ import tempfile
 log, certs = sys.argv[1], sys.argv[2]
 HTML_HOST_TEST = sys.argv[3] if len(sys.argv) > 3 else "build/tools/html_host_test"
 CSS_HOST_TEST = sys.argv[4] if len(sys.argv) > 4 else "build/tools/css_host_test"
+LAYOUT_HOST_TEST = sys.argv[5] if len(sys.argv) > 5 else "build/tools/layout_host_test"
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Where server.py serves each page from, so its relative sheets resolve.
-SERVED = {"/html/": os.path.join(HERE, "pages"), "/csspages/": os.path.join(HERE, "..", "css_test", "pages")}
+SERVED = {"/html/": os.path.join(HERE, "pages"), "/csspages/": os.path.join(HERE, "..", "css_test", "pages"),
+          "/layoutpages/": os.path.join(HERE, "..", "layout_test", "pages")}
 CA = os.path.join(certs, "root_ec.crt")
+
+CLICKS = {
+    "block": ("http://10.0.2.2:8100/plain", "http://10.0.2.2:8100/plain"),
+    "relative": ("http://10.0.2.2:8100/html/doc.html", "http://10.0.2.2:8100/html/doc.html"),
+    "javascript": ("none", None),
+    "fragment": ("none", None),
+    "after-fragment": ("none", None),
+}
 
 MUST_FAIL = {
     "http://10.0.2.2:8100/loop": "redirects",
@@ -103,13 +119,29 @@ def expected_style(url, body_path, got):
                                      len(r.stdout), hashlib.sha256(r.stdout).hexdigest())
 
 
-def expected(url, got_style):
+def expected_layout(url, body_path, head, got):
+    # HTML only: Content-Type text/html or application/xhtml+xml, or none.
+    m = re.search(rb"(?im)^content-type:[ \t]*([^;\r\n \t]*)", head)
+    if m and m.group(1).lower() not in (b"text/html", b"application/xhtml+xml"):
+        return "none", "none"
+    m = re.match(r"(\d+) (\d+) ", got or "")
+    if not m:
+        return None, None
+    vw, vh = m.group(1), m.group(2)
+    page = served_file(url) or body_path
+    geom = subprocess.run([LAYOUT_HOST_TEST, "geom", page, vw, vh], stdout=subprocess.PIPE, check=True).stdout
+    r = subprocess.run([LAYOUT_HOST_TEST, "render", page, vw, vh], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                       check=True).stdout.decode().split()
+    return "%s %s %d %s" % (vw, vh, len(geom), hashlib.sha256(geom).hexdigest()), " ".join(r[1:])
+
+
+def expected(url, got_style, got_layout):
     host_url = url.replace("10.0.2.2", "127.0.0.1")
     with tempfile.TemporaryDirectory() as tmp:
         h, b, w = (os.path.join(tmp, n) for n in ("h", "b", "w"))
         code, final = curl(host_url, b, True, h)
         if code:
-            return None, code, "", None, None
+            return None, code, "", None, None, None, None
         curl(host_url, w, False)
         head, redirects = last_block(open(h, "rb").read())
         if not os.path.exists(b):
@@ -118,12 +150,14 @@ def expected(url, got_style):
         wire = open(w, "rb").read() if os.path.exists(w) else b""
         dom = expected_dom(b)
         style = expected_style(url, b, got_style)
+        layout, render = expected_layout(url, b, head, got_layout)
     line = "%d %d %d %d %d %s %s" % (int(head.split()[1]), redirects, len(head), len(body), len(wire),
                                      hashlib.sha256(head).hexdigest(), hashlib.sha256(body).hexdigest())
-    return line, 0, final.replace("127.0.0.1", "10.0.2.2"), dom, style
+    return line, 0, final.replace("127.0.0.1", "10.0.2.2"), dom, style, layout, render
 
 
-got, finals, doms, styles = {}, {}, {}, {}
+got, finals, doms, styles, layouts, renders, clicks, click_finals = {}, {}, {}, {}, {}, {}, {}, {}
+resized = {}  # (tag, url) -> {"style": ..., "layout": ..., "render": ...}
 for raw in open(log, "rb").read().decode(errors="replace").splitlines():
     raw = re.sub(r" \[task=[^]]*\]", "", raw).strip()
     m = re.search(r"browser: (\S+) => (.*) end=0x0$", raw)
@@ -138,6 +172,22 @@ for raw in open(log, "rb").read().decode(errors="replace").splitlines():
     m = re.search(r"browser: (\S+) style=(.*) end=0x0$", raw)
     if m:
         styles[m.group(1)] = m.group(2).strip()
+    m = re.search(r"browser: (\S+) layout=(.*) end=0x0$", raw)
+    if m:
+        layouts[m.group(1)] = m.group(2).strip()
+    m = re.search(r"browser: (\S+) render=(.*) end=0x0$", raw)
+    if m:
+        renders[m.group(1)] = m.group(2).strip()
+    m = re.search(r"browser: (resized\d+) (\S+) (style|layout|render)=(.*) end=0x0$", raw)
+    if m:
+        resized.setdefault((m.group(1), m.group(2)), {})[m.group(3)] = m.group(4).strip()
+        continue
+    m = re.search(r"browser: click (\S+) => (.*) end=0x0$", raw)
+    if m:
+        clicks[m.group(1)] = m.group(2).strip()
+    m = re.search(r"browser: click (\S+) final=(.*) end=0x0$", raw)
+    if m:
+        click_finals[m.group(1)] = m.group(2).strip()
 
 failures = 0
 for url, line in got.items():
@@ -147,14 +197,40 @@ for url, line in got.items():
         ok = line == want
         print("%-4s %-45s %s (curl exit %s)" % ("ok" if ok else "FAIL", url, line, code))
     else:
-        want, code, final, dom, style = expected(url, styles.get(url))
+        want, code, final, dom, style, layout, render = expected(url, styles.get(url), layouts.get(url))
         ok = (line == want and finals.get(url) == final and doms.get(url) == dom
-              and style is not None and styles.get(url) == style)
-        print("%-4s %-45s %s  dom %s  style %s" % ("ok" if ok else "FAIL", url, line[:30], (doms.get(url) or "-")[:20],
-                                                (styles.get(url) or "-")[:30]))
+              and style is not None and styles.get(url) == style
+              and layout is not None and layouts.get(url) == layout and renders.get(url) == render)
+        print("%-4s %-45s %s  dom %s  style %s  layout %s  render %s" % (
+            "ok" if ok else "FAIL", url, line[:30], (doms.get(url) or "-")[:20], (styles.get(url) or "-")[:30],
+            (layouts.get(url) or "-")[:24], (renders.get(url) or "-")[:24]))
         if not ok:
-            print("     want %s final=%s dom=%s style=%s" % (want, final, dom, style))
-            print("     got  %s final=%s dom=%s style=%s" % (line, finals.get(url), doms.get(url), styles.get(url)))
+            print("     want %s final=%s dom=%s style=%s layout=%s render=%s" % (want, final, dom, style, layout, render))
+            print("     got  %s final=%s dom=%s style=%s layout=%s render=%s" % (
+                line, finals.get(url), doms.get(url), styles.get(url), layouts.get(url), renders.get(url)))
     failures += not ok
-print("%d loads, %d failures" % (len(got), failures))
+# After each resize the page was styled and laid out again for the new
+# viewport: the host does the same at that size.
+for (tag, url), lines in sorted(resized.items()):
+    page = served_file(url)
+    want_style = expected_style(url, page, lines.get("style"))
+    head = b"Content-Type: text/html\r\n"
+    want_layout, want_render = expected_layout(url, page, head, lines.get("layout"))
+    ok = (want_style is not None and lines.get("style") == want_style and lines.get("layout") == want_layout
+          and lines.get("render") == want_render)
+    print("%-4s %s %-36s style %s  layout %s" % ("ok" if ok else "FAIL", tag, url, (lines.get("style") or "-")[:24],
+                                               (lines.get("layout") or "-")[:24]))
+    if not ok:
+        print("     want style=%s layout=%s render=%s" % (want_style, want_layout, want_render))
+        print("     got  style=%s layout=%s render=%s" % (lines.get("style"), lines.get("layout"), lines.get("render")))
+    failures += not ok
+if not resized:
+    print("FAIL no resize lines")
+    failures += 1
+
+for name, (want, want_final) in CLICKS.items():
+    ok = clicks.get(name) == want and click_finals.get(name) == want_final
+    print("%-4s click %-36s %s final=%s" % ("ok" if ok else "FAIL", name, clicks.get(name), click_finals.get(name)))
+    failures += not ok
+print("%d loads, %d clicks, %d failures" % (len(got), len(CLICKS), failures))
 sys.exit(1 if failures or not got else 0)
