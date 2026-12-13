@@ -469,6 +469,334 @@ static bool parse_cursor(const css_tokens* ts, uint32_t i, uint32_t end, int p, 
     return true;
 }
 
+// ---- backgrounds ----
+//
+// Every background longhand is a list of layers (CV_LIST, n >= 1), one
+// value per comma-separated layer:
+//   image          CV_URL, or none (a gradient too: accepted, not painted)
+//   position-x/-y  CV_LEN: a percentage plus an offset (left 10px = 0% + 10px,
+//                  right 10px = 100% - 10px); kw = 1 marks a percentage
+//   size           cover / contain, or CV_LIST of two: CV_LEN or auto each
+//   repeat         CV_KW: kw horizontal, n vertical
+//   attachment, origin, clip: CV_KW
+// The layer count is the image list's; shorter lists repeat (Backgrounds 3).
+
+#define MAX_LAYERS 32
+
+static bool layer_list(arena* mem, const css_value* items, uint32_t n, css_value* out) {
+    css_value* arr = (css_value*) arena_alloc(mem, sizeof(css_value) * (n ? n : 1));
+    if (arr == NULL) {
+        return false;
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        arr[k] = items[k];
+    }
+    *out = (css_value){0};
+    out->type = CV_LIST;
+    out->u.p = arr;
+    out->n = n;
+    return true;
+}
+
+static bool bg_image_layer(const css_tokens* ts, uint32_t c, css_value* out) {
+    const css_token* t = &ts->t[c];
+    *out = (css_value){0};
+    if (css_is_ident(t, "none")) {
+        *out = kw_value(K_NONE);
+        return true;
+    }
+    if (t->type == CT_URL) {
+        out->type = CV_URL;
+        out->u.p = t->s;
+        out->n = t->len;
+        return true;
+    }
+    if (t->type != CT_FUNCTION) {
+        return false;
+    }
+    if (css_ieq(t->s, t->len, "url")) {
+        uint32_t a = css_skip_ws(ts, c + 1, t->end);
+        if (a >= t->end || ts->t[a].type != CT_STRING || css_skip_ws(ts, a + 1, t->end) != t->end) {
+            return false;
+        }
+        out->type = CV_URL;
+        out->u.p = ts->t[a].s;
+        out->n = ts->t[a].len;
+        return true;
+    }
+    static const char g_gradients[] = "linear-gradient radial-gradient conic-gradient repeating-linear-gradient "
+                                      "repeating-radial-gradient repeating-conic-gradient";
+    if (in_list(g_gradients, t->s, t->len)) {
+        *out = kw_value(K_NONE);  // not painted yet
+        return true;
+    }
+    return false;
+}
+
+static uint16_t comp_kw(const css_tokens* ts, uint32_t c, const char* list) {
+    const css_token* t = &ts->t[c];
+    if (t->type != CT_IDENT || !in_list(list, t->s, t->len)) {
+        return K_INVALID;
+    }
+    return kw_find(t->s, t->len);
+}
+
+static bool bg_lp(arena* mem, const css_tokens* ts, uint32_t c, uint32_t end, unsigned extra, css_value* out) {
+    if (!css_parse_length(mem, ts, c, comp_end(ts, c, end), CSS_LP_LENGTH | CSS_LP_PERCENT | CSS_LP_UNITLESS_ZERO | extra,
+                          out)
+        || (out->type != CV_LEN && out->type != CV_CALC)) {
+        return false;
+    }
+    if (ts->t[c].type == CT_PERCENT) {
+        out->kw = 1;  // a percentage, even 0%
+    }
+    return true;
+}
+
+typedef struct {
+    uint16_t kw;     // left right top bottom center, or 0 for a bare offset
+    bool has_off;
+    css_value off;
+} bg_pos_item;
+
+static bool x_kw(uint16_t k) {
+    return k == K_LEFT || k == K_RIGHT;
+}
+static bool y_kw(uint16_t k) {
+    return k == K_TOP || k == K_BOTTOM;
+}
+
+// One axis: an edge keyword (or center) with an optional offset, or a bare offset.
+static bool bg_axis(const bg_pos_item* it, css_value* out) {
+    *out = (css_value){0};
+    out->type = CV_LEN;
+    out->unit = U_PX;
+    if (it->kw == 0) {
+        *out = it->off;
+        return true;
+    }
+    float base = it->kw == K_CENTER ? 50 : (it->kw == K_RIGHT || it->kw == K_BOTTOM) ? 100 : 0;
+    if (it->has_off && it->off.type != CV_LEN) {
+        return base == 0 && (*out = it->off, true);  // calc() from the near edge only
+    }
+    if (it->has_off) {
+        *out = it->off;
+        if (base == 100) {  // from the far edge: 100% - offset
+            out->num = -out->num;
+            out->pct = -out->pct;
+        }
+    }
+    out->pct += base;
+    if (out->pct != 0 || !it->has_off) {
+        out->kw = 1;
+    }
+    return true;
+}
+
+// <bg-position> from n components (1-4).
+static bool parse_bg_position(arena* mem, const css_tokens* ts, const uint32_t* cs, uint32_t n, uint32_t end,
+                              bool quirks, css_value* x, css_value* y) {
+    if (n < 1 || n > 4) {
+        return false;
+    }
+    bg_pos_item it[4];
+    for (uint32_t k = 0; k < n; k++) {
+        it[k] = (bg_pos_item){0};
+        it[k].kw = comp_kw(ts, cs[k], "left right top bottom center");
+        if (it[k].kw == K_INVALID
+            && !bg_lp(mem, ts, cs[k], end, CSS_LP_NEGATIVE | (quirks ? CSS_LP_QUIRKY : 0), &it[k].off)) {
+            return false;
+        }
+    }
+    bg_pos_item a, b;
+    bg_pos_item center = {K_CENTER, false, {0}};
+    if (n == 1) {
+        a = it[0];
+        b = center;
+        if (y_kw(a.kw)) {
+            b = a;
+            a = center;
+        }
+    } else if (n == 2) {
+        a = it[0];
+        b = it[1];
+        if (a.kw && b.kw && (y_kw(a.kw) || x_kw(b.kw))) {
+            bg_pos_item t = a;
+            a = b;
+            b = t;
+        }
+        if (y_kw(a.kw) || x_kw(b.kw)) {
+            return false;
+        }
+    } else {
+        // [center | edge offset?] && [center | edge offset?]: two groups.
+        bg_pos_item g[2];
+        uint32_t k = 0;
+        for (int gi = 0; gi < 2; gi++) {
+            if (k >= n || it[k].kw == 0) {
+                return false;
+            }
+            g[gi] = it[k++];
+            if (k < n && it[k].kw == 0) {
+                if (g[gi].kw == K_CENTER) {
+                    return false;
+                }
+                g[gi].has_off = true;
+                g[gi].off = it[k++].off;
+            }
+        }
+        if (k != n) {
+            return false;
+        }
+        a = g[0];
+        b = g[1];
+        if (y_kw(a.kw) || x_kw(b.kw)) {
+            bg_pos_item t = a;
+            a = b;
+            b = t;
+        }
+        if (y_kw(a.kw) || x_kw(b.kw)) {
+            return false;
+        }
+    }
+    return bg_axis(&a, x) && bg_axis(&b, y);
+}
+
+static bool parse_bg_size(arena* mem, const css_tokens* ts, const uint32_t* cs, uint32_t n, uint32_t end,
+                          css_value* out) {
+    if (n == 1) {
+        uint16_t k = comp_kw(ts, cs[0], "cover contain");
+        if (k != K_INVALID) {
+            *out = kw_value(k);
+            return true;
+        }
+    }
+    if (n < 1 || n > 2) {
+        return false;
+    }
+    css_value pair[2] = {kw_value(K_AUTO), kw_value(K_AUTO)};
+    for (uint32_t k = 0; k < n; k++) {
+        if (comp_kw(ts, cs[k], "auto") == K_INVALID && !bg_lp(mem, ts, cs[k], end, 0, &pair[k])) {
+            return false;
+        }
+    }
+    return layer_list(mem, pair, 2, out);
+}
+
+static bool parse_bg_repeat(const css_tokens* ts, const uint32_t* cs, uint32_t n, css_value* out) {
+    static const char g_rep[] = "repeat space round no-repeat";
+    uint16_t x, y;
+    if (n == 1) {
+        x = comp_kw(ts, cs[0], "repeat-x repeat-y repeat space round no-repeat");
+        if (x == K_INVALID) {
+            return false;
+        }
+        y = x;
+        if (x == K_REPEAT_X) {
+            x = K_REPEAT;
+            y = K_NO_REPEAT;
+        } else if (x == K_REPEAT_Y) {
+            x = K_NO_REPEAT;
+            y = K_REPEAT;
+        }
+    } else if (n == 2) {
+        x = comp_kw(ts, cs[0], g_rep);
+        y = comp_kw(ts, cs[1], g_rep);
+        if (x == K_INVALID || y == K_INVALID) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    *out = kw_value(x);
+    out->n = y;
+    return true;
+}
+
+static const char* bg_keywords(int p) {
+    return p == P_BACKGROUND_ATTACHMENT ? "scroll fixed local"
+           : p == P_BACKGROUND_ORIGIN   ? "border-box padding-box content-box"
+                                        : "border-box padding-box content-box text";
+}
+
+// The layer ranges of [i, end), split at top-level commas.
+static uint32_t bg_layers(const css_tokens* ts, uint32_t i, uint32_t end, uint32_t* s, uint32_t* e) {
+    uint32_t n = 0;
+    uint32_t start = i;
+    for (uint32_t k = i;; k = css_next(ts, k)) {
+        if (k >= end || ts->t[k].type == CT_COMMA) {
+            if (n == MAX_LAYERS) {
+                return MAX_LAYERS + 1;
+            }
+            s[n] = start;
+            e[n++] = k > end ? end : k;
+            if (k >= end) {
+                return n;
+            }
+            start = k + 1;
+        }
+    }
+}
+
+static bool parse_bg(arena* mem, int p, const css_tokens* ts, uint32_t i, uint32_t end, bool quirks, css_value* out) {
+    uint32_t ls[MAX_LAYERS + 1], le[MAX_LAYERS + 1];
+    uint32_t nl = bg_layers(ts, i, end, ls, le);
+    if (nl > MAX_LAYERS) {
+        return false;
+    }
+    css_value items[MAX_LAYERS];
+    for (uint32_t l = 0; l < nl; l++) {
+        uint32_t cs[MAX_COMPS + 1];
+        uint32_t n = components(ts, ls[l], le[l], cs);
+        if (n == 0 || n > 4) {
+            return false;
+        }
+        css_value y;
+        bool ok;
+        switch (p) {
+        case P_BACKGROUND_IMAGE:
+            ok = n == 1 && bg_image_layer(ts, cs[0], &items[l]);
+            break;
+        case P_BACKGROUND_POSITION_X:
+        case P_BACKGROUND_POSITION_Y: {
+            // One axis: [center | [left | right | top | bottom] <lp>? | <lp>].
+            if (n > 2) {
+                return false;
+            }
+            bg_pos_item it = {0};
+            it.kw = comp_kw(ts, cs[0], p == P_BACKGROUND_POSITION_X ? "left right center" : "top bottom center");
+            uint32_t off = it.kw == K_INVALID ? 0 : 1;
+            if (n > off) {
+                if (it.kw == K_CENTER || n - off != 1
+                    || !bg_lp(mem, ts, cs[off], le[l], CSS_LP_NEGATIVE | (quirks ? CSS_LP_QUIRKY : 0), &it.off)) {
+                    return false;
+                }
+                it.has_off = true;
+            }
+            ok = (it.kw != K_INVALID || it.has_off) && bg_axis(&it, &items[l]);
+            break;
+        }
+        case P_BACKGROUND_SIZE:
+            ok = parse_bg_size(mem, ts, cs, n, le[l], &items[l]);
+            break;
+        case P_BACKGROUND_REPEAT:
+            ok = parse_bg_repeat(ts, cs, n, &items[l]);
+            break;
+        default: {
+            uint16_t k = n == 1 ? comp_kw(ts, cs[0], bg_keywords(p)) : K_INVALID;
+            ok = k != K_INVALID;
+            items[l] = kw_value(k);
+            break;
+        }
+        }
+        (void) y;
+        if (!ok) {
+            return false;
+        }
+    }
+    return layer_list(mem, items, nl, out);
+}
+
 static bool parse_longhand(arena* mem, int p, const css_tokens* ts, uint32_t i, uint32_t end, bool quirks,
                            css_value* out) {
     i = css_skip_ws(ts, i, end);
@@ -541,6 +869,8 @@ static bool parse_longhand(arena* mem, int p, const css_tokens* ts, uint32_t i, 
         return parse_list_style_type(ts, i, end, out);
     case PK_CURSOR:
         return parse_cursor(ts, i, end, p, out);
+    case PK_BG:
+        return parse_bg(mem, p, ts, i, end, quirks, out);
     case PK_OPACITY: {
         const css_token* t = &ts->t[i];
         if (end == i + 1 && t->type == CT_PERCENT) {
@@ -589,6 +919,7 @@ enum {
     SH_PLACE_CONTENT,
     SH_PLACE_ITEMS,
     SH_PLACE_SELF,
+    SH_BG_POSITION,
     // Logical shorthands: the two physical longhands of a "block"/"inline" pair.
     SH_PAIR,          // generic two-value pair (margin-block, padding-inline, inset-block, border-block-width...)
     SH_BORDER_PAIR,   // border-block / border-inline (width style color, both sides)
@@ -662,9 +993,9 @@ static bool resolve_name(const char* s, uint32_t len, prop_name* r) {
     static const char g_simple[] =
         "margin\0padding\0inset\0border-width\0border-style\0border-color\0border\0border-top\0border-right\0"
         "border-bottom\0border-left\0outline\0font\0background\0list-style\0flex\0flex-flow\0overflow\0"
-        "text-decoration\0gap\0place-content\0place-items\0place-self\0";
+        "text-decoration\0gap\0place-content\0place-items\0place-self\0background-position\0";
     uint32_t off = 0;
-    for (int sh = SH_MARGIN; sh <= SH_PLACE_SELF; sh++) {
+    for (int sh = SH_MARGIN; sh <= SH_BG_POSITION; sh++) {
         uint32_t n = slen(g_simple + off);
         if (css_ieq(s, len, g_simple + off)) {
             r->sh = (uint8_t) sh;
@@ -719,7 +1050,20 @@ static bool resolve_name(const char* s, uint32_t len, prop_name* r) {
         add_l(r, P_FONT_FAMILY);
         return true;
     case SH_BACKGROUND:
+        // The order parse_shorthand fills them in.
         add_l(r, P_BACKGROUND_COLOR);
+        add_l(r, P_BACKGROUND_IMAGE);
+        add_l(r, P_BACKGROUND_POSITION_X);
+        add_l(r, P_BACKGROUND_POSITION_Y);
+        add_l(r, P_BACKGROUND_SIZE);
+        add_l(r, P_BACKGROUND_REPEAT);
+        add_l(r, P_BACKGROUND_ATTACHMENT);
+        add_l(r, P_BACKGROUND_ORIGIN);
+        add_l(r, P_BACKGROUND_CLIP);
+        return true;
+    case SH_BG_POSITION:
+        add_l(r, P_BACKGROUND_POSITION_X);
+        add_l(r, P_BACKGROUND_POSITION_Y);
         return true;
     case SH_LIST_STYLE:
         add_l(r, P_LIST_STYLE_TYPE);
@@ -855,6 +1199,119 @@ typedef struct {
 
 static bool comp_longhand(const sh_ctx* c, int p, uint32_t start, uint32_t end, css_value* out) {
     return parse_longhand(c->mem, p, c->ts, start, comp_end(c->ts, start, end), c->quirks, out);
+}
+
+// background: per layer <bg-image> || <bg-position> [/ <bg-size>]? ||
+// <repeat-style> || <attachment> || <box> || <box>, the last layer also
+// || <color>; what a layer leaves out is reset. One box sets origin and
+// clip, two set origin then clip. vals: color, image, position-x/-y,
+// size, repeat, attachment, origin, clip.
+static bool parse_bg_shorthand(const sh_ctx* c, uint32_t i, uint32_t end, css_value* vals) {
+    const css_tokens* ts = c->ts;
+    uint32_t ls[MAX_LAYERS + 1], le[MAX_LAYERS + 1];
+    uint32_t nl = bg_layers(ts, i, end, ls, le);
+    if (nl > MAX_LAYERS) {
+        return false;
+    }
+    css_value lay[8][MAX_LAYERS];
+    for (uint32_t l = 0; l < nl; l++) {
+        uint32_t cs[MAX_COMPS + 1];
+        uint32_t n = components(ts, ls[l], le[l], cs);
+        if (n == 0 || n > MAX_COMPS) {
+            return false;
+        }
+        css_value v[8];
+        for (int k = 0; k < 8; k++) {
+            const css_value* init = css_initial_value((uint16_t) (P_BACKGROUND_IMAGE + k));
+            v[k] = ((const css_value*) init->u.p)[0];
+        }
+        bool img = false, pos = false, rep = false, att = false, color = false;
+        int boxes = 0;
+        uint32_t k = 0;
+        while (k < n) {
+            const css_token* t = &ts->t[cs[k]];
+            uint16_t kw;
+            if (!img && bg_image_layer(ts, cs[k], &v[0])) {
+                img = true;
+                k++;
+                continue;
+            }
+            if (!pos && (comp_kw(ts, cs[k], "left right top bottom center") != K_INVALID
+                         || t->type == CT_DIMENSION || t->type == CT_PERCENT || t->type == CT_NUMBER
+                         || t->type == CT_FUNCTION)) {
+                // The longest run of 1-4 components that is a position;
+                // none (a color function, say) tries the other parts.
+                uint32_t run = 0;
+                while (k + run < n && run < 4 && !css_is_delim(&ts->t[cs[k + run]], '/')) {
+                    run++;
+                }
+                css_value px = v[1], py = v[2];
+                while (run > 0 && !parse_bg_position(c->mem, ts, cs + k, run, le[l], c->quirks, &v[1], &v[2])) {
+                    run--;
+                }
+                if (run == 0) {
+                    v[1] = px;
+                    v[2] = py;
+                    goto not_position;
+                }
+                k += run;
+                pos = true;
+                if (k < n && css_is_delim(&ts->t[cs[k]], '/')) {
+                    k++;
+                    uint32_t m = n - k < 2 ? n - k : 2;
+                    while (m > 0 && !parse_bg_size(c->mem, ts, cs + k, m, le[l], &v[3])) {
+                        m--;
+                    }
+                    if (m == 0) {
+                        return false;
+                    }
+                    k += m;
+                }
+                continue;
+            }
+        not_position:
+            if (!rep && (k + 1 < n && parse_bg_repeat(ts, cs + k, 2, &v[4]))) {
+                rep = true;
+                k += 2;
+                continue;
+            }
+            if (!rep && parse_bg_repeat(ts, cs + k, 1, &v[4])) {
+                rep = true;
+                k++;
+                continue;
+            }
+            if (!att && (kw = comp_kw(ts, cs[k], "scroll fixed local")) != K_INVALID) {
+                v[5] = kw_value(kw);
+                att = true;
+                k++;
+                continue;
+            }
+            if (boxes < 2 && (kw = comp_kw(ts, cs[k], "border-box padding-box content-box")) != K_INVALID) {
+                if (boxes == 0) {
+                    v[6] = kw_value(kw);
+                }
+                v[7] = kw_value(kw);
+                boxes++;
+                k++;
+                continue;
+            }
+            if (!color && l == nl - 1 && comp_longhand(c, P_BACKGROUND_COLOR, cs[k], le[l], &vals[0])) {
+                color = true;
+                k++;
+                continue;
+            }
+            return false;
+        }
+        for (int p = 0; p < 8; p++) {
+            lay[p][l] = v[p];
+        }
+    }
+    for (int p = 0; p < 8; p++) {
+        if (!layer_list(c->mem, lay[p], nl, &vals[1 + p])) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // Fills vals[] (aligned with r->l) from [i, end). Longhands a shorthand
@@ -1006,26 +1463,23 @@ static bool parse_shorthand(const sh_ctx* c, const prop_name* r, uint32_t i, uin
         }
         return parse_font_family(c->mem, ts, cs[k], end, &vals[4]);
     }
-    case SH_BACKGROUND: {
-        // Only the color is supported: it must be in the last layer.
-        uint32_t last = i;
-        for (uint32_t k = i; k < end; k = css_next(ts, k)) {
-            if (ts->t[k].type == CT_COMMA) {
-                last = k + 1;
-            }
-        }
-        uint32_t lc[MAX_COMPS + 1];
-        uint32_t ln = components(ts, last, end, lc);
-        if (ln == 0 || ln > MAX_COMPS) {
+    case SH_BACKGROUND:
+        return parse_bg_shorthand(c, i, end, vals);
+    case SH_BG_POSITION: {
+        uint32_t ls[MAX_LAYERS + 1], le[MAX_LAYERS + 1];
+        uint32_t nl = bg_layers(ts, i, end, ls, le);
+        if (nl > MAX_LAYERS) {
             return false;
         }
-        for (uint32_t k = 0; k < ln; k++) {
-            css_value v;
-            if (comp_longhand(c, P_BACKGROUND_COLOR, lc[k], end, &v)) {
-                vals[0] = v;
+        css_value xs[MAX_LAYERS], ys[MAX_LAYERS];
+        for (uint32_t l = 0; l < nl; l++) {
+            uint32_t lc[MAX_COMPS + 1];
+            uint32_t ln = components(ts, ls[l], le[l], lc);
+            if (!parse_bg_position(c->mem, ts, lc, ln, le[l], c->quirks, &xs[l], &ys[l])) {
+                return false;
             }
         }
-        return true;
+        return layer_list(c->mem, xs, nl, &vals[0]) && layer_list(c->mem, ys, nl, &vals[1]);
     }
     case SH_LIST_STYLE: {
         // type || position || image; "none" goes to the image first, then the type.
@@ -1424,6 +1878,52 @@ static uint16_t weight_lighter(float w) {
     return w < 100 ? (uint16_t) w : w < 550 ? 100 : w < 750 ? 400 : 700;
 }
 
+// A background layer list with its lengths in px (positions, sizes);
+// the list is shared when nothing changes.
+static bool compute_bg_len(arena* mem, const css_value* v, const css_len_ctx* lc, css_value* o, bool* changed) {
+    *o = *v;
+    if (v->type == CV_CALC || (v->type == CV_LEN && v->unit != U_PX)) {
+        uint16_t pct_mark = v->kw;
+        if (!css_compute_length(mem, v, lc, o)) {
+            return false;
+        }
+        if (o->type == CV_LEN) {
+            o->kw = pct_mark;
+        }
+        *changed = true;
+    } else if (v->type == CV_LIST) {
+        const css_value* in = (const css_value*) v->u.p;
+        css_value items[2];
+        bool any = false;
+        for (uint32_t k = 0; k < v->n && k < 2; k++) {
+            if (!compute_bg_len(mem, &in[k], lc, &items[k], &any)) {
+                return false;
+            }
+        }
+        if (any) {
+            *changed = true;
+            return layer_list(mem, items, v->n, o);
+        }
+    }
+    return true;
+}
+
+static bool compute_bg(arena* mem, const css_value* v, const css_len_ctx* lc, css_value* o) {
+    *o = *v;
+    if (v->type != CV_LIST) {
+        return true;
+    }
+    const css_value* in = (const css_value*) v->u.p;
+    css_value items[MAX_LAYERS];
+    bool changed = false;
+    for (uint32_t k = 0; k < v->n && k < MAX_LAYERS; k++) {
+        if (!compute_bg_len(mem, &in[k], lc, &items[k], &changed)) {
+            return false;
+        }
+    }
+    return !changed || layer_list(mem, items, v->n, o);
+}
+
 bool css_compute_style(arena* mem, const css_value* spec, const bool* inherited, const css_compute_ctx* ctx,
                        css_style* out) {
     const css_style* par = ctx->parent;
@@ -1542,6 +2042,11 @@ bool css_compute_style(arena* mem, const css_value* spec, const bool* inherited,
             o.kw = U_PX;
             break;
         }
+        case PK_BG:
+            if (!compute_bg(mem, v, &lc, &o)) {
+                return false;
+            }
+            break;
         case PK_FWEIGHT:
             if (v->type == CV_KW) {
                 float pw = par != NULL ? par->v[P_FONT_WEIGHT].num : 400;
@@ -1711,8 +2216,8 @@ static void put_len(hbuf* out, const css_value* v) {
     } else if (v->pct != 0 && v->num != 0) {
         put_s(out, "calc(");
         css_fmt_number(out, v->pct);
-        put_s(out, "% + ");
-        put_px(out, v->num);
+        put_s(out, v->num < 0 ? "% - " : "% + ");
+        put_px(out, v->num < 0 ? -v->num : v->num);
         hbuf_putc(out, ')');
     } else if (v->pct != 0 || v->kw == 1) {
         css_fmt_number(out, v->pct);
@@ -1722,9 +2227,69 @@ static void put_len(hbuf* out, const css_value* v) {
     }
 }
 
+static void put_bg_layer(hbuf* out, uint16_t p, const css_value* v) {
+    switch (p) {
+    case P_BACKGROUND_IMAGE:
+        if (v->type == CV_URL) {
+            put_s(out, "url(");
+            put_string(out, (const char*) v->u.p, v->n);
+            hbuf_putc(out, ')');
+        } else {
+            put_s(out, "none");
+        }
+        return;
+    case P_BACKGROUND_POSITION_X:
+    case P_BACKGROUND_POSITION_Y:
+        put_len(out, v);
+        return;
+    case P_BACKGROUND_SIZE:
+        if (v->type == CV_LIST) {
+            const css_value* a = (const css_value*) v->u.p;
+            put_len(out, &a[0]);
+            // Chrome drops the second value only from "auto auto".
+            if (!(a[0].type == CV_KW && a[1].type == CV_KW)) {
+                hbuf_putc(out, ' ');
+                put_len(out, &a[1]);
+            }
+        } else {
+            put_s(out, g_css_keywords[v->kw]);
+        }
+        return;
+    case P_BACKGROUND_REPEAT:
+        if (v->kw == v->n) {
+            put_s(out, g_css_keywords[v->kw]);
+        } else if (v->kw == K_REPEAT && v->n == K_NO_REPEAT) {
+            put_s(out, "repeat-x");
+        } else if (v->kw == K_NO_REPEAT && v->n == K_REPEAT) {
+            put_s(out, "repeat-y");
+        } else {
+            put_s(out, g_css_keywords[v->kw]);
+            hbuf_putc(out, ' ');
+            put_s(out, g_css_keywords[v->n]);
+        }
+        return;
+    default:
+        put_s(out, g_css_keywords[v->kw]);
+        return;
+    }
+}
+
 void css_serialize(const css_style* s, uint16_t p, hbuf* out) {
     const css_value* v = &s->v[p];
     switch (g_css_prop_kind[p]) {
+    case PK_BG: {
+        // As many layers as background-image has; shorter lists repeat.
+        const css_value* img = &s->v[P_BACKGROUND_IMAGE];
+        uint32_t layers = img->type == CV_LIST && img->n ? img->n : 1;
+        const css_value* items = (const css_value*) v->u.p;
+        for (uint32_t k = 0; v->type == CV_LIST && v->n && k < layers; k++) {
+            if (k > 0) {
+                put_s(out, ", ");
+            }
+            put_bg_layer(out, p, &items[k % v->n]);
+        }
+        return;
+    }
     case PK_KW:
     case PK_CURSOR:
         put_s(out, g_css_keywords[v->kw]);

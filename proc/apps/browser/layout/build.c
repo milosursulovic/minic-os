@@ -13,6 +13,36 @@ void* lctx_alloc(lctx* l, uint64_t size) {
     return p;
 }
 
+// The images of an element box's background layers.
+static void bg_images(lctx* l, lbox* b) {
+    const css_value* v = &b->st->v[P_BACKGROUND_IMAGE];
+    if (l->t->image == NULL || v->type != CV_LIST) {
+        return;
+    }
+    const css_value* it = (const css_value*) v->u.p;
+    bool any = false;
+    for (uint32_t k = 0; k < v->n; k++) {
+        any = any || (it[k].type == CV_URL && it[k].n > 0);
+    }
+    if (!any) {
+        return;
+    }
+    const layout_image** a = (const layout_image**) lctx_alloc(l, sizeof(*a) * v->n);
+    if (a == NULL) {
+        return;
+    }
+    for (uint32_t k = 0; k < v->n; k++) {
+        a[k] = it[k].type == CV_URL && it[k].n > 0
+                   ? l->t->image(l->t->image_ctx, NULL, (const char*) it[k].u.p, it[k].n)
+                   : NULL;
+        if (a[k] && (a[k]->w == 0 || a[k]->h == 0 || a[k]->px == NULL)) {
+            a[k] = NULL;
+        }
+    }
+    b->bg = a;
+    b->nbg = v->n;
+}
+
 lbox* lbox_new(lctx* l, uint8_t kind, dom_node* node, const css_style* st) {
     lbox* b = (lbox*) lctx_alloc(l, sizeof(lbox));
     if (b == NULL) {
@@ -26,6 +56,9 @@ lbox* lbox_new(lctx* l, uint8_t kind, dom_node* node, const css_style* st) {
     b->span = 1;
     b->rspan = 1;
     l->t->boxes++;
+    if (node != NULL && st != NULL) {
+        bg_images(l, b);
+    }
     return b;
 }
 
@@ -108,7 +141,15 @@ void ledges(lbox* b, lu cb_w, bool* auto_ml, bool* auto_mr) {
 
 // ---- building ----
 
-static uint8_t face_of(const css_style* st) {
+// With only 400 and 700 to choose from, CSS Fonts 4's matching gives
+// bold above 500; italic and oblique both take the oblique face.
+static uint8_t style_bits(const css_style* st) {
+    uint8_t bits = st->v[P_FONT_WEIGHT].num > 500 ? LF_BOLD : 0;
+    uint16_t style = st->v[P_FONT_STYLE].kw;
+    return (uint8_t) (bits | (style == K_ITALIC || style == K_OBLIQUE ? LF_OBLIQUE : 0));
+}
+
+static uint8_t family_of(const css_style* st) {
     const css_value* fam = &st->v[P_FONT_FAMILY];
     if (fam->type != CV_LIST || fam->n == 0) {
         return LF_SANS;
@@ -140,6 +181,10 @@ static uint8_t face_of(const css_style* st) {
         }
     }
     return LF_SANS;
+}
+
+static uint8_t face_of(const css_style* st) {
+    return (uint8_t) (family_of(st) | style_bits(st));
 }
 
 static bool name_is(const dom_node* n, const char* s) {
@@ -443,6 +488,12 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         int32_t rspan = attr_int(n, "rowspan", 1);
         b->span = span < 1 ? 1 : span > 1000 ? 1000 : (uint32_t) span;
         b->rspan = rspan < 0 ? 1 : rspan > 65534 ? 65534 : (uint32_t) rspan;  // 0: to the end of the group
+    }
+    if (kind == LB_REPLACED && n->ns == DOM_NS_HTML && n->tag == TAG_IMG && l->t->image) {
+        b->img = l->t->image(l->t->image_ctx, n, NULL, 0);
+        if (b->img && (b->img->w == 0 || b->img->h == 0 || b->img->px == NULL)) {
+            b->img = NULL;
+        }
     }
     n->box = b;
     append(parent, b);

@@ -45,6 +45,10 @@ typedef struct {
 typedef bool (*css_fetch_fn)(void* ctx, const char* base, const char* url, uint32_t url_len, hbuf* data,
                              hbuf* new_base);
 
+// Resolves a url() against base (a sheet's or the document's URL) into
+// out. False if it can't be resolved.
+typedef bool (*css_resolve_fn)(void* ctx, const char* base, const char* url, uint32_t url_len, hbuf* out);
+
 typedef struct {
     arena mem;        // rules, selectors, declarations, tokens: everything lives here
     hbuf rules;       // css_rule
@@ -60,6 +64,12 @@ typedef struct {
     bool out_of_memory;
     css_fetch_fn fetch;
     void* fetch_ctx;
+    // background-image url()s are resolved when parsed, against the sheet's
+    // URL, or doc_base (css_collect_sheets) for style attributes, hints
+    // and var() substitutions. NULL: they stay as written.
+    css_resolve_fn resolve;
+    void* resolve_ctx;
+    const char* doc_base;
     // The rule index (css_engine_finish).
     struct css_index* index;
     // The registrations in effect (the last per name), indexed by name
@@ -83,6 +93,10 @@ bool css_add_ua_sheets(css_engine* e);
 // Parses a style attribute's declarations into out (css_decl), from mem.
 bool css_parse_inline_style(css_engine* e, arena* mem, const char* text, uint32_t len, hbuf* out,
                             css_lex_scratch* scratch);
+// Resolves v's url()s (the value of longhand prop) against base in place,
+// with e->resolve, copying the results into mem; one that doesn't resolve
+// becomes empty (it loads nothing).
+void css_resolve_urls(const css_engine* e, arena* mem, const char* base, uint16_t prop, css_value* v);
 // Layer ranks and the rule index; call once every sheet is in.
 bool css_engine_finish(css_engine* e);
 

@@ -68,6 +68,9 @@ struct lbox {
     lfrag* frags_last;
     uint32_t col, row, span, rspan;  // table cells
     int32_t ordinal;       // list items: the marker's number
+    const layout_image* img;  // LB_REPLACED <img>: its image, NULL without one
+    const layout_image** bg;  // the background layers' images (NULL entries: none), or NULL
+    uint32_t nbg;
 };
 
 // One piece of inline content on one line.
@@ -100,8 +103,8 @@ typedef struct {
 
 void lfont_get(const layout_fonts* fonts, const lbox* b, lfont* out);
 // The advance of code point cp in 1/65536 px (letter-spacing included;
-// word-spacing too for U+0020); falls back to the other face for a code
-// point this one lacks.
+// word-spacing too for U+0020); falls back to the other family's face for
+// a code point this one lacks.
 int64_t lfont_advance(const lfont* f, uint32_t cp);
 // The glyph for cp and the face it comes from (the same fallback as
 // lfont_advance).
@@ -121,6 +124,9 @@ typedef struct {
 } lctx;
 
 lbox* lbox_new(lctx* l, uint8_t kind, dom_node* node, const css_style* st);
+// A background of its own: a color that isn't transparent, or an image
+// layer other than none (even one that didn't load).
+bool lhas_background(const css_style* st);
 void* lctx_alloc(lctx* l, uint64_t size);
 bool lbuild(lctx* l, dom_document* doc);  // l->t->root
 
@@ -143,7 +149,9 @@ lu lspec_height(const lbox* b, lu cb_h);            // the border-box height b's
 lu lclamp_height(const lbox* b, lu h, lu cb_h);     // min-/max-height applied to a border-box height
 
 // inline.c
-lu linline_layout(lctx* l, lbox* b, lu width);      // the lines of b in a content box `width` wide; returns their height
+// The lines of b in a content box `width` wide (percentage heights of
+// atomic inlines against cb_h, -1: indefinite); returns their height.
+lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h);
 void linline_intrinsic(lctx* l, lbox* b, lu* min, lu* max);
 void lcollapse_white_space(lctx* l, lbox* b);       // b: an LBF_INLINE_CHILDREN block
 

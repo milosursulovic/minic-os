@@ -35,10 +35,38 @@ static int64_t spacing_hu(const css_value* v) {
     return (int64_t) (v->num * 65536.0f);
 }
 
+// The face to use for face: itself, the family's regular face, the other
+// family's.
+static uint8_t usable(const layout_fonts* fonts, uint8_t face) {
+    const uint8_t order[4] = {face, (uint8_t) (face & LF_MONO), (uint8_t) (face ^ LF_MONO),
+                              (uint8_t) ((face & LF_MONO) ^ LF_MONO)};
+    for (int k = 0; k < 4; k++) {
+        if (fonts->ok[order[k]]) {
+            return order[k];
+        }
+    }
+    return face;
+}
+
+// The glyph for cp in face, or in the other family's face of the same
+// style when face lacks it (*face updated).
+static uint32_t glyph_in(const layout_fonts* fonts, uint8_t* face, uint32_t cp) {
+    uint32_t g = ttf_glyph_index(&fonts->face[*face], cp);
+    uint8_t other = usable(fonts, (uint8_t) (*face ^ LF_MONO));
+    if (g == 0 && other != *face && fonts->ok[other]) {
+        uint32_t g2 = ttf_glyph_index(&fonts->face[other], cp);
+        if (g2 != 0) {
+            *face = other;
+            return g2;
+        }
+    }
+    return g;
+}
+
 void lfont_get(const layout_fonts* fonts, const lbox* b, lfont* out) {
     const css_style* st = b->st;
     out->fonts = fonts;
-    out->face = fonts->ok[b->face] ? b->face : (uint8_t) (b->face ^ 1);
+    out->face = usable(fonts, b->face);
     float size = st->v[P_FONT_SIZE].num;
     if (size < 0) {
         size = 0;
@@ -59,7 +87,7 @@ void lfont_get(const layout_fonts* fonts, const lbox* b, lfont* out) {
     out->ascent = (lu) a * LU_ONE;
     out->descent = (lu) d * LU_ONE;
     out->line_spacing = (lu) (a + d + g) * LU_ONE;
-    out->x_height = lu_from_px(1120.0f * out->scale);  // DejaVu's OS/2 sxHeight (both faces)
+    out->x_height = lu_from_px(1120.0f * out->scale);  // the top of DejaVu's 'x' (every face)
     out->letter_spacing = spacing_hu(&st->v[P_LETTER_SPACING]);
     out->word_spacing = spacing_hu(&st->v[P_WORD_SPACING]);
 }
@@ -71,14 +99,8 @@ uint32_t lfont_glyph(const lfont* f, uint32_t cp, uint8_t* face_out) {
     if (!fonts->ok[face]) {
         return 0;
     }
-    uint32_t g = ttf_glyph_index(&fonts->face[face], cp);
-    if (g == 0 && fonts->ok[face ^ 1]) {
-        uint32_t g2 = ttf_glyph_index(&fonts->face[face ^ 1], cp);
-        if (g2 != 0) {
-            *face_out = (uint8_t) (face ^ 1);
-            return g2;
-        }
-    }
+    uint32_t g = glyph_in(fonts, &face, cp);
+    *face_out = face;
     return g;
 }
 
@@ -91,14 +113,7 @@ int64_t lfont_advance(const lfont* f, uint32_t cp) {
     if (!fonts->ok[face]) {
         return (int64_t) (f->size * 0.6f * 65536.0f);
     }
-    uint32_t g = ttf_glyph_index(&fonts->face[face], cp);
-    if (g == 0 && fonts->ok[face ^ 1]) {
-        uint32_t g2 = ttf_glyph_index(&fonts->face[face ^ 1], cp);
-        if (g2 != 0) {
-            face ^= 1;
-            g = g2;
-        }
-    }
+    uint32_t g = glyph_in(fonts, &face, cp);
     const ttf_font* tf = &fonts->face[face];
     float a = (float) ttf_advance_width(tf, g) * (f->size / (float) tf->units_per_em);
     int64_t hu = (int64_t) (a * 65536.0f);  // Skia to HarfBuzz: truncated to 16.16

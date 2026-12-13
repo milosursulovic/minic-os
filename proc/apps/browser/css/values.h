@@ -68,7 +68,8 @@
     X(BIDI_OVERRIDE, "bidi-override") X(LIST, "list")          \
     X(ACCENTCOLOR, "accentcolor") X(ACCENTCOLORTEXT, "accentcolortext") X(SELECTEDITEM, "selecteditem")         \
     X(SELECTEDITEMTEXT, "selecteditemtext") X(MATH, "math") X(EMOJI, "emoji") X(FANGSONG, "fangsong")           \
-    X(UI_ROUNDED, "ui-rounded") X(BORDER_AREA, "border-area") X(INTERNAL_CENTER, "-internal-center")
+    X(UI_ROUNDED, "ui-rounded") X(BORDER_AREA, "border-area") X(INTERNAL_CENTER, "-internal-center")       \
+    X(LOCAL, "local")
 
 enum {
     K_INVALID = 0,

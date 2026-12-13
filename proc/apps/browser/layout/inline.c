@@ -222,8 +222,9 @@ static bool push_item(lctx* l, uint8_t kind, lbox* b, const layout_fonts* fonts)
     return true;
 }
 
-// mode: 0 layout (atomics laid out for width cw), 1 min-content, 2 max-content
-static void itemize(lctx* l, lbox* b, lu cw, int mode) {
+// mode: 0 layout (atomics laid out for width cw and percentage heights
+// against cb_h, -1: indefinite), 1 min-content, 2 max-content
+static void itemize(lctx* l, lbox* b, lu cw, lu cb_h, int mode) {
     const layout_fonts* fonts = l->t->fonts;
     for (lbox* c = b->first; c && !l->oom; c = c->next) {
         switch (c->kind) {
@@ -236,12 +237,12 @@ static void itemize(lctx* l, lbox* b, lu cw, int mode) {
         case LB_INLINE:
             ledges(c, mode ? 0 : cw, NULL, NULL);
             push_item(l, IT_OPEN, c, fonts);
-            itemize(l, c, cw, mode);
+            itemize(l, c, cw, cb_h, mode);
             push_item(l, IT_CLOSE, c, fonts);
             break;
         default:
             if (mode == 0) {
-                llayout_atomic(l, c, cw, -1);
+                llayout_atomic(l, c, cw, cb_h);
                 push_item(l, IT_ATOMIC, c, fonts);
             } else {
                 lu mn, mx;
@@ -460,7 +461,7 @@ void linline_intrinsic(lctx* l, lbox* b, lu* min, lu* max) {
     for (int mode = 1; mode <= 2; mode++) {
         uint32_t ibase = l->items.len;
         uint32_t lbase = l->lines.len;
-        itemize(l, b, 0, mode);
+        itemize(l, b, 0, -1, mode);
         breaker bk = {l, items_at(l, ibase), (l->items.len - ibase) / (uint32_t) sizeof(litem), mode == 1 ? 0 : -1,
                       text_indent(b, 0), mode == 1, true};
         uint32_t count = 0;
@@ -925,13 +926,13 @@ static lu emit_line(lctx* l, lbox* blk, const breaker* bk, const lline* ln, lope
     return height;
 }
 
-lu linline_layout(lctx* l, lbox* b, lu width) {
+lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
     uint32_t ibase = l->items.len;
     uint32_t lbase = l->lines.len;
     b->frags = NULL;
     b->frags_last = NULL;
     b->flags &= (uint16_t) ~LBF_HAS_LINES;
-    itemize(l, b, width, 0);
+    itemize(l, b, width, cb_h, 0);
     if (l->oom) {
         return 0;
     }

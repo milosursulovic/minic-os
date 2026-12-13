@@ -136,6 +136,14 @@ def respond(path, host, https, conn):
         if "/" not in name and name.endswith(".html") and os.path.isfile(os.path.join(LAYOUT_PAGES, name)):
             with open(os.path.join(LAYOUT_PAGES, name), "rb") as f:
                 return fixed(b"200 OK", f.read(), b"text/html; charset=utf-8")
+        # The pages' images (layout_test/pages/img/).
+        image_types = {".png": b"image/png", ".jpg": b"image/jpeg", ".gif": b"image/gif"}
+        parts = name.split("/")
+        ext = os.path.splitext(name)[1]
+        if len(parts) == 2 and parts[0] == "img" and parts[1] not in ("", ".", "..") and ext in image_types \
+                and os.path.isfile(os.path.join(LAYOUT_PAGES, "img", parts[1])):
+            with open(os.path.join(LAYOUT_PAGES, "img", parts[1]), "rb") as f:
+                return fixed(b"200 OK", f.read(), image_types[ext])
     if path == "/to-http" and https:
         name = host.split(b":")[0]
         return fixed(b"302 Found", b"", extra=[(b"Location", b"http://" + name + b":8100/plain")])

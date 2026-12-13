@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+html { background: white; }
+body { margin: 8px; }
+.b { display: inline-block; vertical-align: top; width: 120px; height: 70px; margin: 0 8px 8px 0; padding: 6px; border: 4px solid rgba(0, 0, 0, 0.25); background-color: #dde8f0; }
+</style>
+</head>
+<body>
+<!-- repeat from the padding box; no-repeat positions --><div><div class="b" style="background-image: url(../pages/img/tile.png)"></div><div class="b" style="background: #dde8f0 url(../pages/img/tile.png) no-repeat center"></div><div class="b" style="background: #dde8f0 url(../pages/img/tile.png) repeat-x right 7px bottom 3px"></div><div class="b" style="background: #dde8f0 url(../pages/img/tile.png) repeat-y 25% 0"></div><div class="b" style="background: #dde8f0 url(../pages/img/tile.png) no-repeat -5px -4px"></div></div>
+<!-- origin and clip --><div><div class="b" style="background: #fc9 url(../pages/img/tile.png) content-box"></div><div class="b" style="background: #fc9 url(../pages/img/tile.png) border-box padding-box"></div><div class="b" style="background: #fc9 url(../pages/img/tile.png) no-repeat border-box"></div><div class="b" style="background: #fc9 url(../pages/img/tile.png) padding-box content-box"></div><div class="b" style="background: #fc9 url(../pages/img/tile.png) no-repeat 100% 100% content-box"></div></div>
+<!-- space and round, at the image's own size --><div><div class="b" style="width: 130px; background: #dde8f0 url(../pages/img/tile.png) space"></div><div class="b" style="width: 128px; height: 72px; background: #dde8f0 url(../pages/img/tile.png) space no-repeat"></div><div class="b" style="width: 128px; height: 72px; background: #dde8f0 url(../pages/img/tile.png) repeat space"></div></div>
+<!-- several layers, the first on top --><div><div class="b" style="background: url(../pages/img/alpha.png) no-repeat 10px 10px, url(../pages/img/alpha.png) no-repeat 40px 30px, #c8f0c8 url(../pages/img/tile.png) repeat-x 0 100%"></div><div class="b" style="background-image: url(../pages/img/alpha.png), url(../pages/img/tile.png); background-repeat: no-repeat, repeat; background-position: 50% 50%, 3px 3px"></div></div>
+<!-- a missing image leaves the color; a table with background attributes --><div><div class="b" style="background: #9cf url(../pages/img/missing.png)"></div><table background="../pages/img/tile.png" style="border-spacing: 4px; display: inline-table; vertical-align: top"><tr><td style="width: 40px; height: 40px"></td><td background="../pages/img/alpha.png" style="width: 60px; height: 30px; background-repeat: no-repeat"></td></tr></table></div>
+</body>
+</html>

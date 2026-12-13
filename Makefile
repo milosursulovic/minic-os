@@ -232,6 +232,9 @@ $(BUILD_DIR)/user/proc/apps/browser/layout/%.o: USER_CFLAGS += -fwrapv
 # Shared libraries a program links (proc/lib/, the same sources the kernel builds).
 INFLATE_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/inflate/inflate.o $(BUILD_DIR)/user/proc/lib/inflate/gzip.o
 PNG_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/png/png_core.o $(INFLATE_LIB_OBJS)
+# PNG, JPEG and GIF behind proc/lib/image (sniffing, EXIF orientation).
+IMAGE_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/image/image.o $(BUILD_DIR)/user/proc/lib/jpeg/jpeg.o \
+    $(BUILD_DIR)/user/proc/lib/gif/gif.o $(PNG_LIB_OBJS)
 TTF_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/ttf/ttf.o
 USER_DEMO_NAMES := fpu_test rng_test wp_test crypto_test tls_test net_test gfx_test app_test browser_test
 
@@ -279,8 +282,8 @@ HTTP_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/http/http.o $(BUILD_DIR)/user/proc/l
 BROWSER_HTML_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/html/*.c))
 BROWSER_CSS_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/css/*.c))
 BROWSER_LAYOUT_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/layout/*.c))
-browser_EXTRA_OBJS := $(HTTP_LIB_OBJS) $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS) $(INFLATE_LIB_OBJS) $(BROWSER_HTML_OBJS) \
-    $(BROWSER_CSS_OBJS) $(BROWSER_LAYOUT_OBJS) $(TTF_LIB_OBJS)
+browser_EXTRA_OBJS := $(HTTP_LIB_OBJS) $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS) $(BROWSER_HTML_OBJS) \
+    $(BROWSER_CSS_OBJS) $(BROWSER_LAYOUT_OBJS) $(TTF_LIB_OBJS) $(IMAGE_LIB_OBJS)
 APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software media_player browser
 
 define APP_RULES
@@ -444,7 +447,7 @@ ext2.img: $(wildcard assets/*.png) $(wildcard assets/fonts/*.ttf) build/app_samp
 	@mkdir -p $(EXT2_SEED_DIR)/pictures
 	cp assets/wallpaper.png assets/icon.png assets/cursor.png assets/linkedin_banner.png assets/facebook_banner.png $(EXT2_SEED_DIR)/pictures/
 	@mkdir -p $(EXT2_SEED_DIR)/fonts
-	cp assets/fonts/DejaVuSans.ttf assets/fonts/DejaVuSansMono.ttf $(EXT2_SEED_DIR)/fonts/
+	cp assets/fonts/*.ttf $(EXT2_SEED_DIR)/fonts/
 	cp -r build/app_samples $(EXT2_SEED_DIR)/test
 	@mkdir -p $(EXT2_SEED_DIR)/repo
 	cp $(BUILD_DIR)/repo/* $(EXT2_SEED_DIR)/repo/
@@ -651,9 +654,11 @@ build/tools/css_host_test: $(CSS_HOST_SRCS) $(wildcard proc/apps/browser/css/*.h
 	@mkdir -p build/tools
 	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(CSS_HOST_SRCS)
 
+IMAGE_LIB_SRCS := proc/lib/image/image.c proc/lib/jpeg/jpeg.c proc/lib/gif/gif.c proc/lib/png/png_core.c \
+    proc/lib/inflate/inflate.c
 LAYOUT_HOST_SRCS := tools/layout_test/layout_host_test.c $(wildcard proc/apps/browser/layout/*.c) \
     $(wildcard proc/apps/browser/css/*.c) $(wildcard proc/apps/browser/html/*.c) proc/lib/ttf/ttf.c \
-    kernel/security/hash/sha256.c
+    kernel/security/hash/sha256.c $(IMAGE_LIB_SRCS)
 build/tools/layout_host_test: $(LAYOUT_HOST_SRCS) $(wildcard proc/apps/browser/layout/*.h) \
     $(wildcard proc/apps/browser/css/*.h) $(wildcard proc/apps/browser/html/*.h) proc/lib/ttf/ttf.h
 	@mkdir -p build/tools
@@ -663,10 +668,13 @@ build/tools/layout_host_test: $(LAYOUT_HOST_SRCS) $(wildcard proc/apps/browser/l
 # every page in tools/layout_test/pages against Chrome's geometry in
 # tools/layout_test/ref (compare.py; --chrome remakes the refs), then the
 # hostile pages of stress.py (time, peak blocks, the stack - ASan's frames
-# need more than the browser thread's 1MB).
+# need more than the browser thread's 1MB). paint.py compares the painted
+# pages of tools/layout_test/paint (boxes and images, no text) with
+# Chrome's screenshots in tools/layout_test/paint_ref (PSNR >= 40).
 .PHONY: layouttest-host
 layouttest-host: build/tools/layout_host_test
 	python3 tools/layout_test/compare.py build/tools/layout_host_test tools/layout_test/pages tools/layout_test/ref
+	python3 tools/layout_test/paint.py build/tools/layout_host_test tools/layout_test/paint tools/layout_test/paint_ref
 	LAYOUT_STACK_KB=8192 python3 tools/layout_test/stress.py build/tools/layout_host_test build/layout_test/stress
 
 # The image decoders (proc/lib/jpeg, gif, png) on the host under
@@ -676,9 +684,9 @@ layouttest-host: build/tools/layout_host_test
 # samples (mkjpeg.py, mkgif.py) against Chrome's decode, recorded in
 # tools/image_test/ref (compare.py; --chrome <chrome> re-records them).
 # Every image must match exactly, be refused by both, or be a listed
-# known difference.
-IMAGE_HOST_SRCS := tools/image_test/image_host_test.c proc/lib/jpeg/jpeg.c proc/lib/gif/gif.c \
-    proc/lib/png/png_core.c proc/lib/inflate/inflate.c kernel/security/hash/sha256.c
+# known difference. stress.py then decodes hostile files (bombs, absurd
+# dimensions, endless scans and frames) under a time limit.
+IMAGE_HOST_SRCS := tools/image_test/image_host_test.c $(IMAGE_LIB_SRCS) kernel/security/hash/sha256.c
 IMAGE_CORPORA := build/image_test/jpeg-decoder/tests/reftest/images \
     build/image_test/jpeg-decoder/tests/reftest/images/mozilla \
     build/image_test/jpeg-decoder/tests/crashtest/images \
@@ -687,7 +695,7 @@ IMAGE_CORPORA := build/image_test/jpeg-decoder/tests/reftest/images \
     build/image_test/image-gif/tests/samples build/image_test/image-gif/tests/stall \
     build/image_test/image-png/tests/pngsuite build/image_test/image-png/tests/bugfixes \
     tools/image_test/samples tools/image_test/gifs
-build/tools/image_host_test: $(IMAGE_HOST_SRCS) proc/lib/jpeg/jpeg.h proc/lib/gif/gif.h proc/lib/png/png_core.h
+build/tools/image_host_test: $(IMAGE_HOST_SRCS) proc/lib/image/image.h proc/lib/jpeg/jpeg.h proc/lib/gif/gif.h proc/lib/png/png_core.h
 	@mkdir -p build/tools
 	gcc -O1 -g -Wall -Wextra -DPNG_MAX_DIMENSION=65535 -fsanitize=address,undefined -fno-sanitize-recover=all \
 	    -I. -o $@ $(IMAGE_HOST_SRCS) -lm
@@ -717,6 +725,7 @@ build/image_test/image-png/.pinned:
 imagetest-host: build/tools/image_host_test build/image_test/jpeg-decoder/.pinned \
     build/image_test/image-gif/.pinned build/image_test/image-png/.pinned
 	python3 tools/image_test/compare.py build/tools/image_host_test tools/image_test/ref $(IMAGE_CORPORA)
+	python3 tools/image_test/stress.py build/tools/image_host_test build/image_test/stress
 
 build/css_test/css-parsing-tests/An+B.json:
 	@mkdir -p build/css_test

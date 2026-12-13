@@ -676,6 +676,44 @@ static bool supports(css_engine* e, const css_tokens* ts, uint32_t i, uint32_t e
     return condition(e, ts, i, end, supports_in_parens, true, 0) == TV_T;
 }
 
+// ---- url() resolution ----
+
+void css_resolve_urls(const css_engine* e, arena* mem, const char* base, uint16_t prop, css_value* v) {
+    if (e->resolve == NULL || prop != P_BACKGROUND_IMAGE || v->type != CV_LIST) {
+        return;
+    }
+    css_value* items = (css_value*) v->u.p;
+    for (uint32_t k = 0; k < v->n; k++) {
+        if (items[k].type != CV_URL) {
+            continue;
+        }
+        hbuf out = {0};
+        char* s = NULL;
+        if (e->resolve(e->resolve_ctx, base != NULL ? base : "", (const char*) items[k].u.p, items[k].n, &out)
+            && out.len > 0) {
+            s = (char*) arena_alloc(mem, out.len);
+        }
+        if (s != NULL) {
+            for (uint32_t j = 0; j < out.len; j++) {
+                s[j] = (char) out.p[j];
+            }
+        }
+        items[k].u.p = s;
+        items[k].n = s != NULL ? out.len : 0;
+        hbuf_free(&out);
+    }
+}
+
+// The declarations appended to decls from byte offset mark.
+static void resolve_decls(const css_engine* e, arena* mem, const char* base, hbuf* decls, uint32_t mark) {
+    for (uint32_t k = mark; k + sizeof(css_decl) <= decls->len; k += sizeof(css_decl)) {
+        css_decl* d = (css_decl*) (decls->p + k);
+        if (!(d->flags & DF_PENDING)) {
+            css_resolve_urls(e, mem, base, d->prop, &d->v);
+        }
+    }
+}
+
 // ---- rules ----
 
 typedef struct {
@@ -730,7 +768,9 @@ static void parse_declaration(sheet_ctx* c, uint32_t i, uint32_t end) {
             vend = trim_end(ts, colon + 1, b - 1);
         }
     }
+    uint32_t mark = c->e->scratch.len;
     css_parse_declaration(&c->e->mem, name->s, name->len, ts, colon + 1, vend, c->e->quirks, flags, &c->e->scratch);
+    resolve_decls(c->e, &c->e->mem, c->base, &c->e->scratch, mark);
 }
 
 // Is [i, stop) "ident : value" - a declaration rather than a nested rule?
@@ -1165,7 +1205,9 @@ bool css_parse_inline_style(css_engine* e, arena* mem, const char* text, uint32_
                         vend = trim_end(&ts, colon + 1, b - 1);
                     }
                 }
+                uint32_t mark = out->len;
                 css_parse_declaration(mem, ts.t[i].s, ts.t[i].len, &ts, colon + 1, vend, e->quirks, flags, out);
+                resolve_decls(e, mem, e->doc_base, out, mark);
             }
         }
         i = stop + 1;

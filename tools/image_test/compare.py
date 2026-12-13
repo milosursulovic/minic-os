@@ -52,8 +52,6 @@ KNOWN = {
     "imagetestsuite__eecb78b937a7c5f04aae2f5b0f5b5acc.jpg": TRUNCATED,
     "images__dc-predictor-overflow.jpg": "corrupt entropy data: the DC predictor runs out of range",
     "imagetestsuite__7997b6b229f25315d33f5c7085e37500.jpg": "corrupt entropy data",
-    "imagetestsuite__3ef05501315073d9d4e1c6b654d99ac0.jpg":
-        "sequential frame with progressive scan parameters: Chrome refuses, ours decodes",
 }
 
 MAX_FRAMES = 16

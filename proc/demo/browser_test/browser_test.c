@@ -221,13 +221,14 @@ static const char suite_http[] =
     "/redirect-rel/a/b /notfound /empty /loop /truncated /badchunk /badlength /dot/../plain?x=1 "
     "/html/doc.html /html/crlf.html /html/quirks.html /html/limited.html /html/gen "
     // The CSS engine's pages (tools/css_test/pages), with their linked sheets.
-    "/csspages/cascade.html /csspages/colors.html /csspages/display.html /csspages/hints.html "
+    "/csspages/background.html /csspages/cascade.html /csspages/colors.html /csspages/display.html /csspages/hints.html "
     "/csspages/linked.html /csspages/media.html /csspages/nesting.html /csspages/quirks.html "
     "/csspages/selectors.html /csspages/shorthands.html /csspages/structural.html "
     "/csspages/ua_defaults.html /csspages/units.html /csspages/vars.html /csspages/vars2.html "
     // The layout engine's pages (tools/layout_test/pages).
     "/layoutpages/blocks.html /layoutpages/inline.html /layoutpages/lists.html /layoutpages/tables.html "
-    "/layoutpages/inlineblock.html /layoutpages/quirks.html /layoutpages/document.html /html/links.html ";
+    "/layoutpages/inlineblock.html /layoutpages/quirks.html /layoutpages/document.html /layoutpages/images.html "
+    "/layoutpages/backgrounds.html /layoutpages/fonts.html /html/links.html ";
 static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http /html/doc.html /csspages/linked.html ";
 
 static void run_list(const char* base, const char* list) {

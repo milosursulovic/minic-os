@@ -298,7 +298,7 @@ static void draw_rendered(int id, gt_rect r) {
         gt_window_draw_text_ttf(id, r.x + 40, r.y + 40, 14, 0x5A6170, "Out of memory painting the page.");
         return;
     }
-    layout_paint(g_painter, &p->layout, g_frame, w, h, 0, (int32_t) g_doc_y);
+    layout_paint(g_painter, &p->layout, g_frame, w, h, 0, (int32_t) g_doc_y, (int32_t) g_doc_y);
     gt_window_blit(id, r.x, r.y, w, h, g_frame);
     int32_t bx = r.x + (int32_t) w;
     gt_fill(id, gt_make_rect(bx, r.y, VIEW_SCROLLBAR_W, h), 0xEEF0F3);
@@ -412,6 +412,7 @@ static void worker_entry(void) {
         page_parse(g_job.body.p, g_job.body.len, &g_job_page);
         page_style(&g_job_page, g_job.url, g_job_vw, g_job_vh, &g_cancel);
         if (!g_cancel && page_is_html(g_job.head.p, g_job.head.len)) {
+            page_images(&g_job_page, g_job.url, &g_cancel);
             page_layout(&g_job_page, g_job_vw, g_job_vh);
         }
     }

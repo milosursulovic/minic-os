@@ -6,6 +6,7 @@
 #include "css/cascade.h"
 #include "html/dom.h"
 #include "layout/layout.h"
+#include "../../lib/http/url.h"
 
 #pragma GCC visibility push(hidden)
 
@@ -25,6 +26,9 @@ typedef enum {
 
 #define PAGE_SHEET_MAX (8u << 20)  // a bigger style sheet is ignored
 #define PAGE_SHEETS_MAX 128        // <link>ed and @imported sheets per page (loaded or from the cache)
+#define PAGE_IMAGES_MAX 256        // distinct image URLs per page
+#define PAGE_IMAGE_PIXELS (4u << 20)   // a bigger image is not shown (16MB decoded)
+#define PAGE_PIXELS (8u << 20)         // all of a page's images together
 
 typedef struct {
     page_status status;
@@ -44,6 +48,16 @@ typedef struct {
     // only for sheets no earlier viewport asked for.
     arena sheet_mem;
     hbuf sheet_cache;    // page_sheet*
+    // Every <img> image, by absolute URL (failures too), decoded
+    // (page_images); restyling reuses them.
+    url_t image_base;    // what <img src> resolves against
+    bool have_images;
+    arena image_mem;
+    hbuf image_cache;    // page_image*
+    uint32_t images;     // loaded over the network
+    uint32_t images_shown;  // decoded
+    uint64_t image_pixels;
+    uint64_t image_ticks;
     // The layout (page_layout): HTML pages only.
     bool have_layout;    // layout is set up (free it)
     bool layout_ok;      // false: ran out of memory
@@ -57,8 +71,14 @@ void page_parse(const uint8_t* body, size_t len, page_dom* out);
 // page's final URL) - 2xx, and text/css unless a same-origin sheet of a
 // quirks-mode page (the HTML Standard's rule). cancel stops sheet loads.
 void page_style(page_dom* p, const char* url, uint32_t vw, uint32_t vh, volatile bool* cancel);
+// Loads and decodes the images of p's <img src> elements (resolved
+// against url, the page's final URL), one at a time, in document order:
+// 2xx responses, PNG/JPEG/GIF by signature (never by Content-Type, as
+// browsers sniff images), first frame, EXIF orientation applied, within
+// PAGE_IMAGE_PIXELS / PAGE_PIXELS. cancel stops it.
+void page_images(page_dom* p, const char* url, volatile bool* cancel);
 // Lays the styled page out for a viewport vw x vh (again, after a
-// resize). The fonts (page_fonts) load on first use.
+// resize), with the images page_images() loaded. The fonts (page_fonts) load on first use.
 void page_layout(page_dom* p, uint32_t vw, uint32_t vh);
 // Styles and lays the page out again for another viewport (@media, vw/vh
 // units, percentages): a new cascade over the same sheets, from the cache.

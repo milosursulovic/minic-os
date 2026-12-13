@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>images</title>
+<style>
+body { margin: 8px; font: 16px sans-serif; }
+div { margin: 4px 0; }
+.box { width: 200px; height: 100px; border: 1px solid black; }
+.pad { padding: 3px 5px; border: 2px solid red; }
+.bb { box-sizing: border-box; }
+.blk { display: block; }
+.center { display: block; margin: 0 auto; }
+.ib { display: inline-block; border: 1px solid blue; }
+td { border: 1px solid gray; }
+</style>
+</head>
+<body>
+<!-- natural sizes: PNG, JPEG, GIF, a JPEG with EXIF orientation 6 (13x23 upright) -->
+<div><img src="img/alpha.png"><img src="img/s420.jpg"><img src="img/transparent.gif"><img src="img/orient6.jpg"><img src="img/dot.png"></div>
+<!-- one dimension given: the other follows the ratio -->
+<div><img src="img/alpha.png" width="80"><img src="img/alpha.png" height="10"><img src="img/s420.jpg" style="width: 74px"><img src="img/orient6.jpg" style="height: 46px"></div>
+<!-- ratios that don't divide: rounding -->
+<div><img src="img/alpha.png" style="width: 33px"><img src="img/orient6.jpg" style="width: 7px"><img src="img/s420.jpg" style="height: 17.3px"><img class="pad" src="img/s420.jpg" style="width: 21.7px"><img src="img/orient6.jpg" style="max-width: 5px"><img src="img/s420.jpg" style="min-height: 31px"><img src="img/orient6.jpg" style="width: 33%"></div>
+<!-- both given: stretched -->
+<div><img src="img/alpha.png" width="30" height="30"><img src="img/s420.jpg" style="width: 20px; height: 60px"></div>
+<!-- percentages -->
+<div class="box"><img src="img/alpha.png" style="width: 50%"><img src="img/tall.png" style="height: 50%"></div>
+<div><img src="img/tall.png" style="height: 50%"></div>
+<!-- min/max with both auto: CSS 2.1 10.4 -->
+<div>
+<img src="img/alpha.png" style="max-width: 20px">
+<img src="img/alpha.png" style="min-width: 100px">
+<img src="img/alpha.png" style="max-height: 5px">
+<img src="img/alpha.png" style="min-height: 40px">
+<img src="img/alpha.png" style="max-width: 25px; max-height: 5px">
+<img src="img/alpha.png" style="max-width: 10px; max-height: 15px">
+<img src="img/alpha.png" style="min-width: 60px; min-height: 60px">
+<img src="img/alpha.png" style="min-width: 150px; min-height: 30px">
+<img src="img/alpha.png" style="min-width: 100px; max-height: 10px">
+<img src="img/alpha.png" style="max-width: 10px; min-height: 30px">
+<img src="img/tall.png" style="max-height: 7px">
+<img src="img/tall.png" style="min-width: 9px; max-height: 30px">
+</div>
+<!-- one given plus a limit on the other axis -->
+<div><img src="img/alpha.png" style="width: 100px; max-height: 15px"><img src="img/alpha.png" style="height: 30px; max-width: 40px"></div>
+<!-- padding and borders, box-sizing -->
+<div><img class="pad" src="img/alpha.png"><img class="pad" src="img/alpha.png" width="70"><img class="pad bb" src="img/alpha.png" style="width: 70px"><img class="pad bb" src="img/alpha.png" style="height: 30px"></div>
+<!-- block-level -->
+<img class="blk" src="img/s420.jpg">
+<img class="center" src="img/alpha.png">
+<img class="blk" src="img/alpha.png" style="width: 100%">
+<!-- in shrink-to-fit containers -->
+<div><span class="ib"><img src="img/alpha.png"> text <img src="img/s420.jpg"></span></div>
+<table><tr><td><img src="img/alpha.png"></td><td><img src="img/s420.jpg" style="width: 50px"></td><td>cell</td></tr></table>
+<!-- vertical alignment with text -->
+<div style="font-size: 30px">Xg<img src="img/s420.jpg">Xg<img src="img/tall.png" style="vertical-align: middle">Xg<img src="img/alpha.png" style="vertical-align: top">Xg<img src="img/dot.png" style="vertical-align: text-bottom"></div>
+<div style="line-height: 10px">tight <img src="img/s420.jpg"> line</div>
+<!-- not loaded: the attributes' size and ratio (block-level: a broken
+     image's baseline comes from Chrome's alt text shadow tree) -->
+<img class="blk" src="img/missing.png" width="40" height="30" alt="">
+<img class="blk" src="img/missing.png" width="40" height="30" style="width: 80px; height: auto" alt="">
+<img class="blk" src="img/missing.png" width="40" height="30" style="height: 15px; width: auto" alt="">
+</body>
+</html>

@@ -13,7 +13,8 @@
 //                                            its RGB bytes, row by row (the
 //                                            browser port's render hash)
 //
-// Sheets (<link>, @import) load as files next to the page. Fonts come from
+// Sheets (<link>, @import) and images (<img src>) load as files next to
+// the page; images decode through proc/lib/image. Fonts come from
 // assets/fonts (DejaVu Sans, DejaVu Sans Mono), or LAYOUT_FONTS=<dir>.
 
 #include <stdio.h>
@@ -26,6 +27,7 @@
 #include "../../proc/apps/browser/html/tree.h"
 #include "../../proc/apps/browser/layout/layout.h"
 #include "../../kernel/security/hash/sha256.h"
+#include "../../proc/lib/image/image.h"
 
 static uint32_t g_live;
 static uint32_t g_peak;
@@ -101,6 +103,83 @@ static bool fetch_file(void* ctx, const char* base, const char* url, uint32_t ur
     return true;
 }
 
+// css_resolve_fn: a relative URL against a directory path is a file path.
+static bool resolve_path(void* ctx, const char* base, const char* url, uint32_t url_len, hbuf* out) {
+    (void) ctx;
+    for (uint32_t k = 0; k < url_len; k++) {
+        if (url[k] == ':' || url[k] == '?' || url[k] == '#' || url[k] == 0) {
+            return false;
+        }
+    }
+    if (url_len == 0 || url[0] == '/') {
+        return false;
+    }
+    return hbuf_push(out, base, (uint32_t) strlen(base)) && hbuf_push(out, url, url_len);
+}
+
+// The images of a page, decoded once per path.
+#define MAX_IMAGES 256
+static struct {
+    char path[4096];
+    bool ok;
+    layout_image img;
+} g_images[MAX_IMAGES];
+static uint32_t g_image_count;
+
+// layout_image_fn: an <img>'s src relative to the page, or a background's
+// path (resolve_path made it).
+static const layout_image* image_for(void* ctx, const dom_node* el, const char* url, uint32_t url_len) {
+    const char* base = (const char*) ctx;
+    hbuf path = {0};
+    if (el != NULL) {
+        const dom_attr* a = dom_get_attr(el, "src");
+        if (a == NULL || !resolve_path(NULL, base, a->value, a->value_len, &path)) {
+            return NULL;
+        }
+    } else if (!hbuf_push(&path, url, url_len)) {
+        return NULL;
+    }
+    if (path.len == 0 || path.len >= sizeof g_images[0].path) {
+        hbuf_free(&path);
+        return NULL;
+    }
+    for (uint32_t i = 0; i < g_image_count; i++) {
+        if (strlen(g_images[i].path) == path.len && memcmp(g_images[i].path, path.p, path.len) == 0) {
+            hbuf_free(&path);
+            return g_images[i].ok ? &g_images[i].img : NULL;
+        }
+    }
+    if (g_image_count == MAX_IMAGES) {
+        hbuf_free(&path);
+        return NULL;
+    }
+    typeof(g_images[0])* e = &g_images[g_image_count++];
+    memcpy(e->path, path.p, path.len);
+    e->path[path.len] = 0;
+    hbuf_free(&path);
+    uint8_t* bytes;
+    size_t nbytes;
+    hbuf data = {0};
+    if (read_file(e->path, &bytes, &nbytes)) {
+        hbuf_push(&data, bytes, (uint32_t) nbytes);
+        free(bytes);
+        image_info info;
+        if (image_parse(data.p, data.len, &info) && image_pixels(&info) <= (1u << 26)) {
+            uint8_t* scratch = malloc(image_scratch_size(&info) + 1);
+            uint32_t* px = malloc(image_pixels(&info) * 4);
+            if (image_decode(data.p, data.len, &info, scratch, px)) {
+                e->ok = true;
+                e->img = (layout_image){info.width, info.height, px};  // kept to the end
+            } else {
+                free(px);
+            }
+            free(scratch);
+        }
+    }
+    hbuf_free(&data);
+    return e->ok ? &e->img : NULL;
+}
+
 static void load_font(layout_fonts* f, int face, const char* dir, const char* name) {
     char path[4096];
     snprintf(path, sizeof path, "%s/%s", dir, name);
@@ -136,7 +215,7 @@ static bool render(const layout_tree* t, const layout_fonts* fonts, const char* 
     double t0 = now_ms();
     for (uint32_t y = 0; y < h; y += 256) {
         uint32_t rows = h - y < 256 ? h - y : 256;
-        layout_paint(p, t, px, w, rows, 0, (int32_t) y);
+        layout_paint(p, t, px, w, rows, 0, (int32_t) y, 0);
         for (uint32_t r = 0; r < rows; r++) {
             for (uint32_t x = 0; x < w; x++) {
                 uint32_t c = px[(size_t) r * w + x];
@@ -177,8 +256,13 @@ static int run(const char* path, uint32_t vw, uint32_t vh, int mode, const char*
     }
     const char* fonts_dir = getenv("LAYOUT_FONTS") ? getenv("LAYOUT_FONTS") : "assets/fonts";
     static layout_fonts fonts;
-    load_font(&fonts, LF_SANS, fonts_dir, "DejaVuSans.ttf");
-    load_font(&fonts, LF_MONO, fonts_dir, "DejaVuSansMono.ttf");
+    static const char* const files[LF_COUNT] = {"DejaVuSans.ttf",          "DejaVuSans-Bold.ttf",
+                                                 "DejaVuSans-Oblique.ttf",  "DejaVuSans-BoldOblique.ttf",
+                                                 "DejaVuSansMono.ttf",      "DejaVuSansMono-Bold.ttf",
+                                                 "DejaVuSansMono-Oblique.ttf", "DejaVuSansMono-BoldOblique.ttf"};
+    for (int face = 0; face < LF_COUNT; face++) {
+        load_font(&fonts, face, fonts_dir, files[face]);
+    }
     uint32_t* cps = malloc((len + 1) * 4);
     uint32_t n = html_decode_utf8(data, (uint32_t) len, cps);
     dom_document doc;
@@ -199,6 +283,7 @@ static int run(const char* path, uint32_t vw, uint32_t vh, int mode, const char*
         return 1;
     }
     e.fetch = fetch_file;
+    e.resolve = resolve_path;
     css_styler st;
     double t1 = now_ms();
     if (!css_add_ua_sheets(&e) || !css_collect_sheets(&e, &doc, base) || !css_style_document(&e, &doc, &st)) {
@@ -207,7 +292,7 @@ static int run(const char* path, uint32_t vw, uint32_t vh, int mode, const char*
     }
     double t2 = now_ms();
     layout_tree t;
-    if (!layout_document(&t, &doc, &fonts, vw, vh)) {
+    if (!layout_document(&t, &doc, &fonts, vw, vh, image_for, base)) {
         fprintf(stderr, "layout: out of memory\n");
         return 1;
     }
@@ -235,8 +320,8 @@ static int run(const char* path, uint32_t vw, uint32_t vh, int mode, const char*
             return 1;
         }
         int32_t last = (int32_t) ((t.doc_h + 63) / 64) - (int32_t) vh;
-        layout_paint(p, &t, px, vw, vh, 0, 0);
-        layout_paint(p, &t, px, vw, vh, 0, last > 0 ? last : 0);
+        layout_paint(p, &t, px, vw, vh, 0, 0, 0);
+        layout_paint(p, &t, px, vw, vh, 0, last > 0 ? last : 0, last > 0 ? last : 0);
         double t4 = now_ms();
         printf("boxes %u document %.2f x %.2f html %.0fms style %.0fms layout %.0fms paint %.0fms peak-blocks %u\n",
                t.boxes, t.doc_w / 64.0, t.doc_h / 64.0, t1 - t0, t2 - t1, t3 - t2, t4 - t3, g_peak);

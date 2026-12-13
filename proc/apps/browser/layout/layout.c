@@ -97,9 +97,26 @@ static uint32_t argb(const css_value* v, const css_style* st) {
     return (alpha << 24) | (v->u.rgb & 0xFFFFFF);
 }
 
-bool layout_document(layout_tree* t, dom_document* doc, const layout_fonts* fonts, uint32_t vw, uint32_t vh) {
+bool lhas_background(const css_style* st) {
+    if ((argb(&st->v[P_BACKGROUND_COLOR], st) >> 24) != 0) {
+        return true;
+    }
+    const css_value* v = &st->v[P_BACKGROUND_IMAGE];
+    const css_value* it = (const css_value*) v->u.p;
+    for (uint32_t k = 0; v->type == CV_LIST && k < v->n; k++) {
+        if (it[k].type != CV_KW) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool layout_document(layout_tree* t, dom_document* doc, const layout_fonts* fonts, uint32_t vw, uint32_t vh,
+                     layout_image_fn image, void* image_ctx) {
     *t = (layout_tree){0};
     t->fonts = fonts;
+    t->image = image;
+    t->image_ctx = image_ctx;
     t->vw = vw;
     t->vh = vh;
     t->quirks = doc->quirks == DOM_QUIRKS;
@@ -122,18 +139,20 @@ bool layout_document(layout_tree* t, dom_document* doc, const layout_fonts* font
         if (html) {
             grow_doc(t, html->x + html->w + html->m[1], html->y + html->h + html->m[2]);
             // The canvas takes the root's background, or the body's.
-            uint32_t bg = argb(&html->st->v[P_BACKGROUND_COLOR], html->st);
-            if ((bg >> 24) == 0) {
+            const lbox* src = html;
+            if (!lhas_background(html->st)) {
                 for (lbox* c = html->first; c; c = c->next) {
                     if (c->node && c->node->tag == TAG_BODY && c->node->ns == DOM_NS_HTML) {
-                        bg = argb(&c->st->v[P_BACKGROUND_COLOR], c->st);
+                        src = c;
                         break;
                     }
                 }
             }
+            uint32_t bg = argb(&src->st->v[P_BACKGROUND_COLOR], src->st);
             if ((bg >> 24) != 0) {
                 t->root_bg = bg;
             }
+            t->bg_box = src->bg ? src : NULL;
         }
     }
     hbuf_free(&l.items);

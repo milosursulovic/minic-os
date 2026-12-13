@@ -33,6 +33,7 @@ enum {
     PK_LSTYPE,   // list-style-type
     PK_CURSOR,   // cursor
     PK_OPACITY,  // <number> | <percentage>, clamped to 0..1
+    PK_BG,       // a background longhand: a list of layers (see props.c)
 };
 
 #define PF_D (PF_DUMP)
@@ -80,6 +81,14 @@ enum {
       "normal embed isolate bidi-override isolate-override plaintext")                                               \
     X(COLOR, "color", PF_DI, PK_COLOR, "canvastext", "")                                                               \
     X(BACKGROUND_COLOR, "background-color", PF_D, PK_COLOR, "transparent", "")                                         \
+    X(BACKGROUND_IMAGE, "background-image", 0, PK_BG, "none", "")                                                       \
+    X(BACKGROUND_POSITION_X, "background-position-x", PF_D, PK_BG, "0%", "")                                            \
+    X(BACKGROUND_POSITION_Y, "background-position-y", PF_D, PK_BG, "0%", "")                                            \
+    X(BACKGROUND_SIZE, "background-size", PF_D, PK_BG, "auto", "")                                                      \
+    X(BACKGROUND_REPEAT, "background-repeat", PF_D, PK_BG, "repeat", "")                                                \
+    X(BACKGROUND_ATTACHMENT, "background-attachment", PF_D, PK_BG, "scroll", "")                                        \
+    X(BACKGROUND_ORIGIN, "background-origin", PF_D, PK_BG, "padding-box", "")                                           \
+    X(BACKGROUND_CLIP, "background-clip", PF_D, PK_BG, "border-box", "")                                                \
     X(FONT_FAMILY, "font-family", PF_DI, PK_FFAMILY, "\"Times New Roman\"", "")                                        \
     X(FONT_SIZE, "font-size", PF_DI | PF_QUIRKY, PK_FSIZE, "medium", "")                                               \
     X(FONT_STYLE, "font-style", PF_DI, PK_KW, "normal", "normal italic oblique")                                       \

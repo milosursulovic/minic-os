@@ -154,20 +154,140 @@ static void replaced_default(const lbox* b, lu* w, lu* h) {
     }
 }
 
-static void replaced_size(lctx* l, lbox* b, lu cb_w, lu cb_h, bool* aml, bool* amr) {
-    ledges(b, cb_w, aml, amr);
+// v * num / den, truncated (Blink's LayoutUnit::MulDiv).
+static lu ratio_mul(lu v, lu num, lu den) {
+    int64_t r = (int64_t) v * num / den;
+    return r > 2000000000 ? 2000000000 : r < -2000000000 ? -2000000000 : (lu) r;
+}
+
+// The <img> width and height attributes as a ratio (Chrome's
+// aspect-ratio: auto attr(width) / attr(height)), for an image not shown.
+static bool attr_ratio(const lbox* b, lu* rw, lu* rh) {
+    const dom_node* n = b->node;
+    if (n == NULL || n->ns != DOM_NS_HTML || n->tag != TAG_IMG) {
+        return false;
+    }
+    lu v[2] = {0, 0};
+    const char* names[2] = {"width", "height"};
+    for (int k = 0; k < 2; k++) {
+        const dom_attr* a = dom_get_attr(n, names[k]);
+        if (a == NULL) {
+            return false;
+        }
+        uint32_t i = 0;
+        while (i < a->value_len && (a->value[i] == ' ' || a->value[i] == '\t' || a->value[i] == '\n'
+                                    || a->value[i] == '\f' || a->value[i] == '\r')) {
+            i++;
+        }
+        int64_t x = 0;
+        uint32_t digits = 0;
+        while (i < a->value_len && a->value[i] >= '0' && a->value[i] <= '9' && x < 100000000) {
+            x = x * 10 + (a->value[i++] - '0');
+            digits++;
+        }
+        if (digits == 0 || x == 0) {
+            return false;
+        }
+        v[k] = (lu) x * LU_ONE;
+    }
+    *rw = v[0];
+    *rh = v[1];
+    return true;
+}
+
+// CSS 2.1 10.4's table: the used content size of a replaced element with
+// a natural size w x h when width and height are both auto.
+static void constrain_natural(lu w, lu h, lu minw, lu maxw, lu minh, lu maxh, lu* ow, lu* oh) {
+    maxw = lmax(maxw, minw);
+    maxh = lmax(maxh, minh);
+    bool wmax = w > maxw, wmin = w < minw, hmax = h > maxh, hmin = h < minh;
+    if (wmax && hmax) {
+        if ((int64_t) maxw * h <= (int64_t) maxh * w) {
+            *ow = maxw;
+            *oh = lmax(minh, ratio_mul(maxw, h, w));
+        } else {
+            *ow = lmax(minw, ratio_mul(maxh, w, h));
+            *oh = maxh;
+        }
+    } else if (wmin && hmin) {
+        if ((int64_t) minw * h <= (int64_t) minh * w) {
+            *ow = lmin(maxw, ratio_mul(minh, w, h));
+            *oh = minh;
+        } else {
+            *ow = minw;
+            *oh = lmin(maxh, ratio_mul(minw, h, w));
+        }
+    } else if (wmin && hmax) {
+        *ow = minw;
+        *oh = maxh;
+    } else if (wmax && hmin) {
+        *ow = maxw;
+        *oh = minh;
+    } else if (wmax) {
+        *ow = maxw;
+        *oh = lmax(ratio_mul(maxw, h, w), minh);
+    } else if (wmin) {
+        *ow = minw;
+        *oh = lmin(ratio_mul(minw, h, w), maxh);
+    } else if (hmax) {
+        *ow = lmax(ratio_mul(maxh, w, h), minw);
+        *oh = maxh;
+    } else if (hmin) {
+        *ow = lmin(ratio_mul(minh, w, h), maxw);
+        *oh = minh;
+    } else {
+        *ow = w;
+        *oh = h;
+    }
+}
+
+// The used border-box size of replaced box b (its edges already set).
+static void replaced_box(lctx* l, lbox* b, lu cb_w, lu cb_h, lu* out_w, lu* out_h) {
     lu dw, dh;
     replaced_default(b, &dw, &dh);
+    lu rw = 0, rh = 0;  // the aspect ratio, rw:rh (none: 0)
+    if (b->img) {
+        dw = rw = (lu) b->img->w * LU_ONE;
+        dh = rh = (lu) b->img->h * LU_ONE;
+    } else if (!attr_ratio(b, &rw, &rh)) {
+        rw = rh = 0;
+    }
+    lu hbp = horizontal_bp(b), vbp = vertical_bp(b);
     lu w = width_value(l, b, P_WIDTH, cb_w);
     lu h = lspec_height(b, cb_h);
-    if (w == LU_NONE) {
-        w = dw + horizontal_bp(b);
+    if (rw > 0 && w != LU_NONE && h == LU_NONE) {
+        // The height follows the used width (CSS 2.1 10.6.2).
+        w = clamp_width(l, b, w, cb_w);
+        h = lclamp_height(b, ratio_mul(w - hbp, rh, rw) + vbp, cb_h);
+    } else if (rw > 0 && w == LU_NONE && h != LU_NONE) {
+        h = lclamp_height(b, h, cb_h);
+        w = clamp_width(l, b, ratio_mul(h - vbp, rw, rh) + hbp, cb_w);
+    } else if (b->img && w == LU_NONE && h == LU_NONE) {
+        lu mn = width_value(l, b, P_MIN_WIDTH, cb_w), mx = width_value(l, b, P_MAX_WIDTH, cb_w);
+        lu mnh = height_limit(b, P_MIN_HEIGHT, cb_h), mxh = height_limit(b, P_MAX_HEIGHT, cb_h);
+        lu cw, ch;
+        constrain_natural(dw, dh, mn == LU_NONE ? 0 : lmax(mn - hbp, 0), mx == LU_NONE ? INT32_MAX : lmax(mx - hbp, 0),
+                          mnh == LU_NONE ? 0 : lmax(mnh - vbp, 0), mxh == LU_NONE ? INT32_MAX : lmax(mxh - vbp, 0),
+                          &cw, &ch);
+        w = cw + hbp;
+        h = ch + vbp;
+    } else {
+        if (w == LU_NONE) {
+            w = dw + hbp;
+        }
+        if (h == LU_NONE) {
+            h = dh + vbp;
+        }
+        w = clamp_width(l, b, w, cb_w);
+        h = lclamp_height(b, h, cb_h);
     }
-    if (h == LU_NONE) {
-        h = dh + vertical_bp(b);
-    }
-    b->w = clamp_width(l, b, w, cb_w);
-    b->h = lclamp_height(b, h, cb_h);
+    *out_w = w;
+    *out_h = h;
+}
+
+static void replaced_size(lctx* l, lbox* b, lu cb_w, lu cb_h, bool* aml, bool* amr) {
+    ledges(b, cb_w, aml, amr);
+    replaced_box(l, b, cb_w, cb_h, &b->w, &b->h);
     b->mt = lstrut_of(b->m[0]);
     b->mb = lstrut_of(b->m[2]);
     b->base_first = LU_NONE;
@@ -325,7 +445,7 @@ void lblock_content(lctx* l, lbox* b, lu cb_h) {
     b->base_first = LU_NONE;
     b->base_last = LU_NONE;
     if (b->flags & LBF_INLINE_CHILDREN) {
-        content_h = linline_layout(l, b, cw);
+        content_h = linline_layout(l, b, cw, child_cb_h);
         b->mt = lstrut_of(own_mt);
         b->mb = lstrut_of(own_mb);
         through = !(b->flags & LBF_HAS_LINES);
@@ -452,9 +572,9 @@ void lintrinsic(lctx* l, lbox* b) {
     ledges(b, 0, NULL, NULL);
     lu bp = horizontal_bp(b);
     if (b->kind == LB_REPLACED) {
-        lu dw, dh;
-        replaced_default(b, &dw, &dh);
-        mn = mx = dw;
+        lu w, h;
+        replaced_box(l, b, -1, -1, &w, &h);  // percentages: indefinite
+        mn = mx = lmax(w - bp, 0);
     } else if (b->flags & LBF_INLINE_CHILDREN) {
         linline_intrinsic(l, b, &mn, &mx);
     } else {

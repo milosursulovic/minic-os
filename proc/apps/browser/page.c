@@ -5,6 +5,7 @@
 #include "../../lib/crypto/hash.h"
 #include "../../lib/http/http.h"
 #include "../../lib/http/url.h"
+#include "../../lib/image/image.h"
 #include "html/tree.h"
 #include "loader.h"
 
@@ -206,6 +207,8 @@ static bool fetch_sheet(void* ctx, const char* base, const char* url, uint32_t u
 
 static url_t g_doc_url;
 
+static bool resolve_url(void* ctx, const char* base, const char* url, uint32_t url_len, hbuf* out);
+
 void page_style(page_dom* p, const char* url, uint32_t vw, uint32_t vh, volatile bool* cancel) {
     uint64_t start = gt_get_ticks();
     p->have_style = false;
@@ -223,12 +226,221 @@ void page_style(page_dom* p, const char* url, uint32_t vw, uint32_t vh, volatile
     sheet_fetch f = {cancel, &g_doc_url, p->doc.quirks == DOM_QUIRKS, 0, 0, p};
     p->css.fetch = fetch_sheet;
     p->css.fetch_ctx = &f;
+    p->css.resolve = resolve_url;
     p->style_ok = css_add_ua_sheets(&p->css) && css_collect_sheets(&p->css, &p->doc, url)
                   && css_style_document(&p->css, &p->doc, &p->styler);
     p->css.fetch = NULL;  // f is gone after this
     p->css.fetch_ctx = NULL;
     p->sheets = f.loads;
     p->style_ticks = gt_get_ticks() - start;
+}
+
+// ---- images ----
+
+typedef struct {
+    const char* url;   // absolute
+    uint32_t len;
+    uint32_t hash;
+    layout_image img;  // img.px NULL: it failed (not loaded, not an image, too big)
+} page_image;
+
+static load_result g_image;  // one image load at a time, on the network thread
+
+static bool html_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
+}
+
+// The absolute URL of an <img>'s src into abs (false: none, or unusable).
+static bool image_url(const url_t* base, const dom_node* el, char* abs, size_t cap, url_t* scratch) {
+    const dom_attr* a = dom_get_attr(el, "src");
+    if (a == NULL) {
+        return false;
+    }
+    uint32_t s = 0, e = a->value_len;
+    while (s < e && html_space(a->value[s])) {
+        s++;
+    }
+    while (e > s && html_space(a->value[e - 1])) {
+        e--;
+    }
+    if (s == e || e - s >= LOAD_URL_MAX) {
+        return false;
+    }
+    char ref[LOAD_URL_MAX];
+    for (uint32_t k = s; k < e; k++) {
+        if (a->value[k] == 0) {
+            return false;
+        }
+        ref[k - s] = a->value[k];
+    }
+    ref[e - s] = 0;
+    return url_resolve(base, ref, scratch) && url_format(scratch, abs, cap) != 0;
+}
+
+static uint32_t url_hash(const char* s, uint32_t len) {
+    uint32_t h = 2166136261u;
+    for (uint32_t k = 0; k < len; k++) {
+        h = (h ^ (uint8_t) s[k]) * 16777619u;
+    }
+    return h;
+}
+
+// The hash first: a page may ask for its few URLs from 100k elements.
+static page_image* image_find(const page_dom* p, const char* url, uint32_t len) {
+    uint32_t h = url_hash(url, len);
+    page_image* const* all = HBUF_PTRS(&p->image_cache, page_image*);
+    for (size_t k = 0; k < HBUF_PTR_LEN(&p->image_cache); k++) {
+        const page_image* e = all[k];
+        if (e->hash == h && e->len == len) {
+            uint32_t i = 0;
+            while (i < len && e->url[i] == url[i]) {
+                i++;
+            }
+            if (i == len) {
+                return all[k];
+            }
+        }
+    }
+    return NULL;
+}
+
+// Decodes body into the page's image memory; false leaves img empty.
+static bool image_decode_into(page_dom* p, const uint8_t* body, size_t len, layout_image* img) {
+    image_info info;
+    if (len > 0xFFFFFFFFu || !image_parse(body, (uint32_t) len, &info)) {
+        return false;
+    }
+    uint64_t pixels = image_pixels(&info);
+    if (pixels > PAGE_IMAGE_PIXELS || p->image_pixels + pixels > PAGE_PIXELS) {
+        return false;
+    }
+    uint64_t scratch_size = image_scratch_size(&info);
+    uint8_t* scratch = (uint8_t*) html_pages_alloc(scratch_size);
+    uint32_t* px = (uint32_t*) arena_alloc(&p->image_mem, pixels * 4);
+    bool ok = scratch != NULL && px != NULL && image_decode(body, (uint32_t) len, &info, scratch, px);
+    if (scratch != NULL) {
+        html_pages_free(scratch, scratch_size);
+    }
+    p->image_pixels += px != NULL ? pixels : 0;  // the arena keeps a failed decode's pixels too
+    if (ok) {
+        *img = (layout_image){info.width, info.height, px};
+    }
+    return ok;
+}
+
+static url_t g_image_url;
+
+// Loads the image at absolute URL abs (len bytes) into the cache, unless
+// it is there already or the cache is full.
+static void image_load(page_dom* p, const char* abs, uint32_t len, volatile bool* cancel) {
+    if (len == 0 || len >= LOAD_URL_MAX || image_find(p, abs, len) != NULL
+        || HBUF_PTR_LEN(&p->image_cache) >= PAGE_IMAGES_MAX) {
+        return;
+    }
+    char url[LOAD_URL_MAX];
+    for (uint32_t k = 0; k < len; k++) {
+        if (abs[k] == 0) {
+            return;
+        }
+        url[k] = abs[k];
+    }
+    url[len] = 0;
+    p->images++;
+    loader_run(url, &g_image, cancel);
+    page_image* e = (page_image*) arena_alloc(&p->sheet_mem, sizeof(page_image));
+    if (g_image.error != LOAD_ERR_STOPPED && e != NULL && (e->url = cache_str(p, url)) != NULL) {
+        e->len = len;
+        e->hash = url_hash(url, len);
+        e->img = (layout_image){0};
+        if (g_image.error == LOAD_OK && g_image.status >= 200 && g_image.status <= 299
+            && image_decode_into(p, g_image.body.p, g_image.body.len, &e->img)) {
+            p->images_shown++;
+        }
+        hbuf_put_ptr(&p->image_cache, e);
+    }
+    load_result_free(&g_image);
+}
+
+// css_resolve_fn: url against base (a sheet's or the page's URL).
+static bool resolve_url(void* ctx, const char* base, const char* url, uint32_t url_len, hbuf* out) {
+    (void) ctx;
+    char ref[LOAD_URL_MAX];
+    char abs[LOAD_URL_MAX];
+    if (url_len >= LOAD_URL_MAX) {
+        return false;
+    }
+    for (uint32_t k = 0; k < url_len; k++) {
+        if (url[k] == 0) {
+            return false;
+        }
+        ref[k] = url[k];
+    }
+    ref[url_len] = 0;
+    size_t n;
+    if (!url_parse(base, &g_sheet_base) || !url_resolve(&g_sheet_base, ref, &g_sheet_url)
+        || (n = url_format(&g_sheet_url, abs, sizeof(abs))) == 0) {
+        return false;
+    }
+    return hbuf_push(out, abs, (uint32_t) n);
+}
+
+void page_images(page_dom* p, const char* url, volatile bool* cancel) {
+    uint64_t start = gt_get_ticks();
+    if (p->status != PAGE_OK || !url_parse(url, &p->image_base)) {
+        return;
+    }
+    p->have_images = true;
+    // Elements in document order, without recursion (templates' contents
+    // are not in the tree): each <img>, then its background layers (their
+    // URLs already absolute, see resolve_url).
+    dom_node* n = p->doc.root;
+    const void* last_style = NULL;
+    while (n != NULL && !*cancel) {
+        if (n->type == DOM_ELEMENT && n->ns == DOM_NS_HTML && n->tag == TAG_IMG) {
+            char abs[LOAD_URL_MAX];
+            if (image_url(&p->image_base, n, abs, sizeof(abs), &g_image_url)) {
+                image_load(p, abs, (uint32_t) cstr_len(abs), cancel);
+            }
+        }
+        if (n->type == DOM_ELEMENT && n->style != NULL && n->style != last_style) {
+            last_style = n->style;
+            const css_value* v = &((const css_style*) n->style)->v[P_BACKGROUND_IMAGE];
+            const css_value* it = (const css_value*) v->u.p;
+            for (uint32_t k = 0; v->type == CV_LIST && k < v->n; k++) {
+                if (it[k].type == CV_URL) {
+                    image_load(p, (const char*) it[k].u.p, it[k].n, cancel);
+                }
+            }
+        }
+        if (n->first != NULL) {
+            n = n->first;
+            continue;
+        }
+        while (n != NULL && n->next == NULL) {
+            n = n->parent;
+        }
+        n = n != NULL ? n->next : NULL;
+    }
+    p->image_ticks = gt_get_ticks() - start;
+}
+
+// layout_image_fn
+static const layout_image* image_of(void* ctx, const dom_node* el, const char* url, uint32_t url_len) {
+    page_dom* p = (page_dom*) ctx;
+    char abs[LOAD_URL_MAX];
+    url_t scratch;
+    if (!p->have_images) {
+        return NULL;
+    }
+    if (el != NULL) {
+        if (!image_url(&p->image_base, el, abs, sizeof(abs), &scratch)) {
+            return NULL;
+        }
+        url = abs;
+        url_len = (uint32_t) cstr_len(abs);
+    }
+    const page_image* e = image_find(p, url, url_len);
+    return e != NULL && e->img.px != NULL ? &e->img : NULL;
 }
 
 // ---- layout ----
@@ -251,12 +463,22 @@ static void load_font(int face, char* path) {
     g_fonts.ok[face] = gt_vfs_read(path, data, size) == (int) size && ttf_init(&g_fonts.face[face], data, size);
 }
 
+// The file of each face (LF_*), in face order.
+static const char g_face_files[LF_COUNT][32] = {
+    "DejaVuSans.ttf",     "DejaVuSans-Bold.ttf",     "DejaVuSans-Oblique.ttf",     "DejaVuSans-BoldOblique.ttf",
+    "DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf", "DejaVuSansMono-Oblique.ttf", "DejaVuSansMono-BoldOblique.ttf"};
+
 const layout_fonts* page_fonts(void) {
     if (!g_fonts_loaded) {
-        static char sans[] = "/ext2/fonts/DejaVuSans.ttf";
-        static char mono[] = "/ext2/fonts/DejaVuSansMono.ttf";
-        load_font(LF_SANS, sans);
-        load_font(LF_MONO, mono);
+        for (int face = 0; face < LF_COUNT; face++) {
+            char path[64] = "/ext2/fonts/";
+            uint32_t n = 12;
+            for (uint32_t k = 0; g_face_files[face][k] && n + 1 < sizeof(path); k++) {
+                path[n++] = g_face_files[face][k];
+            }
+            path[n] = 0;
+            load_font(face, path);
+        }
         __asm__ volatile("" ::: "memory");
         g_fonts_loaded = true;
     }
@@ -291,7 +513,7 @@ void page_layout(page_dom* p, uint32_t vw, uint32_t vh) {
         return;
     }
     p->have_layout = true;
-    p->layout_ok = layout_document(&p->layout, &p->doc, page_fonts(), vw, vh);
+    p->layout_ok = layout_document(&p->layout, &p->doc, page_fonts(), vw, vh, image_of, p);
     p->layout_ticks = gt_get_ticks() - start;
 }
 
@@ -307,12 +529,18 @@ void page_restyle(page_dom* p, const char* url, uint32_t vw, uint32_t vh, volati
         p->have_style = false;
     }
     page_style(p, url, vw, vh, cancel);
+    page_images(p, url, cancel);  // a new viewport may match new @media backgrounds (the rest are cached)
     page_layout(p, vw, vh);
 }
 
 void page_free(page_dom* p) {
     hbuf_free(&p->sheet_cache);
     arena_free(&p->sheet_mem);
+    hbuf_free(&p->image_cache);
+    arena_free(&p->image_mem);
+    p->have_images = false;
+    p->images = p->images_shown = 0;
+    p->image_pixels = 0;
     if (p->have_layout) {
         layout_free(&p->layout, &p->doc);
     }
@@ -452,7 +680,7 @@ void page_describe_render(const page_dom* p, layout_painter* painter, char* out,
         hash_init(&hc, HASH_SHA256);
         for (uint32_t y = 0; y < h; y += RENDER_STRIP) {
             uint32_t rows = h - y < RENDER_STRIP ? h - y : RENDER_STRIP;
-            layout_paint(painter, &p->layout, px, w, rows, 0, (int32_t) y);
+            layout_paint(painter, &p->layout, px, w, rows, 0, (int32_t) y, 0);
             for (uint32_t r = 0; r < rows; r++) {
                 for (uint32_t x = 0; x < w; x++) {
                     uint32_t c = px[(uint64_t) r * w + x];

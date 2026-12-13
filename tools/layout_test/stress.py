@@ -12,6 +12,7 @@ Exits 1 if any case does not.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -59,14 +60,27 @@ CASES = [
      page("div { border: 1px dotted; width: 3e7px; height: 3e7px } li { font-size: 3000px } "
           "ul { list-style: circle inside }", "<div></div><ul><li>a</li></ul><ol><li>b</li></ol>" * 20), 20),
     ("huge font sizes", page("", "".join("<p style='font-size:%dpx'>Ag</p>" % (k * 997 % 4000) for k in range(2000))), 30),
+    # Backgrounds (tile.png, 16x12, is copied next to the pages).
+    ("100k boxes with 1px background tiles",
+     page("div { height: 3px; background: url(tile.png) 0 0 / 1px 1px }", "<div></div>" * 100000), 30),
+    ("huge background sizes and positions",
+     page("div { width: 3e7px; height: 3e7px; background: url(tile.png) -1e9px 1e9px / 1e9px 3px, "
+          "url(tile.png) 50% 50% / 0.001px 0.001px space, url(tile.png) 1e9px 0 / 1e-6px round fixed, "
+          "url(tile.png) calc(1e9px - 50%) 0 / 3e7px no-repeat }", "<div></div>" * 20), 20),
+    ("32 background layers on 10k boxes",
+     page("div { height: 2px; background: " + ", ".join(["url(tile.png) %dpx 0" % k for k in range(32)]) + " }",
+          "<div></div>" * 10000), 30),
     ("every glyph of the BMP", page("", "<p>" + "".join(chr(c) + " " for c in range(0x20, 0x10000)
                                                         if not 0xD800 <= c < 0xE000) + "</p>"), 60),
+    ("every glyph of the BMP, bold italic mono", page("p { font: italic bold 16px monospace }", "<p>" + "".join(
+        chr(c) + " " for c in range(0x20, 0x10000) if not 0xD800 <= c < 0xE000) + "</p>"), 60),
 ]
 
 
 def main():
     tool, work = sys.argv[1:3]
     os.makedirs(work, exist_ok=True)
+    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages", "img", "tile.png"), work)
     failed = False
     for name, html, limit in CASES:
         path = os.path.join(work, re.sub(r"[^a-z0-9]+", "_", name.lower())[:40] + ".html")

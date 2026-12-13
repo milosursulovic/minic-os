@@ -33,6 +33,13 @@ viewport 784 505
 0 html unicode-bidi: normal
 0 html color: rgb(0, 0, 0)
 0 html background-color: rgba(0, 0, 0, 0)
+0 html background-position-x: 0%
+0 html background-position-y: 0%
+0 html background-size: auto
+0 html background-repeat: repeat
+0 html background-attachment: scroll
+0 html background-origin: padding-box
+0 html background-clip: border-box
 0 html font-family: "Times New Roman"
 0 html font-size: 16px
 0 html font-style: normal
@@ -113,6 +120,13 @@ viewport 784 505
 1 head unicode-bidi: normal
 1 head color: rgb(0, 0, 0)
 1 head background-color: rgba(0, 0, 0, 0)
+1 head background-position-x: 0%
+1 head background-position-y: 0%
+1 head background-size: auto
+1 head background-repeat: repeat
+1 head background-attachment: scroll
+1 head background-origin: padding-box
+1 head background-clip: border-box
 1 head font-family: "Times New Roman"
 1 head font-size: 16px
 1 head font-style: normal
@@ -193,6 +207,13 @@ viewport 784 505
 2 style unicode-bidi: normal
 2 style color: rgb(0, 0, 0)
 2 style background-color: rgba(0, 0, 0, 0)
+2 style background-position-x: 0%
+2 style background-position-y: 0%
+2 style background-size: auto
+2 style background-repeat: repeat
+2 style background-attachment: scroll
+2 style background-origin: padding-box
+2 style background-clip: border-box
 2 style font-family: "Times New Roman"
 2 style font-size: 16px
 2 style font-style: normal
@@ -273,6 +294,13 @@ viewport 784 505
 3 body unicode-bidi: normal
 3 body color: rgb(0, 0, 0)
 3 body background-color: rgba(0, 0, 0, 0)
+3 body background-position-x: 0%
+3 body background-position-y: 0%
+3 body background-size: auto
+3 body background-repeat: repeat
+3 body background-attachment: scroll
+3 body background-origin: padding-box
+3 body background-clip: border-box
 3 body font-family: "Times New Roman"
 3 body font-size: 16px
 3 body font-style: normal
@@ -353,6 +381,13 @@ viewport 784 505
 4 p unicode-bidi: isolate
 4 p color: rgb(0, 0, 0)
 4 p background-color: rgba(0, 0, 0, 0)
+4 p background-position-x: 0%
+4 p background-position-y: 0%
+4 p background-size: auto
+4 p background-repeat: repeat
+4 p background-attachment: scroll
+4 p background-origin: padding-box
+4 p background-clip: border-box
 4 p font-family: "Times New Roman"
 4 p font-size: 20px
 4 p font-style: normal
@@ -433,6 +468,13 @@ viewport 784 505
 5 p unicode-bidi: isolate
 5 p color: rgb(1, 2, 3)
 5 p background-color: rgba(0, 0, 0, 0)
+5 p background-position-x: 0%
+5 p background-position-y: 0%
+5 p background-size: auto
+5 p background-repeat: repeat
+5 p background-attachment: scroll
+5 p background-origin: padding-box
+5 p background-clip: border-box
 5 p font-family: "Times New Roman"
 5 p font-size: 16px
 5 p font-style: normal
@@ -513,6 +555,13 @@ viewport 784 505
 6 p unicode-bidi: isolate
 6 p color: rgb(4, 5, 6)
 6 p background-color: rgba(0, 0, 0, 0)
+6 p background-position-x: 0%
+6 p background-position-y: 0%
+6 p background-size: auto
+6 p background-repeat: repeat
+6 p background-attachment: scroll
+6 p background-origin: padding-box
+6 p background-clip: border-box
 6 p font-family: "Times New Roman"
 6 p font-size: 16px
 6 p font-style: normal
@@ -593,6 +642,13 @@ viewport 784 505
 7 p unicode-bidi: isolate
 7 p color: rgb(0, 0, 0)
 7 p background-color: rgba(0, 0, 0, 0)
+7 p background-position-x: 0%
+7 p background-position-y: 0%
+7 p background-size: auto
+7 p background-repeat: repeat
+7 p background-attachment: scroll
+7 p background-origin: padding-box
+7 p background-clip: border-box
 7 p font-family: "Times New Roman"
 7 p font-size: 16px
 7 p font-style: normal
@@ -673,6 +729,13 @@ viewport 784 505
 8 table unicode-bidi: isolate
 8 table color: rgb(0, 0, 0)
 8 table background-color: rgba(0, 0, 0, 0)
+8 table background-position-x: 0%
+8 table background-position-y: 0%
+8 table background-size: auto
+8 table background-repeat: repeat
+8 table background-attachment: scroll
+8 table background-origin: padding-box
+8 table background-clip: border-box
 8 table font-family: "Times New Roman"
 8 table font-size: 16px
 8 table font-style: normal
@@ -753,6 +816,13 @@ viewport 784 505
 9 tbody unicode-bidi: isolate
 9 tbody color: rgb(0, 0, 0)
 9 tbody background-color: rgba(0, 0, 0, 0)
+9 tbody background-position-x: 0%
+9 tbody background-position-y: 0%
+9 tbody background-size: auto
+9 tbody background-repeat: repeat
+9 tbody background-attachment: scroll
+9 tbody background-origin: padding-box
+9 tbody background-clip: border-box
 9 tbody font-family: "Times New Roman"
 9 tbody font-size: 16px
 9 tbody font-style: normal
@@ -833,6 +903,13 @@ viewport 784 505
 10 tr unicode-bidi: isolate
 10 tr color: rgb(0, 0, 0)
 10 tr background-color: rgba(0, 0, 0, 0)
+10 tr background-position-x: 0%
+10 tr background-position-y: 0%
+10 tr background-size: auto
+10 tr background-repeat: repeat
+10 tr background-attachment: scroll
+10 tr background-origin: padding-box
+10 tr background-clip: border-box
 10 tr font-family: "Times New Roman"
 10 tr font-size: 16px
 10 tr font-style: normal
@@ -913,6 +990,13 @@ viewport 784 505
 11 td unicode-bidi: isolate
 11 td color: rgb(0, 0, 0)
 11 td background-color: rgba(0, 0, 0, 0)
+11 td background-position-x: 0%
+11 td background-position-y: 0%
+11 td background-size: auto
+11 td background-repeat: repeat
+11 td background-attachment: scroll
+11 td background-origin: padding-box
+11 td background-clip: border-box
 11 td font-family: "Times New Roman"
 11 td font-size: 16px
 11 td font-style: normal
@@ -993,6 +1077,13 @@ viewport 784 505
 12 b unicode-bidi: normal
 12 b color: rgb(0, 0, 0)
 12 b background-color: rgba(0, 0, 0, 0)
+12 b background-position-x: 0%
+12 b background-position-y: 0%
+12 b background-size: auto
+12 b background-repeat: repeat
+12 b background-attachment: scroll
+12 b background-origin: padding-box
+12 b background-clip: border-box
 12 b font-family: "Times New Roman"
 12 b font-size: 16px
 12 b font-style: normal
@@ -1073,6 +1164,13 @@ viewport 784 505
 13 form unicode-bidi: isolate
 13 form color: rgb(0, 0, 0)
 13 form background-color: rgba(0, 0, 0, 0)
+13 form background-position-x: 0%
+13 form background-position-y: 0%
+13 form background-size: auto
+13 form background-repeat: repeat
+13 form background-attachment: scroll
+13 form background-origin: padding-box
+13 form background-clip: border-box
 13 form font-family: "Times New Roman"
 13 form font-size: 16px
 13 form font-style: normal
@@ -1153,6 +1251,13 @@ viewport 784 505
 14 ul unicode-bidi: isolate
 14 ul color: rgb(0, 0, 0)
 14 ul background-color: rgba(0, 0, 0, 0)
+14 ul background-position-x: 0%
+14 ul background-position-y: 0%
+14 ul background-size: auto
+14 ul background-repeat: repeat
+14 ul background-attachment: scroll
+14 ul background-origin: padding-box
+14 ul background-clip: border-box
 14 ul font-family: "Times New Roman"
 14 ul font-size: 16px
 14 ul font-style: normal
@@ -1233,6 +1338,13 @@ viewport 784 505
 15 li unicode-bidi: isolate
 15 li color: rgb(0, 0, 0)
 15 li background-color: rgba(0, 0, 0, 0)
+15 li background-position-x: 0%
+15 li background-position-y: 0%
+15 li background-size: auto
+15 li background-repeat: repeat
+15 li background-attachment: scroll
+15 li background-origin: padding-box
+15 li background-clip: border-box
 15 li font-family: "Times New Roman"
 15 li font-size: 16px
 15 li font-style: normal
@@ -1313,6 +1425,13 @@ viewport 784 505
 16 li unicode-bidi: isolate
 16 li color: rgb(0, 0, 0)
 16 li background-color: rgba(0, 0, 0, 0)
+16 li background-position-x: 0%
+16 li background-position-y: 0%
+16 li background-size: auto
+16 li background-repeat: repeat
+16 li background-attachment: scroll
+16 li background-origin: padding-box
+16 li background-clip: border-box
 16 li font-family: "Times New Roman"
 16 li font-size: 16px
 16 li font-style: normal
@@ -1393,6 +1512,13 @@ viewport 784 505
 17 ul unicode-bidi: isolate
 17 ul color: rgb(0, 0, 0)
 17 ul background-color: rgba(0, 0, 0, 0)
+17 ul background-position-x: 0%
+17 ul background-position-y: 0%
+17 ul background-size: auto
+17 ul background-repeat: repeat
+17 ul background-attachment: scroll
+17 ul background-origin: padding-box
+17 ul background-clip: border-box
 17 ul font-family: "Times New Roman"
 17 ul font-size: 16px
 17 ul font-style: normal
@@ -1473,6 +1599,13 @@ viewport 784 505
 18 li unicode-bidi: isolate
 18 li color: rgb(0, 0, 0)
 18 li background-color: rgba(0, 0, 0, 0)
+18 li background-position-x: 0%
+18 li background-position-y: 0%
+18 li background-size: auto
+18 li background-repeat: repeat
+18 li background-attachment: scroll
+18 li background-origin: padding-box
+18 li background-clip: border-box
 18 li font-family: "Times New Roman"
 18 li font-size: 16px
 18 li font-style: normal
@@ -1553,6 +1686,13 @@ viewport 784 505
 19 img unicode-bidi: normal
 19 img color: rgb(0, 0, 0)
 19 img background-color: rgba(0, 0, 0, 0)
+19 img background-position-x: 0%
+19 img background-position-y: 0%
+19 img background-size: auto
+19 img background-repeat: repeat
+19 img background-attachment: scroll
+19 img background-origin: padding-box
+19 img background-clip: border-box
 19 img font-family: "Times New Roman"
 19 img font-size: 16px
 19 img font-style: normal
@@ -1633,6 +1773,13 @@ viewport 784 505
 20 img unicode-bidi: normal
 20 img color: rgb(0, 0, 0)
 20 img background-color: rgba(0, 0, 0, 0)
+20 img background-position-x: 0%
+20 img background-position-y: 0%
+20 img background-size: auto
+20 img background-repeat: repeat
+20 img background-attachment: scroll
+20 img background-origin: padding-box
+20 img background-clip: border-box
 20 img font-family: "Times New Roman"
 20 img font-size: 16px
 20 img font-style: normal
@@ -1713,6 +1860,13 @@ viewport 784 505
 21 input unicode-bidi: normal
 21 input color: rgb(0, 0, 0)
 21 input background-color: rgb(255, 255, 255)
+21 input background-position-x: 0%
+21 input background-position-y: 0%
+21 input background-size: auto
+21 input background-repeat: repeat
+21 input background-attachment: scroll
+21 input background-origin: padding-box
+21 input background-clip: border-box
 21 input font-family: Arial
 21 input font-size: 13.3333px
 21 input font-style: normal
@@ -1793,6 +1947,13 @@ viewport 784 505
 22 textarea unicode-bidi: normal
 22 textarea color: rgb(0, 0, 0)
 22 textarea background-color: rgb(255, 255, 255)
+22 textarea background-position-x: 0%
+22 textarea background-position-y: 0%
+22 textarea background-size: auto
+22 textarea background-repeat: repeat
+22 textarea background-attachment: scroll
+22 textarea background-origin: padding-box
+22 textarea background-clip: border-box
 22 textarea font-family: monospace
 22 textarea font-size: 13.3333px
 22 textarea font-style: normal
@@ -1873,6 +2034,13 @@ viewport 784 505
 23 font unicode-bidi: normal
 23 font color: rgb(0, 0, 0)
 23 font background-color: rgba(0, 0, 0, 0)
+23 font background-position-x: 0%
+23 font background-position-y: 0%
+23 font background-size: auto
+23 font background-repeat: repeat
+23 font background-attachment: scroll
+23 font background-origin: padding-box
+23 font background-clip: border-box
 23 font font-family: "Times New Roman"
 23 font font-size: 16px
 23 font font-style: normal
@@ -1953,6 +2121,13 @@ viewport 784 505
 24 p unicode-bidi: isolate
 24 p color: rgb(0, 0, 0)
 24 p background-color: rgba(0, 0, 0, 0)
+24 p background-position-x: 0%
+24 p background-position-y: 0%
+24 p background-size: auto
+24 p background-repeat: repeat
+24 p background-attachment: scroll
+24 p background-origin: padding-box
+24 p background-clip: border-box
 24 p font-family: "Times New Roman"
 24 p font-size: 16px
 24 p font-style: normal
@@ -2033,6 +2208,13 @@ viewport 784 505
 25 small unicode-bidi: normal
 25 small color: rgb(0, 0, 0)
 25 small background-color: rgba(0, 0, 0, 0)
+25 small background-position-x: 0%
+25 small background-position-y: 0%
+25 small background-size: auto
+25 small background-repeat: repeat
+25 small background-attachment: scroll
+25 small background-origin: padding-box
+25 small background-clip: border-box
 25 small font-family: "Times New Roman"
 25 small font-size: 13.3333px
 25 small font-style: normal
@@ -2113,6 +2295,13 @@ viewport 784 505
 26 big unicode-bidi: normal
 26 big color: rgb(0, 0, 0)
 26 big background-color: rgba(0, 0, 0, 0)
+26 big background-position-x: 0%
+26 big background-position-y: 0%
+26 big background-size: auto
+26 big background-repeat: repeat
+26 big background-attachment: scroll
+26 big background-origin: padding-box
+26 big background-clip: border-box
 26 big font-family: "Times New Roman"
 26 big font-size: 19.2px
 26 big font-style: normal
@@ -2193,6 +2382,13 @@ viewport 784 505
 27 code unicode-bidi: normal
 27 code color: rgb(0, 0, 0)
 27 code background-color: rgba(0, 0, 0, 0)
+27 code background-position-x: 0%
+27 code background-position-y: 0%
+27 code background-size: auto
+27 code background-repeat: repeat
+27 code background-attachment: scroll
+27 code background-origin: padding-box
+27 code background-clip: border-box
 27 code font-family: monospace
 27 code font-size: 13px
 27 code font-style: normal

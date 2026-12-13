@@ -18,11 +18,10 @@
 #include <string.h>
 
 #include "kernel/security/hash/sha256.h"
-#include "proc/lib/gif/gif.h"
-#include "proc/lib/jpeg/jpeg.h"
-#include "proc/lib/png/png_core.h"
+#include "proc/lib/image/image.h"
 
 #define MAX_SCRATCH (1ull << 30)
+#define MAX_PIXELS (1ull << 26)  // what a caller would accept (the tallest reference is ~31k x 1k)
 
 typedef struct {
     uint32_t w, h;
@@ -42,9 +41,8 @@ static uint8_t* read_file(const char* path, uint32_t* size) {
     return d;
 }
 
-static void orient(image* img, uint32_t o);
-
-static bool decode_png_oriented(const uint8_t* d, uint32_t n, image* out, bool apply_orientation) {
+// References are stored upright: decoded without orientation.
+static bool decode_png(const uint8_t* d, uint32_t n, image* out) {
     png_info info;
     if (!png_parse(d, n, &info)) return false;
     uint8_t* scratch = malloc(png_scratch_size(&info));
@@ -53,53 +51,6 @@ static bool decode_png_oriented(const uint8_t* d, uint32_t n, image* out, bool a
     out->px = malloc((size_t)info.width * info.height * 4);
     bool ok = png_decode_into(d, n, &info, scratch, out->px);
     free(scratch);
-    if (ok && apply_orientation) orient(out, info.orientation);
-    return ok;
-}
-
-// References are stored upright: no orientation.
-static bool decode_png(const uint8_t* d, uint32_t n, image* out) { return decode_png_oriented(d, n, out, false); }
-
-// EXIF orientation 1..8 as Chrome applies it (image-orientation: from-image).
-static void orient(image* img, uint32_t o) {
-    if (o <= 1 || o > 8) return;
-    bool swap = o >= 5;
-    uint32_t w = img->w, h = img->h;
-    uint32_t ow = swap ? h : w, oh = swap ? w : h;
-    uint32_t* px = malloc((size_t)w * h * 4);
-    for (uint32_t y = 0; y < oh; y++) {
-        for (uint32_t x = 0; x < ow; x++) {
-            uint32_t sx, sy;
-            switch (o) {
-            case 2: sx = w - 1 - x; sy = y; break;
-            case 3: sx = w - 1 - x; sy = h - 1 - y; break;
-            case 4: sx = x; sy = h - 1 - y; break;
-            case 5: sx = y; sy = x; break;
-            case 6: sx = y; sy = h - 1 - x; break;
-            case 7: sx = w - 1 - y; sy = h - 1 - x; break;
-            default: sx = w - 1 - y; sy = x; break;  // 8
-            }
-            px[(size_t)y * ow + x] = img->px[(size_t)sy * w + sx];
-        }
-    }
-    free(img->px);
-    img->px = px;
-    img->w = ow;
-    img->h = oh;
-}
-
-static bool decode_jpeg(const uint8_t* d, uint32_t n, image* out, bool apply_orientation) {
-    jpeg_info info;
-    if (!jpeg_parse(d, n, &info)) return false;
-    uint64_t need = jpeg_scratch_size(&info);
-    if (need > MAX_SCRATCH) return false;
-    uint8_t* scratch = malloc(need);
-    out->w = info.width;
-    out->h = info.height;
-    out->px = malloc((size_t)info.width * info.height * 4);
-    bool ok = jpeg_decode_into(d, n, &info, scratch, out->px);
-    free(scratch);
-    if (ok && apply_orientation) orient(out, info.orientation);
     return ok;
 }
 
@@ -119,13 +70,22 @@ static bool decode_gif(const uint8_t* d, uint32_t n, image* out, uint32_t frame)
     return ok;
 }
 
+// Frame 0 goes through proc/lib/image (sniffing, orientation), as the
+// browser decodes; later GIF frames through gif.h directly.
 static bool decode_any_frame(const uint8_t* d, uint32_t n, image* out, uint32_t frame) {
     out->px = 0;
-    if (n >= 6 && d[0] == 'G' && d[1] == 'I' && d[2] == 'F') return decode_gif(d, n, out, frame);
-    if (frame) return false;
-    if (n >= 2 && d[0] == 0xFF && d[1] == 0xD8) return decode_jpeg(d, n, out, true);
-    if (n >= 8 && d[0] == 0x89 && d[1] == 'P') return decode_png_oriented(d, n, out, true);
-    return false;
+    if (frame) return image_sniff(d, n) == IMAGE_GIF && decode_gif(d, n, out, frame);
+    image_info info;
+    if (!image_parse(d, n, &info)) return false;
+    uint64_t need = image_scratch_size(&info);
+    if (need > MAX_SCRATCH || image_pixels(&info) > MAX_PIXELS) return false;
+    uint8_t* scratch = malloc(need ? need : 1);
+    out->w = info.width;
+    out->h = info.height;
+    out->px = malloc(image_pixels(&info) * 4);
+    bool ok = image_decode(d, n, &info, scratch, out->px);
+    free(scratch);
+    return ok;
 }
 
 static bool decode_any(const uint8_t* d, uint32_t n, image* out) { return decode_any_frame(d, n, out, 0); }

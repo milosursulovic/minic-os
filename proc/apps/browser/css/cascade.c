@@ -368,6 +368,49 @@ static void put_px_hint(hbuf* b, const char* prop, uint32_t v) {
     put_s(b, "px;");
 }
 
+static bool html_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
+}
+
+// background="url" (body, table and its parts): background-image, the URL
+// with its ASCII whitespace stripped as a CSS string (resolved against the
+// document like a style attribute).
+static void put_background_hint(hbuf* b, const dom_node* el) {
+    const dom_attr* a = attr(el, "background");
+    if (a == NULL) {
+        return;
+    }
+    uint32_t s = 0, e = a->value_len;
+    while (s < e && html_space(a->value[s])) {
+        s++;
+    }
+    while (e > s && html_space(a->value[e - 1])) {
+        e--;
+    }
+    if (s == e) {
+        return;
+    }
+    static const char hex[] = "0123456789abcdef";
+    put_s(b, "background-image:url(\"");
+    for (uint32_t k = s; k < e; k++) {
+        uint8_t c = (uint8_t) a->value[k];
+        if (c < 0x20 || c == 0x7f) {
+            hbuf_putc(b, '\\');
+            if (c >= 16) {
+                hbuf_putc(b, (uint8_t) hex[c >> 4]);
+            }
+            hbuf_putc(b, (uint8_t) hex[c & 15]);
+            hbuf_putc(b, ' ');
+        } else {
+            if (c == '"' || c == '\\') {
+                hbuf_putc(b, '\\');
+            }
+            hbuf_putc(b, c);
+        }
+    }
+    put_s(b, "\");");
+}
+
 static const dom_node* parent_el(const dom_node* el) {
     return el->parent != NULL && el->parent->type == DOM_ELEMENT ? el->parent : NULL;
 }
@@ -418,6 +461,7 @@ static void build_hints(hbuf* b, const dom_node* el) {
     switch (el->tag) {
     case TAG_BODY:
         put_color_hint(b, "background-color", attr(el, "bgcolor"));
+        put_background_hint(b, el);
         put_color_hint(b, "color", attr(el, "text"));
         if ((a = attr(el, "marginheight")) != NULL || (a = attr(el, "topmargin")) != NULL) {
             put_dim_hint(b, "margin-top", a, false);
@@ -434,6 +478,7 @@ static void build_hints(hbuf* b, const dom_node* el) {
         break;
     case TAG_TABLE:
         put_color_hint(b, "background-color", attr(el, "bgcolor"));
+        put_background_hint(b, el);
         put_dim_hint(b, "width", attr(el, "width"), true);
         put_dim_hint(b, "height", attr(el, "height"), false);
         if ((a = attr(el, "cellspacing")) != NULL && parse_uint(a->value, a->value_len, &v)) {
@@ -449,6 +494,7 @@ static void build_hints(hbuf* b, const dom_node* el) {
     case TAG_TD:
     case TAG_TH: {
         put_color_hint(b, "background-color", attr(el, "bgcolor"));
+        put_background_hint(b, el);
         put_dim_hint(b, "width", attr(el, "width"), true);
         put_dim_hint(b, "height", attr(el, "height"), true);
         align_hint(b, el, true);
@@ -460,6 +506,7 @@ static void build_hints(hbuf* b, const dom_node* el) {
     }
     case TAG_TR:
         put_color_hint(b, "background-color", attr(el, "bgcolor"));
+        put_background_hint(b, el);
         put_dim_hint(b, "height", attr(el, "height"), false);
         align_hint(b, el, true);
         break;
@@ -467,6 +514,7 @@ static void build_hints(hbuf* b, const dom_node* el) {
     case TAG_TBODY:
     case TAG_TFOOT:
         put_color_hint(b, "background-color", attr(el, "bgcolor"));
+        put_background_hint(b, el);
         align_hint(b, el, true);
         break;
     case TAG_COL:
@@ -1209,10 +1257,12 @@ static int substitute_decl(el_ctx* x, var_ctx* vc, const css_decl* d, uint16_t p
     }
     // Values may keep pointers to token strings: those live in an arena,
     // never in this buffer.
-    if (d->sh != SH_NONE) {
-        return css_parse_substituted_sh(&st->mem, d->name, d->name_len, prop, &ts, x->quirks, out);
+    bool ok = d->sh != SH_NONE ? css_parse_substituted_sh(&st->mem, d->name, d->name_len, prop, &ts, x->quirks, out)
+                               : css_parse_substituted(&st->mem, prop, SH_NONE, &ts, x->quirks, out);
+    if (ok) {
+        css_resolve_urls(st->e, &st->mem, st->e->doc_base, prop, out);
     }
-    return css_parse_substituted(&st->mem, prop, SH_NONE, &ts, x->quirks, out);
+    return ok;
 }
 
 // content on an element (not a pseudo-element), as Chromium computes it:
@@ -1528,6 +1578,7 @@ static bool css_type_ok(const dom_node* el) {
 }
 
 bool css_collect_sheets(css_engine* e, const dom_document* doc, const char* base) {
+    e->doc_base = base;  // the caller keeps it while it styles
     hbuf text = {0};
     bool ok = true;
     const dom_node* n = doc->root->first;

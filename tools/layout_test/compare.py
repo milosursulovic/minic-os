@@ -11,11 +11,13 @@ client rect of its text children (Range.getClientRects).
 
 With --chrome the references are (re)made in headless Chrome, with the
 fonts this browser has: a script appended to a copy of the page loads
-DejaVu Sans and DejaVu Sans Mono (assets/fonts) as web fonts, gives every
-element the one this browser would pick (monospace families: Mono, the
-rest: Sans), turns off kerning, ligatures and synthetic bold/italic (this
-browser has one face, no shaping), waits for the fonts, and writes the
-dump into the DOM (--dump-dom). The references are checked in.
+DejaVu Sans and DejaVu Sans Mono (assets/fonts: regular, bold, oblique and
+bold oblique faces, declared with weight 400/700 and style normal/italic)
+as web fonts, gives every element the family this browser would pick
+(monospace families: Mono, the rest: Sans), turns off kerning, ligatures
+and synthetic bold/italic (this browser has no shaping), waits for the
+fonts and images, and writes the dump into the DOM (--dump-dom). The
+references are checked in.
 
 Then each page is laid out with Chrome's viewport and every rectangle
 compared: a value matches within 0.02px. Reported per page and in total:
@@ -38,9 +40,11 @@ els.forEach(function(e,i){var s=e.style;s.setProperty('font-family','"'+plan[i][
 if(plan[i][0]=='MiniC Mono')s.setProperty('font-size',plan[i][1],'important');
 s.setProperty('font-kerning','none','important');s.setProperty('font-variant-ligatures','none','important');
 s.setProperty('font-synthesis','none','important');});
-var a=new FontFace('MiniC Sans','url(__fonts/DejaVuSans.ttf)'),b=new FontFace('MiniC Mono','url(__fonts/DejaVuSansMono.ttf)');
-document.fonts.add(a);document.fonts.add(b);
-Promise.all([a.load(),b.load()]).then(function(){(function(){
+var faces=[];[['MiniC Sans','DejaVuSans'],['MiniC Mono','DejaVuSansMono']].forEach(function(f){
+[['','400','normal'],['-Bold','700','normal'],['-Oblique','400','italic'],['-BoldOblique','700','italic']].forEach(function(v){
+var ff=new FontFace(f[0],'url(__fonts/'+f[1]+v[0]+'.ttf)',{weight:v[1],style:v[2]});document.fonts.add(ff);faces.push(ff.load());});});
+var imgs=Array.prototype.slice.call(document.images).map(function(i){return i.decode().catch(function(){});});
+Promise.all(faces.concat(imgs)).then(function(){(function(){
 function n(v){return String(Math.round(v*64)/64);}
 var out=['viewport '+innerWidth+' '+innerHeight];
 for(var i=0;i<els.length;i++){var e=els[i],r=e.getBoundingClientRect();
@@ -61,19 +65,25 @@ def make_ref(chrome, page, ref, work):
     shutil.copytree(os.path.dirname(page), work, dirs_exist_ok=True)
     fonts = os.path.join(work, "__fonts")
     os.makedirs(fonts, exist_ok=True)
-    for f in ("DejaVuSans.ttf", "DejaVuSansMono.ttf"):
-        shutil.copy(os.path.join("assets", "fonts", f), fonts)
+    for f in os.listdir(os.path.join("assets", "fonts")):
+        if f.endswith(".ttf"):
+            shutil.copy(os.path.join("assets", "fonts", f), fonts)
     tmp = os.path.join(work, "__ref_" + name)
     with open(page, "rb") as f:
         data = f.read()
     with open(tmp, "wb") as f:
         f.write(data + SCRIPT.encode())
     url = "file:///" + win_path(tmp)
-    r = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--window-size=800,600",
-                        "--virtual-time-budget=10000", "--blink-settings=preferredColorScheme=1", "--dump-dom", url],
-                       capture_output=True, timeout=120)
+    # Headless Chrome now and then ends a run before the page's fonts and
+    # images are in: try again.
+    for _ in range(3):
+        r = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--window-size=800,600",
+                            "--virtual-time-budget=10000", "--blink-settings=preferredColorScheme=1", "--dump-dom",
+                            url], capture_output=True, timeout=120)
+        m = re.search(rb'<pre id="__layoutdump">(.*?)</pre>', r.stdout, re.S)
+        if m:
+            break
     os.remove(tmp)
-    m = re.search(rb'<pre id="__layoutdump">(.*?)</pre>', r.stdout, re.S)
     if not m:
         sys.exit("no dump from Chrome for %s" % page)
     with open(ref, "w", encoding="utf-8", newline="\n") as f:

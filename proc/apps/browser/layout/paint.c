@@ -9,7 +9,7 @@
 #include "lbox.h"
 
 typedef struct {
-    uint32_t key;     // face | size64 << 1 | phase << 25 (0: empty)
+    uint64_t key;     // face | phase << 3 | size64 << 5, top bit set (0: empty)
     uint32_t glyph;
     int16_t left, top;
     uint16_t w, h;
@@ -58,8 +58,8 @@ void layout_painter_free(layout_painter* p) {
 }
 
 static const gentry* glyph_get(layout_painter* p, uint8_t face, uint32_t size64, uint32_t glyph, uint32_t phase) {
-    uint32_t key = (uint32_t) face | ((size64 & 0xFFFFFF) << 1) | (phase << 25) | 0x80000000u;
-    uint32_t h = (key * 2654435761u) ^ (glyph * 40503u);
+    uint64_t key = (uint64_t) face | (uint64_t) phase << 3 | (uint64_t) size64 << 5 | 1ull << 63;
+    uint32_t h = (uint32_t) ((key * 11400714819323198485ull) >> 32) ^ (glyph * 40503u);
     for (uint32_t probe = 0; probe < GLYPH_SLOTS; probe++) {
         gentry* e = &p->slots[(h + probe) & (GLYPH_SLOTS - 1)];
         if (e->key == key && e->glyph == glyph) {
@@ -116,6 +116,7 @@ typedef struct {
     int32_t w, h;    // pixels
     int32_t ox, oy;  // the document position of pixel (0, 0)
     int32_t cx0, cy0, cx1, cy1;  // the clip, document pixels
+    lu vx, vy, vw, vh;           // the viewport (fixed backgrounds), document LUs
 } canvas;
 
 static int32_t snap(lu v) {
@@ -242,6 +243,88 @@ static void border_side(canvas* c, const lbox* b, int s, int32_t x0, int32_t y0,
     fill_px(c, ax0, ay0, ax1, ay1, col);
 }
 
+// ---- images ----
+
+// Where destination pixel d of n samples source pixel row/column s of
+// size m: 16.16 position of the sample point (d + 0.5) * m / n - 0.5,
+// clamped to the edge pixels (Skia's bilinear sampling, clamp tiling).
+typedef struct {
+    uint32_t i0, i1;  // the two source pixels
+    uint32_t t;       // weight of i1, 0..65536
+    uint32_t cov;     // how much of the destination pixel the image covers, 0..65536
+} isample;
+
+static isample sample_at_px(int64_t d, int64_t n, uint32_t m) {
+    isample s;
+    // A box is at most 2 * 2^31 LayoutUnits = 2^26 px, m < 2^16: the
+    // product stays below 2^59.
+    int64_t f = ((2 * d + 1) * (int64_t) m * 65536) / (2 * n) - 32768;
+    int64_t last = ((int64_t) m - 1) << 16;
+    f = f < 0 ? 0 : f > last ? last : f;
+    s.i0 = (uint32_t) (f >> 16);
+    s.i1 = s.i0 + 1 < m ? s.i0 + 1 : s.i0;
+    s.t = (uint32_t) (f & 0xFFFF);
+    s.cov = 65536;
+    return s;
+}
+
+// Composites the bilinear sample (sx, sy) of img onto *d.
+static void put_sample(uint32_t* d, const layout_image* img, isample sx, isample sy) {
+    const uint32_t* r0 = img->px + (uint64_t) sy.i0 * img->w;
+    const uint32_t* r1 = img->px + (uint64_t) sy.i1 * img->w;
+    uint32_t q[4] = {r0[sx.i0], r0[sx.i1], r1[sx.i0], r1[sx.i1]};
+    uint64_t wt[4] = {(uint64_t) (65536 - sx.t) * (65536 - sy.t) >> 16, (uint64_t) sx.t * (65536 - sy.t) >> 16,
+                      (uint64_t) (65536 - sx.t) * sy.t >> 16, (uint64_t) sx.t * sy.t >> 16};
+    uint64_t aa = 0, ar = 0, ag = 0, ab = 0;
+    for (int k = 0; k < 4; k++) {
+        uint32_t a = q[k] >> 24;
+        aa += wt[k] * a;
+        ar += wt[k] * ((((q[k] >> 16) & 255) * a + 127) / 255);
+        ag += wt[k] * ((((q[k] >> 8) & 255) * a + 127) / 255);
+        ab += wt[k] * (((q[k] & 255) * a + 127) / 255);
+    }
+    if ((sx.cov & sy.cov) != 65536) {  // a partly covered pixel
+        uint64_t cov = (uint64_t) sx.cov * sy.cov >> 16;
+        aa = aa * cov >> 16;
+        ar = ar * cov >> 16;
+        ag = ag * cov >> 16;
+        ab = ab * cov >> 16;
+    }
+    uint32_t a = (uint32_t) ((aa + 32768) >> 16);
+    if (a == 0) {
+        return;
+    }
+    uint32_t rr = (uint32_t) ((ar + 32768) >> 16) + (((*d >> 16) & 255) * (255 - a) + 127) / 255;
+    uint32_t gg = (uint32_t) ((ag + 32768) >> 16) + (((*d >> 8) & 255) * (255 - a) + 127) / 255;
+    uint32_t bb = (uint32_t) ((ab + 32768) >> 16) + ((*d & 255) * (255 - a) + 127) / 255;
+    *d = 0xFF000000u | (rr > 255 ? 255 : rr) << 16 | (gg > 255 ? 255 : gg) << 8 | (bb > 255 ? 255 : bb);
+}
+
+// Draws img scaled to the document rectangle (x, y, w, h), snapped to
+// pixels; an image drawn at its own size is copied pixel for pixel.
+// As Skia does it: every source pixel is premultiplied to 8 bits, those
+// are interpolated (so a transparent pixel's meaningless color never
+// bleeds into its neighbors) and rounded, then composited source-over:
+// out = src + dst * (255 - a) / 255, each term rounded.
+static void draw_image(canvas* c, const layout_image* img, lu x, lu y, lu w, lu h) {
+    int64_t x0 = snap64(x), y0 = snap64(y), x1 = snap64((int64_t) x + w), y1 = snap64((int64_t) y + h);
+    int64_t dw = x1 - x0, dh = y1 - y0;
+    if (dw <= 0 || dh <= 0) {
+        return;
+    }
+    int64_t cx0 = x0 < c->cx0 ? c->cx0 : x0, cy0 = y0 < c->cy0 ? c->cy0 : y0;
+    int64_t cx1 = x1 > c->cx1 ? c->cx1 : x1, cy1 = y1 > c->cy1 ? c->cy1 : y1;
+    for (int64_t py = cy0; py < cy1; py++) {
+        isample sy = sample_at_px(py - y0, dh, img->h);
+        uint32_t* row = c->px + (py - c->oy) * c->w;
+        for (int64_t px = cx0; px < cx1; px++) {
+            put_sample(&row[px - c->ox], img, sample_at_px(px - x0, dw, img->w), sy);
+        }
+    }
+}
+
+// ---- backgrounds ----
+
 // The body's background when it became the canvas's (the root has none).
 static bool propagated_body(const lbox* b) {
     const lbox* r = b->parent;
@@ -249,7 +332,264 @@ static bool propagated_body(const lbox* b) {
         || !(r->flags & LBF_ROOT)) {
         return false;
     }
-    return (color_of(&r->st->v[P_BACKGROUND_COLOR], r->st) >> 24) == 0;
+    return !lhas_background(r->st);
+}
+
+// Layer k of a background longhand: shorter lists repeat.
+static const css_value* layer(const css_style* st, int p, uint32_t k) {
+    const css_value* v = &st->v[p];
+    if (v->type == CV_LIST && v->n > 0) {
+        return &((const css_value*) v->u.p)[k % v->n];
+    }
+    return v;
+}
+
+// A length-percentage against basis, which may be negative (a position:
+// the box minus the image).
+static lu bg_len(const css_value* v, const css_style* st, lu basis) {
+    if (v->type == CV_LEN) {
+        return lu_from_px(v->num) + lu_from_px((float) basis / 64.0f * v->pct / 100.0f);
+    }
+    if (v->type == CV_CALC) {
+        float fs = st->v[P_FONT_SIZE].num;
+        css_len_ctx ctx = {fs, fs, fs * 1.2f, fs * 1.2f, 0, 0};
+        int kind = 0;
+        return lu_from_px((float) css_calc_eval((const css_calc*) v->u.p, &ctx, (double) basis / 64.0, &kind));
+    }
+    return 0;
+}
+
+typedef struct {
+    lu x, y, w, h;
+} lrect;
+
+// The border, padding or content box of a box whose border box is r.
+static lrect bg_box(const lbox* b, lrect r, uint16_t which) {
+    if (which == K_PADDING_BOX || which == K_CONTENT_BOX) {
+        bool content = which == K_CONTENT_BOX;
+        lu l = b->b[3] + (content ? b->p[3] : 0), t = b->b[0] + (content ? b->p[0] : 0);
+        lu rr = b->b[1] + (content ? b->p[1] : 0), bb = b->b[2] + (content ? b->p[2] : 0);
+        r.x += l;
+        r.y += t;
+        r.w = r.w - l - rr > 0 ? r.w - l - rr : 0;
+        r.h = r.h - t - bb > 0 ? r.h - t - bb : 0;
+    }
+    return r;
+}
+
+static double floor_d(double v) {
+    double t = (double) (int64_t) v;
+    return t > v ? t - 1 : t;
+}
+
+// The tile size of image img in an origin box o (CSS Backgrounds 3 3.9).
+static void tile_size(const css_style* st, uint32_t k, const layout_image* img, lrect o, lu* tw, lu* th) {
+    int64_t iw = (int64_t) img->w * LU_ONE, ih = (int64_t) img->h * LU_ONE;
+    const css_value* sz = layer(st, P_BACKGROUND_SIZE, k);
+    if (sz->type == CV_KW && (sz->kw == K_COVER || sz->kw == K_CONTAIN)) {
+        // Width-limited when o is relatively narrower than the image.
+        bool by_width = (int64_t) o.w * ih <= (int64_t) o.h * iw;
+        if (sz->kw == K_COVER) {
+            by_width = !by_width;
+        }
+        if (by_width) {
+            *tw = o.w;
+            *th = (lu) ((int64_t) o.w * ih / iw);
+        } else {
+            *th = o.h;
+            *tw = (lu) ((int64_t) o.h * iw / ih);
+        }
+        return;
+    }
+    const css_value* a = NULL;
+    const css_value* b = NULL;
+    if (sz->type == CV_LIST && sz->n == 2) {
+        a = &((const css_value*) sz->u.p)[0];
+        b = &((const css_value*) sz->u.p)[1];
+    }
+    bool wa = a == NULL || a->type == CV_KW, ha = b == NULL || b->type == CV_KW;
+    lu w = wa ? 0 : bg_len(a, st, o.w), h = ha ? 0 : bg_len(b, st, o.h);
+    if (wa && ha) {
+        w = (lu) iw;
+        h = (lu) ih;
+    } else if (ha) {
+        h = (lu) ((int64_t) w * ih / iw);
+    } else if (wa) {
+        w = (lu) ((int64_t) h * iw / ih);
+    }
+    // round: a whole number of tiles; the other axis keeps the ratio when
+    // its size is auto.
+    const css_value* rep = layer(st, P_BACKGROUND_REPEAT, k);
+    bool rx = rep->kw == K_ROUND && w > 0, ry = rep->n == K_ROUND && h > 0;
+    if (rx) {
+        int64_t n = ((int64_t) o.w + w / 2) / w;
+        lu nw = (lu) (o.w / (n < 1 ? 1 : n));
+        if (!ry && ha) {
+            h = (lu) ((int64_t) h * nw / w);
+        }
+        w = nw;
+    }
+    if (ry) {
+        int64_t n = ((int64_t) o.h + h / 2) / h;
+        lu nh = (lu) (o.h / (n < 1 ? 1 : n));
+        if (!rx && wa) {
+            w = (lu) ((int64_t) w * nh / h);
+        }
+        h = nh;
+    }
+    *tw = w;
+    *th = h;
+}
+
+// One axis of a background layer, as Skia's image shader samples it.
+// One tile (no-repeat, or space with room for one) is drawn like an
+// <img>: into its rectangle snapped to pixels. Repeated tiles are one
+// continuous pattern from the unsnapped start - repeat and round wrap
+// around (a tile's edge pixel blends with the next tile's), space leaves
+// its gaps and clamps.
+typedef struct {
+    int64_t start, step, tile;  // LUs; step 0: one tile
+    int64_t p0, p1;             // one tile: its pixels
+} bg_axis;
+
+static bg_axis tile_axis(uint16_t rep, lu origin, lu extent, lu tile, lu pos) {
+    bg_axis a = {(int64_t) origin + pos, 0, tile, 0, 0};
+    if (rep == K_REPEAT || rep == K_ROUND) {
+        a.step = tile;
+    } else if (rep == K_SPACE) {
+        int64_t n = tile > 0 ? extent / tile : 0;
+        if (n >= 2) {
+            a.start = origin;
+            a.step = tile + (extent - n * tile) / (n - 1);
+        }
+    }
+    if (a.step == 0) {
+        a.p0 = snap64(a.start);
+        a.p1 = a.p0 + snap64(tile);
+    }
+    return a;
+}
+
+// The sample for pixel p; false where the layer has nothing.
+static bool axis_sample(const bg_axis* a, int64_t p, uint32_t m, isample* s) {
+    if (a->step == 0) {
+        if (p < a->p0 || p >= a->p1) {
+            return false;
+        }
+        *s = sample_at_px(p - a->p0, a->p1 - a->p0, m);
+        return true;
+    }
+    double c = (double) (p * LU_ONE + LU_ONE / 2 - a->start);
+    double step = (double) a->step, tile = (double) a->tile;
+    double local = c - floor_d(c / step) * step;
+    bool wrap = a->step == a->tile;
+    s->cov = 65536;
+    if (!wrap) {
+        // space: the tile that covers most of the pixel, antialiased at
+        // its edges.
+        double left = c - LU_ONE / 2, ts = floor_d(left / step) * step, best = 0, best_ts = 0;
+        for (int k = 0; k < 2; k++, ts += step) {
+            double lo = left > ts ? left : ts, hi = left + LU_ONE < ts + tile ? left + LU_ONE : ts + tile;
+            if (hi - lo > best) {
+                best = hi - lo;
+                best_ts = ts;
+            }
+        }
+        if (best <= 0) {
+            return false;  // a gap
+        }
+        s->cov = (uint32_t) (best / LU_ONE * 65536.0 + 0.5);
+        local = c - best_ts;
+        local = local < 0 ? 0 : local >= tile ? tile : local;
+    }
+    double f = local * m / tile - 0.5;
+    if (f < 0) {
+        f = wrap ? f + m : 0;
+    }
+    if (f > m - 1 && !wrap) {
+        f = m - 1;
+    }
+    uint32_t i = (uint32_t) f;
+    s->i0 = i < m ? i : m - 1;
+    s->i1 = s->i0 + 1 < m ? s->i0 + 1 : wrap ? 0 : s->i0;
+    s->t = (uint32_t) ((f - (double) i) * 65536.0);
+    s->t = s->t > 65535 ? 65535 : s->t;
+    return true;
+}
+
+// The background images of box b, last layer first: positioned against
+// its border box r (whose box geometry b gives), painted within the
+// layer's clip box - or within the whole canvas for the canvas background.
+static void paint_bg_images(canvas* c, const lbox* b, const css_style* st, const layout_image* const* imgs,
+                            uint32_t n, lrect r, bool whole_canvas) {
+    for (uint32_t k = n; k-- > 0;) {
+        const layout_image* img = imgs[k];
+        if (img == NULL) {
+            continue;
+        }
+        lrect o = layer(st, P_BACKGROUND_ATTACHMENT, k)->kw == K_FIXED
+                      ? (lrect){c->vx, c->vy, c->vw, c->vh}
+                      : bg_box(b, r, layer(st, P_BACKGROUND_ORIGIN, k)->kw);
+        lu tw, th;
+        tile_size(st, k, img, o, &tw, &th);
+        if (tw <= 0 || th <= 0) {
+            continue;
+        }
+        const css_value* rep = layer(st, P_BACKGROUND_REPEAT, k);
+        // Tiles under a pixel would only cost time: at least one pixel.
+        if (rep->kw != K_NO_REPEAT && tw < LU_ONE) {
+            tw = LU_ONE;
+        }
+        if (rep->n != K_NO_REPEAT && th < LU_ONE) {
+            th = LU_ONE;
+        }
+        bg_axis ax = tile_axis(rep->kw, o.x, o.w, tw, bg_len(layer(st, P_BACKGROUND_POSITION_X, k), st, o.w - tw));
+        bg_axis ay = tile_axis(rep->n, o.y, o.h, th, bg_len(layer(st, P_BACKGROUND_POSITION_Y, k), st, o.h - th));
+        canvas saved = *c;
+        if (!whole_canvas) {
+            lrect p = bg_box(b, r, layer(st, P_BACKGROUND_CLIP, k)->kw);
+            int64_t px0 = snap64(p.x), py0 = snap64(p.y);
+            int64_t px1 = snap64((int64_t) p.x + p.w), py1 = snap64((int64_t) p.y + p.h);
+            c->cx0 = px0 > c->cx0 ? (int32_t) px0 : c->cx0;
+            c->cy0 = py0 > c->cy0 ? (int32_t) py0 : c->cy0;
+            c->cx1 = px1 < c->cx1 ? (int32_t) px1 : c->cx1;
+            c->cy1 = py1 < c->cy1 ? (int32_t) py1 : c->cy1;
+        }
+        int64_t x0 = c->cx0, x1 = c->cx1, y0 = c->cy0, y1 = c->cy1;
+        if (ax.step == 0) {
+            x0 = ax.p0 > x0 ? ax.p0 : x0;
+            x1 = ax.p1 < x1 ? ax.p1 : x1;
+        }
+        if (ay.step == 0) {
+            y0 = ay.p0 > y0 ? ay.p0 : y0;
+            y1 = ay.p1 < y1 ? ay.p1 : y1;
+        }
+        // The columns' samples once per 256 columns, not per pixel.
+        for (int64_t cx = x0; y0 < y1 && cx < x1; cx += 256) {
+            isample xs[256];
+            bool xok[256];
+            int64_t cn = x1 - cx < 256 ? x1 - cx : 256;
+            for (int64_t i = 0; i < cn; i++) {
+                xok[i] = axis_sample(&ax, cx + i, img->w, &xs[i]);
+            }
+            for (int64_t py = y0; py < y1; py++) {
+                isample sy;
+                if (!axis_sample(&ay, py, img->h, &sy)) {
+                    continue;
+                }
+                uint32_t* row = c->px + (py - c->oy) * c->w + (cx - c->ox);
+                for (int64_t i = 0; i < cn; i++) {
+                    if (xok[i]) {
+                        put_sample(&row[i], img, xs[i], sy);
+                    }
+                }
+            }
+        }
+        c->cx0 = saved.cx0;
+        c->cy0 = saved.cy0;
+        c->cx1 = saved.cx1;
+        c->cy1 = saved.cy1;
+    }
 }
 
 static void paint_box_decoration(canvas* c, const lbox* b, lu x, lu y, lu w, lu h, uint8_t edges) {
@@ -260,7 +600,15 @@ static void paint_box_decoration(canvas* c, const lbox* b, lu x, lu y, lu w, lu 
         return;
     }
     if (!(b->flags & LBF_ROOT) && !propagated_body(b)) {
-        fill_rect(c, x, y, w, h, color_of(&b->st->v[P_BACKGROUND_COLOR], b->st));
+        // The color fills the bottom layer's clip box.
+        const css_value* img = &b->st->v[P_BACKGROUND_IMAGE];
+        uint32_t layers = img->type == CV_LIST && img->n > 0 ? img->n : 1;
+        lrect r = {x, y, w, h};
+        lrect cb = bg_box(b, r, layer(b->st, P_BACKGROUND_CLIP, layers - 1)->kw);
+        fill_rect(c, cb.x, cb.y, cb.w, cb.h, color_of(&b->st->v[P_BACKGROUND_COLOR], b->st));
+        if (b->bg) {
+            paint_bg_images(c, b, b->st, b->bg, b->nbg, r, false);
+        }
     }
     int32_t x0 = snap(x), y0 = snap(y), x1 = snap(x + w), y1 = snap(y + h);
     for (int s = 0; s < 4; s++) {
@@ -473,6 +821,10 @@ static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t dept
         return;
     }
     paint_box_decoration(c, b, b->x, b->y, b->w, b->h, LFRAG_START | LFRAG_END);
+    if (b->kind == LB_REPLACED && b->img && b->st->v[P_VISIBILITY].kw == K_VISIBLE) {
+        draw_image(c, b->img, b->x + b->b[3] + b->p[3], b->y + b->b[0] + b->p[0],
+                   b->w - b->b[1] - b->b[3] - b->p[1] - b->p[3], b->h - b->b[0] - b->b[2] - b->p[0] - b->p[2]);
+    }
     // An outside marker stays within about two font sizes of the item's top
     // (its first line, or its top when it has none): skip it off the clip.
     int64_t reach = (int64_t) b->st->v[P_FONT_SIZE].num * 2 + 8;
@@ -512,14 +864,33 @@ static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t dept
 }
 
 void layout_paint(layout_painter* p, const layout_tree* t, uint32_t* px, uint32_t w, uint32_t h, int32_t doc_x,
-                  int32_t doc_y) {
-    canvas c = {px, (int32_t) w, (int32_t) h, doc_x, doc_y, doc_x, doc_y, doc_x + (int32_t) w, doc_y + (int32_t) h};
+                  int32_t doc_y, int32_t scroll_y) {
+    canvas c = {px,
+                (int32_t) w,
+                (int32_t) h,
+                doc_x,
+                doc_y,
+                doc_x,
+                doc_y,
+                doc_x + (int32_t) w,
+                doc_y + (int32_t) h,
+                0,
+                (lu) scroll_y * LU_ONE,
+                (lu) t->vw * LU_ONE,
+                (lu) t->vh * LU_ONE};
     uint32_t bg = 0xFF000000u | (t->root_bg & 0xFFFFFF);
     if ((t->root_bg >> 24) != 255) {
         bg = blend(0xFFFFFFFFu, t->root_bg, 255);
     }
     for (uint64_t k = 0; k < (uint64_t) w * h; k++) {
         px[k] = bg;
+    }
+    // The canvas background's images: positioned against the root
+    // element's box, over the whole canvas.
+    const lbox* html = t->root ? t->root->first : NULL;
+    if (t->bg_box && html && (html->flags & LBF_ROOT) && t->bg_box->st->v[P_VISIBILITY].kw == K_VISIBLE) {
+        paint_bg_images(&c, html, t->bg_box->st, t->bg_box->bg, t->bg_box->nbg,
+                        (lrect){html->x, html->y, html->w, html->h}, true);
     }
     if (t->root) {
         paint_box(p, &c, t->root, 0);

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>backgrounds</title>
+<style>
+div { width: 100px; height: 50px; font-size: 20px; }
+#p1 { background-position: left top; }
+#p2 { background-position: center; }
+#p3 { background-position: right bottom; }
+#p4 { background-position: 10px 20%; }
+#p5 { background-position: right 10px bottom 5px; }
+#p6 { background-position: top; }
+#p7 { background-position: left 2em top 1em; }
+#p8 { background-position: bottom right; }
+#p9 { background-position: 50% calc(10px + 5%); }
+#p10 { background-position: center top 15%; }
+#p11 { background-position: right 20% center; }
+#p12 { background-position: 1em, 30% 40%, right; }
+#p13 { background-position-x: right 4px; background-position-y: 33%; }
+#p14 { background-position: left bottom 7px; }
+#bad1 { background-position: left right; }
+#bad2 { background-position: 10px left; }
+#bad3 { background-position: center 10px left; }
+#s1 { background-size: cover; }
+#s2 { background-size: contain, 10px; }
+#s3 { background-size: 50% auto; }
+#s4 { background-size: auto 30px; }
+#s5 { background-size: 2em 3em; }
+#s6 { background-size: auto auto; }
+#s7 { background-size: -10px; }
+#r1 { background-repeat: repeat-x; }
+#r2 { background-repeat: repeat-y; }
+#r3 { background-repeat: no-repeat; }
+#r4 { background-repeat: space round; }
+#r5 { background-repeat: repeat no-repeat; }
+#r6 { background-repeat: no-repeat repeat, round; }
+#a1 { background-attachment: fixed; background-origin: content-box; background-clip: padding-box; }
+#a2 { background-attachment: local, scroll; background-origin: border-box; background-clip: content-box; }
+#b1 { background: red; }
+#b2 { background: url(img/a.png) no-repeat; }
+#b3 { background: url("img/a.png") right 10px top / 20px 30px repeat-y fixed content-box padding-box #0f0; }
+#b4 { background: url(a.png) center / cover, url(b.png) 0 0 / auto 10px no-repeat, blue; }
+#b5 { background: linear-gradient(red, blue), green; }
+#b6 { background: none; }
+#b7 { background: padding-box; }
+#b8 { background: 10px 20px / contain; }
+#b9 { background-position: 5px 6px; background: red; }
+#bad4 { background: red, url(a.png); }
+#bad5 { background: / 10px; }
+#bad6 { background: url(a.png) url(b.png); }
+#bad7 { background: no-repeat repeat-x repeat; }
+#i1 { background-image: url(x.png), none; background-position: 1px 2px; }
+</style>
+</head>
+<body>
+<div id="p1"></div><div id="p2"></div><div id="p3"></div><div id="p4"></div><div id="p5"></div>
+<div id="p6"></div><div id="p7"></div><div id="p8"></div><div id="p9"></div><div id="p10"></div>
+<div id="p11"></div><div id="p12"></div><div id="p13"></div><div id="p14"></div>
+<div id="bad1"></div><div id="bad2"></div><div id="bad3"></div>
+<div id="s1"></div><div id="s2"></div><div id="s3"></div><div id="s4"></div><div id="s5"></div><div id="s6"></div><div id="s7"></div>
+<div id="r1"></div><div id="r2"></div><div id="r3"></div><div id="r4"></div><div id="r5"></div><div id="r6"></div>
+<div id="a1"></div><div id="a2"></div>
+<div id="b1"></div><div id="b2"></div><div id="b3"></div><div id="b4"></div><div id="b5"></div>
+<div id="b6"></div><div id="b7"></div><div id="b8"></div><div id="b9"></div>
+<div id="bad4"></div><div id="bad5"></div><div id="bad6"></div><div id="bad7"></div>
+<div id="i1"></div>
+<div style="background: url(z.png) 3px 4px no-repeat; background-size: 5px"></div>
+</body>
+</html>
