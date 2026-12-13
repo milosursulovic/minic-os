@@ -13,7 +13,8 @@
 
 #include "lbox.h"
 
-enum { IT_TEXT, IT_OPEN, IT_CLOSE, IT_ATOMIC, IT_BR };
+// IT_OOF: an out-of-flow box - nothing on the line, only its static position.
+enum { IT_TEXT, IT_OPEN, IT_CLOSE, IT_ATOMIC, IT_BR, IT_OOF };
 
 typedef struct {
     uint8_t kind;
@@ -175,6 +176,8 @@ static void collapse_walk(lctx* l, lbox* b, ws_state* s) {
             collapse_text(l, c, s);
         } else if (c->kind == LB_INLINE) {
             collapse_walk(l, c, s);
+        } else if (loof(c)) {
+            continue;  // opaque to white-space processing
         } else if (c->kind == LB_BR) {
             s->space = true;
             s->space_box = NULL;
@@ -241,6 +244,12 @@ static void itemize(lctx* l, lbox* b, lu cw, lu cb_h, int mode) {
             push_item(l, IT_CLOSE, c, fonts);
             break;
         default:
+            if (loof(c)) {
+                if (mode == 0) {
+                    push_item(l, IT_OOF, c, fonts);
+                }
+                break;
+            }
             if (mode == 0) {
                 llayout_atomic(l, c, cw, cb_h);
                 push_item(l, IT_ATOMIC, c, fonts);
@@ -308,6 +317,11 @@ static lline break_line(const breaker* bk, lpos start, bool first) {
             if (it->edge != 0) {
                 trail = 0;
             }
+            p.i++;
+            p.o = 0;
+            continue;
+        }
+        if (it->kind == IT_OOF) {
             p.i++;
             p.o = 0;
             continue;
@@ -573,7 +587,7 @@ static lu emit_line(lctx* l, lbox* blk, const breaker* bk, const lline* ln, lope
                     }
                     o = q;
                 }
-            } else if (x->kind != IT_OPEN && x->kind != IT_CLOSE) {
+            } else if (x->kind != IT_OPEN && x->kind != IT_CLOSE && x->kind != IT_OOF) {
                 cend = (lpos){p.i + 1, 0};
             }
             p.i++;
@@ -681,6 +695,19 @@ static lu emit_line(lctx* l, lbox* blk, const breaker* bk, const lline* ln, lope
             }
             x += t->edge;
             line_content = true;
+            break;
+        }
+        case IT_OOF: {
+            // Where it would have been; expand: content came before it.
+            lfrag* f = new_frag(l, blk, t->box, 0);
+            if (f) {
+                f->x = x;
+                f->w = 0;
+                f->expand = line_content;
+                if (!first_frag) {
+                    first_frag = f;
+                }
+            }
             break;
         }
         case IT_BR: {
@@ -810,7 +837,7 @@ static lu emit_line(lctx* l, lbox* blk, const breaker* bk, const lline* ln, lope
             }
             ft = f->baseline - (lu) f->start;
             fb = f->baseline + (lu) f->len;
-        } else if (latomic(b) || b->kind == LB_REPLACED) {
+        } else if ((latomic(b) || b->kind == LB_REPLACED) && !loof(b)) {
             uint16_t va = lkw(b, P_VERTICAL_ALIGN);
             if (va == K_TOP || va == K_BOTTOM) {
                 continue;
@@ -858,7 +885,7 @@ static lu emit_line(lctx* l, lbox* blk, const breaker* bk, const lline* ln, lope
     // vertical-align: top / bottom boxes.
     for (lfrag* f = first_frag; f && line_content; f = f->next) {
         lbox* b = f->box;
-        if (b->kind != LB_INLINE && !latomic(b) && b->kind != LB_REPLACED) {
+        if ((b->kind != LB_INLINE && !latomic(b) && b->kind != LB_REPLACED) || loof(b)) {
             continue;
         }
         uint16_t va = lkw(b, P_VERTICAL_ALIGN);
@@ -871,7 +898,7 @@ static lu emit_line(lctx* l, lbox* blk, const breaker* bk, const lline* ln, lope
     lu baseline = line_y - top;
     for (lfrag* f = first_frag; f && line_content; f = f->next) {
         lbox* b = f->box;
-        if (b->kind != LB_INLINE && !latomic(b) && b->kind != LB_REPLACED) {
+        if ((b->kind != LB_INLINE && !latomic(b) && b->kind != LB_REPLACED) || loof(b)) {
             continue;
         }
         uint16_t va = lkw(b, P_VERTICAL_ALIGN);
@@ -914,6 +941,17 @@ static lu emit_line(lctx* l, lbox* blk, const breaker* bk, const lline* ln, lope
             f->baseline = baseline + shift;
             f->y = f->baseline - tf.ascent;
             f->h = tf.ascent + tf.descent;
+        } else if (loof(b)) {
+            // An inline-level one at the line's top where it was; a block-
+            // level one starts the next line when content came before it.
+            bool next_line = !b->st->orig_inline && f->expand;
+            f->y = next_line ? line_y + height : line_y;
+            if (!b->st->orig_inline) {
+                f->x = left;
+            }
+            f->h = 0;
+            f->baseline = f->y;
+            f->expand = 0;
         } else {
             lu asc = (lu) f->start;
             f->baseline = baseline + (line_content ? f->baseline : 0);
@@ -931,7 +969,7 @@ lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
     uint32_t lbase = l->lines.len;
     b->frags = NULL;
     b->frags_last = NULL;
-    b->flags &= (uint16_t) ~LBF_HAS_LINES;
+    b->flags &= (uint16_t) ~(LBF_HAS_LINES | LBF_POS_INSIDE);
     itemize(l, b, width, cb_h, 0);
     if (l->oom) {
         return 0;
@@ -944,6 +982,12 @@ lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
         return 0;
     }
     bk.it = items_at(l, ibase);  // the items didn't move, but be explicit
+    for (uint32_t k = 0; k < bk.n; k++) {
+        if ((bk.it[k].box->flags & LBF_POSITIONED) && bk.it[k].kind != IT_CLOSE) {
+            b->flags |= LBF_POS_INSIDE;  // painted apart: paint_lines has to look
+            break;
+        }
+    }
     lfont rf;
     lfont_get(l->t->fonts, b, &rf);
     lu ra, rd;

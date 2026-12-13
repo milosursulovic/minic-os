@@ -1015,7 +1015,8 @@ static uint32_t style_hash(const css_style* s) {
     }
     uint32_t mul;
     __builtin_memcpy(&mul, &s->font_mul, 4);
-    uint64_t tail = (uint64_t) mul << 32 | (uint32_t) s->font_kw << 16 | (uint32_t) s->monospace << 8 | s->item;
+    uint64_t tail = (uint64_t) mul << 32 | (uint32_t) s->font_kw << 16 | (uint32_t) s->monospace << 8 | s->item
+                    | (uint32_t) s->orig_inline << 24;
     h = (h ^ tail) * 0xff51afd7ed558ccdull;
     h = (h ^ (uint64_t) (uintptr_t) s->custom) * 0xff51afd7ed558ccdull;
     return (uint32_t) (h ^ (h >> 32));
@@ -1023,7 +1024,7 @@ static uint32_t style_hash(const css_style* s) {
 
 static bool style_eq(const css_style* a, const css_style* b) {
     return a->font_kw == b->font_kw && a->font_mul == b->font_mul && a->monospace == b->monospace
-           && a->item == b->item && a->custom == b->custom && __builtin_memcmp(a->v, b->v, sizeof(a->v)) == 0;
+           && a->item == b->item && a->orig_inline == b->orig_inline && a->custom == b->custom && __builtin_memcmp(a->v, b->v, sizeof(a->v)) == 0;
 }
 
 // Doubles the buckets once there are more styles than buckets.

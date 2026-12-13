@@ -29,11 +29,50 @@ static void grow_doc(layout_tree* t, lu right, lu bottom) {
 
 static void finalize(layout_tree* t, lbox* b, lu ax, lu ay);
 
+static bool relative(const lbox* b) {
+    return (b->flags & LBF_POSITIONED) && !(b->flags & LBF_OOF) && b->st->v[P_POSITION].kw == K_RELATIVE;
+}
+
+static lu content_w(const lbox* b) {
+    return lmax(b->w - b->b[1] - b->b[3] - b->p[1] - b->p[3], 0);
+}
+
+// The containing block's height for percentages, or -1 when it's auto.
+static lu definite_content_h(const lbox* b) {
+    if (b->parent == NULL || lspec_height(b, -1) != LU_NONE) {
+        return lmax(b->h - b->b[0] - b->b[2] - b->p[0] - b->p[2], 0);
+    }
+    return -1;
+}
+
+// The relative offsets of the inline-level content of block b that the
+// fragment of o moves with: o's own (an inline box or atomic inline) and
+// every relatively positioned inline box around it.
+static void frag_offset(const lbox* b, const lbox* o, lu* dx, lu* dy) {
+    *dx = 0;
+    *dy = 0;
+    if (!(b->flags & LBF_POS_INSIDE)) {
+        return;
+    }
+    lu cbw = content_w(b), cbh = definite_content_h(b);
+    const lbox* a = o->kind == LB_TEXT || o->kind == LB_BR || loof(o) ? o->parent : o;
+    for (uint32_t depth = 0; a && a != b && depth <= LAYOUT_MAX_DEPTH; a = a->parent, depth++) {
+        if (relative(a)) {
+            lu x, y;
+            lrelative_offset(a, cbw, cbh, &x, &y);
+            *dx += x;
+            *dy += y;
+        }
+    }
+}
+
 static void finalize_frags(layout_tree* t, lbox* b) {
     for (lfrag* f = b->frags; f; f = f->next) {
-        f->x += b->x;
-        f->y += b->y;
-        f->baseline += b->y;
+        lu dx, dy;
+        frag_offset(b, f->box, &dx, &dy);
+        f->x += b->x + dx;
+        f->y += b->y + dy;
+        f->baseline += b->y + dy;
         lbox* o = f->box;
         if (o->kind == LB_TEXT || o->kind == LB_INLINE || o->kind == LB_BR) {
             // The fragments end to end: backgrounds are sliced from that.
@@ -83,8 +122,62 @@ static void finalize(layout_tree* t, lbox* b, lu ax, lu ay) {
         finalize_frags(t, b);
         return;
     }
+    lu cbw = -1, cbh = -1;
     for (lbox* c = b->first; c; c = c->next) {
-        finalize(t, c, b->x + c->x, b->y + c->y);
+        lu dx = 0, dy = 0;
+        if (relative(c)) {
+            if (cbw < 0) {
+                cbw = content_w(b);
+                cbh = definite_content_h(b);
+            }
+            lrelative_offset(c, cbw, cbh, &dx, &dy);
+        }
+        finalize(t, c, b->x + c->x + dx, b->y + c->y + dy);
+    }
+}
+
+// ---- out-of-flow boxes ----
+
+// Lays out every out-of-flow box under b, in tree order: an ancestor's
+// position is final before its descendants need it.
+static void place_oof(lctx* l, lbox* b, uint32_t depth, bool in_fixed) {
+    layout_tree* t = l->t;
+    if (depth > LAYOUT_MAX_DEPTH + 8) {
+        return;
+    }
+    for (lbox* c = b->first; c && !l->oom; c = c->next) {
+        bool fixed = in_fixed;
+        if (loof(c)) {
+            fixed = fixed || c->st->v[P_POSITION].kw == K_FIXED;
+            lu x = 0, y = 0, w = (lu) t->vw * LU_ONE, h = (lu) t->vh * LU_ONE;
+            const lbox* a = NULL;
+            if (c->st->v[P_POSITION].kw != K_FIXED) {
+                for (a = c->parent; a && !(a->flags & LBF_POSITIONED); a = a->parent) {
+                }
+            }
+            if (a) {
+                // Its padding box (an inline box's: around its fragments).
+                x = a->x + a->b[3];
+                y = a->y + a->b[0];
+                w = lmax(a->w - a->b[1] - a->b[3], 0);
+                h = lmax(a->h - a->b[0] - a->b[2], 0);
+            }
+            lu dw = t->doc_w, dh = t->doc_h;
+            lposition_oof(l, c, x, y, w, h);
+            finalize(t, c, c->x, c->y);
+            if (fixed) {
+                t->doc_w = dw;  // fixed boxes don't make the document scroll
+                t->doc_h = dh;
+            }
+        }
+        if (c->first) {
+            lu dw = t->doc_w, dh = t->doc_h;
+            place_oof(l, c, depth + 1, fixed);
+            if (fixed) {
+                t->doc_w = dw;
+                t->doc_h = dh;
+            }
+        }
     }
 }
 
@@ -139,6 +232,7 @@ bool layout_document(layout_tree* t, dom_document* doc, const layout_fonts* font
         t->doc_w = (lu) vw * LU_ONE;
         t->doc_h = (lu) vh * LU_ONE;
         finalize(t, icb, 0, 0);
+        place_oof(&l, icb, 0, false);
         lbox* html = icb->first;
         if (html) {
             grow_doc(t, html->x + html->w + html->m[1], html->y + html->h + html->m[2]);

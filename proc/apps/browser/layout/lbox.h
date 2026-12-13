@@ -38,6 +38,11 @@ enum {
 #define LBF_HAS_LINES 128        // LBF_INLINE_CHILDREN: at least one non-empty line
 #define LBF_ROOT 256             // the root element's box
 #define LBF_CLIP 512             // overflow other than visible: children are clipped when painted
+#define LBF_OOF 1024             // absolutely positioned (absolute / fixed): out of flow
+#define LBF_POSITIONED 2048      // position other than static: a containing block for absolute descendants
+#define LBF_STACK 4096           // positioned with an integer z-index: a stacking context of its own
+#define LBF_FIXED_H 8192         // forced_h is the box's specified height (an absolute box between top and bottom)
+#define LBF_POS_INSIDE 16384     // LBF_INLINE_CHILDREN: some content on its lines is positioned (painted apart)
 
 typedef struct {
     lu pos;  // the largest positive margin
@@ -72,6 +77,8 @@ struct lbox {
     const layout_image** bg;  // the background layers' images (NULL entries: none), or NULL
     uint32_t nbg;
     lu slice_w;               // LB_INLINE: the widths of all its fragments, end to end
+    lu forced_h;              // LBF_FIXED_H: the border-box height
+    int32_t z;                // LBF_POSITIONED: z-index (auto: 0)
 };
 
 // One piece of inline content on one line.
@@ -168,6 +175,13 @@ void lmarker_bullet(const lfont* f, lu* dx, lu* dy, lu* size);  // the bullet in
 lu lmarker_outside_offset(const lfont* f, lu width, bool symbol);  // an outside marker's x from the content edge
 void lmarker_layout(lctx* l, lbox* m);
 
+// The out-of-flow boxes, laid out once everything else is (positions in
+// document coordinates): containing blocks, static positions, CSS 2
+// 10.3.7 / 10.6.4. layout.c gives lfinalize.
+void lposition_oof(lctx* l, lbox* b, lu cbx, lu cby, lu cbw, lu cbh);
+// position: relative's offset of b against a containing block cbw x cbh (cbh < 0: indefinite).
+void lrelative_offset(const lbox* b, lu cbw, lu cbh, lu* dx, lu* dy);
+
 // table.c
 void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, bool inline_level);
 void ltable_intrinsic(lctx* l, lbox* t);
@@ -205,8 +219,13 @@ static inline lu lu_from_px(float px) {
 static inline lu lu_from_hu_ceil(int64_t hu) {
     return (lu) ((hu + 1023) >> 10);
 }
+// In-flow and block-level (an out-of-flow box is neither block- nor inline-level).
 static inline bool lblock_level(const lbox* b) {
-    return !(b->flags & LBF_INLINE_LEVEL) && (b->kind == LB_BLOCK || b->kind == LB_TABLE || b->kind == LB_REPLACED);
+    return !(b->flags & (LBF_INLINE_LEVEL | LBF_OOF))
+           && (b->kind == LB_BLOCK || b->kind == LB_TABLE || b->kind == LB_REPLACED);
+}
+static inline bool loof(const lbox* b) {
+    return (b->flags & LBF_OOF) != 0;
 }
 static inline bool latomic(const lbox* b) {
     return (b->flags & LBF_INLINE_LEVEL) != 0;

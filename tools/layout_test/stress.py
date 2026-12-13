@@ -80,6 +80,22 @@ CASES = [
           "repeating-conic-gradient(red 0 0.001deg, blue 0 0.002deg) 0 0 / 1px 1px, "
           "repeating-linear-gradient(red 0 1e-9px, blue 0 2e-9px) 0 0 / 3e7px 3e7px no-repeat, "
           "linear-gradient(red, blue) 0 0 / 1e-6px 1e-6px space }", "<div></div>" * 20), 30),
+    # Positioning: layers to sort, deep chains of containing blocks and
+    # stacking contexts, relative inline boxes on every line.
+    ("100k absolute boxes with z-indexes",
+     page(".a { position: absolute; width: 5px; height: 5px; background: red }",
+          "".join("<div class=a style='z-index:%d;left:%dpx;top:%dpx'></div>" % (k * 7919 % 2001 - 1000, k % 800, k // 800)
+                  for k in range(100000))), 30),
+    ("deep 100k nested stacking contexts",
+     page("div { position: relative; left: 1px; z-index: 1; background: rgba(0,0,0,0.01) }", "<div>" * 100000 + "x"), 30),
+    ("deep 50k absolute boxes in overflow: hidden",
+     page("i { position: relative; overflow: hidden; display: block } b { position: absolute; display: block }",
+          "<i><b>" * 50000 + "x"), 30),
+    ("100k relative inline boxes",
+     page("span { position: relative; top: 1px }", "<p>" + "<span>word</span> " * 100000 + "</p>"), 30),
+    ("100k fixed boxes",
+     page("div { position: fixed; width: 3px; height: 3px; background: blue }",
+          "".join("<div style='left:%dpx;top:%dpx'></div>" % (k % 700, k % 500) for k in range(100000))), 30),
     ("every glyph of the BMP", page("", "<p>" + "".join(chr(c) + " " for c in range(0x20, 0x10000)
                                                         if not 0xD800 <= c < 0xE000) + "</p>"), 60),
     ("every glyph of the BMP, bold italic mono", page("p { font: italic bold 16px monospace }", "<p>" + "".join(
@@ -98,12 +114,17 @@ def main():
             f.write(html)
         t = time.time()
         stack_kb = int(os.environ.get("LAYOUT_STACK_KB", "1024"))
-        r = subprocess.run(["bash", "-c", 'ulimit -s %d && exec "$0" "$@"' % stack_kb, tool, "stat", path, "800", "600"],
-                           capture_output=True, text=True)
+        try:
+            r = subprocess.run(["bash", "-c", 'ulimit -s %d && exec "$0" "$@"' % stack_kb, tool, "stat", path, "800",
+                                "600"], capture_output=True, text=True, timeout=limit * 4)
+        except subprocess.TimeoutExpired:
+            r = None  # a hang (or something quadratic) - killed
         secs = time.time() - t
-        out = r.stdout.strip()
+        out = r.stdout.strip() if r else ""
         problems = []
-        if r.returncode != 0:
+        if r is None:
+            problems.append("killed after %ds" % (limit * 4))
+        elif r.returncode != 0:
             problems.append("exit %d: %s" % (r.returncode, r.stderr.strip()[-400:]))
         else:
             if secs > limit:

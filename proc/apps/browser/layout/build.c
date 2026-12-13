@@ -241,6 +241,10 @@ static int32_t attr_int(const dom_node* n, const char* name, int32_t def) {
     return (int32_t) (neg ? -v : v);
 }
 
+static bool is_table_kind(uint8_t k) {
+    return k == LB_TGROUP || k == LB_TROW || k == LB_TCELL || k == LB_TCAPTION;
+}
+
 static bool is_table_part(const lbox* b) {
     return b->kind == LB_TGROUP || b->kind == LB_TROW || b->kind == LB_TCELL;
 }
@@ -344,7 +348,9 @@ static void fix_container(lctx* l, lbox* b) {
         return;
     }
     wrap_runs(l, b, inline_run, LB_BLOCK, LBF_ANON | LBF_INLINE_CHILDREN, false, NULL);
-    // Inline runs that are only collapsible white space make no boxes.
+    // Inline runs that are only collapsible white space make no boxes; out-
+    // of-flow boxes in such a run stay children of b themselves (Blink
+    // wraps a run only when it holds something inline).
     lbox* prev = NULL;
     for (lbox* c = b->first; c;) {
         lbox* next = c->next;
@@ -352,22 +358,35 @@ static void fix_container(lctx* l, lbox* b) {
             lcollapse_white_space(l, c);
             bool empty = true;
             for (lbox* k = c->first; k && empty; k = k->next) {
-                empty = k->kind == LB_TEXT && k->len == 0;
+                empty = (k->kind == LB_TEXT && k->len == 0) || loof(k);
             }
             if (empty) {
-                for (lbox* k = c->first; k; k = k->next) {
-                    if (k->node) {
+                // Splice the out-of-flow children in c's place.
+                lbox* at = prev;
+                for (lbox* k = c->first; k;) {
+                    lbox* kn = k->next;
+                    if (loof(k)) {
+                        k->parent = b;
+                        if (at) {
+                            at->next = k;
+                        } else {
+                            b->first = k;
+                        }
+                        at = k;
+                    } else if (k->node) {
                         k->node->box = NULL;
                     }
+                    k = kn;
                 }
-                if (prev) {
-                    prev->next = next;
+                if (at) {
+                    at->next = next;
                 } else {
                     b->first = next;
                 }
                 if (b->last == c) {
-                    b->last = prev;
+                    b->last = at;
                 }
+                prev = at;
                 c = next;
                 continue;
             }
@@ -477,11 +496,27 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
             flags |= LBF_BFC | LBF_CLIP;
         }
     }
+    // Positioning (table parts ignore it, as Blink does for rows and cells
+    // here: only boxes that can hold it).
+    uint16_t pos = st->v[P_POSITION].kw;
+    int32_t z = 0;
+    if (pos != K_STATIC && !is_table_kind(kind)) {
+        flags |= LBF_POSITIONED;
+        if (pos == K_ABSOLUTE || pos == K_FIXED) {
+            flags |= LBF_OOF | LBF_BFC;
+        }
+        const css_value* zi = &st->v[P_Z_INDEX];
+        if (zi->type != CV_KW) {
+            flags |= LBF_STACK;
+            z = zi->num > 2.0e9f ? 2000000000 : zi->num < -2.0e9f ? -2000000000 : (int32_t) zi->num;
+        }
+    }
     lbox* b = lbox_new(l, kind, n, st);
     if (b == NULL) {
         return;
     }
     b->flags = flags;
+    b->z = z;
     b->face = face_of(st);
     if (kind == LB_TCELL) {
         int32_t span = attr_int(n, "colspan", 1);
@@ -606,7 +641,7 @@ bool lbuild(lctx* l, dom_document* doc) {
     l->t->root = icb;
     build_node(l, icb, html, 0);
     if (icb->first) {
-        icb->first->flags |= LBF_ROOT | LBF_BFC;
+        icb->first->flags |= LBF_ROOT | LBF_BFC | LBF_STACK;
         if (!lblock_level(icb->first)) {
             icb->first->flags &= (uint16_t) ~LBF_INLINE_LEVEL;  // the root is always block-level
             if (icb->first->kind == LB_INLINE) {

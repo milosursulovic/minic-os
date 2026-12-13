@@ -62,6 +62,9 @@ static lu clamp_width(lctx* l, lbox* b, lu w, lu cb_w) {
 }
 
 lu lspec_height(const lbox* b, lu cb_h) {
+    if (b->flags & LBF_FIXED_H) {
+        return b->forced_h;
+    }
     if (b->flags & LBF_ANON) {
         return LU_NONE;
     }
@@ -456,6 +459,14 @@ void lblock_content(lctx* l, lbox* b, lu cb_h) {
         lu y = 0;
         bool at_top = true;  // nothing placed yet
         for (lbox* c = b->first; c; c = c->next) {
+            if (loof(c)) {
+                // Its static position: where the next in-flow box would go
+                // (the pending margins count once something fixed the
+                // block's position - Blink's BFC offset).
+                c->x = b->b[3] + b->p[3];
+                c->y = top_edge + (at_top && top_open ? 0 : y + lstrut_sum(s));
+                continue;
+            }
             layout_child(l, c, cw, child_cb_h);
             c->x = b->b[3] + b->p[3] + c->m[3];
             if (qc && at_top && quirky_margin(c, 0)) {
@@ -580,6 +591,9 @@ void lintrinsic(lctx* l, lbox* b) {
     } else {
         for (lbox* c = b->first; c; c = c->next) {
             lu cmn, cmx;
+            if (loof(c)) {
+                continue;
+            }
             lcontribution(l, c, &cmn, &cmx);
             mn = lmax(mn, cmn);
             mx = lmax(mx, cmx);
@@ -624,4 +638,128 @@ void lcontribution(lctx* l, lbox* c, lu* min, lu* max) {
     }
     *min = c->min_w + m;
     *max = c->max_w + m;
+}
+
+// ---- positioned boxes ----
+
+// left / right / top / bottom against basis (< 0: indefinite - a
+// percentage is auto then).
+static lu offset_value(const lbox* b, int p, lu basis, bool* is_auto) {
+    const css_value* v = &b->st->v[p];
+    *is_auto = lis_auto(v) || (basis < 0 && (v->type == CV_CALC || (v->type == CV_LEN && v->pct != 0)));
+    return *is_auto ? 0 : llen(v, b->st, basis, NULL);
+}
+
+void lrelative_offset(const lbox* b, lu cbw, lu cbh, lu* dx, lu* dy) {
+    bool la, ra, ta, ba;
+    lu left = offset_value(b, P_LEFT, cbw, &la), right = offset_value(b, P_RIGHT, cbw, &ra);
+    lu top = offset_value(b, P_TOP, cbh, &ta), bottom = offset_value(b, P_BOTTOM, cbh, &ba);
+    *dx = !la ? left : !ra ? -right : 0;
+    *dy = !ta ? top : !ba ? -bottom : 0;
+}
+
+// b->x / b->y: its static position (the margin box's top left) in document
+// coordinates; the containing block is the padding box (cbx, cby, cbw, cbh).
+// Leaves b's border box there and its content laid out (relative to it).
+void lposition_oof(lctx* l, lbox* b, lu cbx, lu cby, lu cbw, lu cbh) {
+    lu sx = b->x - cbx, sy = b->y - cby;
+    bool aml, amr;
+    ledges(b, cbw, &aml, &amr);
+    bool amt = lis_auto(&b->st->v[P_MARGIN_TOP]), amb = lis_auto(&b->st->v[P_MARGIN_BOTTOM]);
+    bool la, ra, ta, ba;
+    lu left = offset_value(b, P_LEFT, cbw, &la), right = offset_value(b, P_RIGHT, cbw, &ra);
+    lu top = offset_value(b, P_TOP, cbh, &ta), bottom = offset_value(b, P_BOTTOM, cbh, &ba);
+    lu ml = b->m[3], mr = b->m[1], mt = b->m[0], mb = b->m[2];
+    lu w = LU_NONE, h = LU_NONE;
+    bool laid = false;
+    if (b->kind == LB_REPLACED) {
+        replaced_box(l, b, cbw, cbh, &w, &h);
+        laid = true;
+    } else if (b->kind == LB_TABLE) {
+        lu avail = cbw - (la ? (ra ? sx : right) : left) - ml - mr;
+        ltable_layout(l, b, lmax(avail, 0), cbh, true);
+        ledges(b, cbw, NULL, NULL);  // the table may have reused them
+        w = b->w;
+        h = b->h;
+        laid = true;
+    } else {
+        w = width_value(l, b, P_WIDTH, cbw);
+    }
+    // Horizontal (CSS 2 10.3.7 / 10.3.8).
+    if (w == LU_NONE) {
+        lintrinsic(l, b);
+        lu avail;
+        if (la && ra) {
+            left = sx;
+            avail = cbw - left - ml - mr;
+        } else if (la) {
+            avail = cbw - right - ml - mr;
+        } else if (ra) {
+            avail = cbw - left - ml - mr;
+        } else {
+            avail = cbw - left - right - ml - mr;  // stretched
+        }
+        w = la || ra ? lmin(lmax(b->min_w, avail), b->max_w) : avail;
+        w = clamp_width(l, b, w, cbw);
+        if (la && !ra) {
+            left = cbw - right - mr - w - ml;
+        }
+    } else {
+        if (!laid) {
+            w = clamp_width(l, b, w, cbw);
+        }
+        if (la && ra) {
+            left = sx;
+        } else if (la) {
+            left = cbw - right - mr - w - ml;
+        } else if (!ra) {
+            lu free = cbw - left - right - w;
+            if (aml && amr) {
+                ml = free / 2;
+                mr = free - ml;
+                if (ml < 0) {
+                    ml = 0;  // ltr: the over-constrained margin is the right one
+                    mr = free;
+                }
+            } else if (aml) {
+                ml = free - mr;
+            } else if (amr) {
+                mr = free - ml;
+            }
+        }
+    }
+    b->m[3] = ml;
+    b->m[1] = mr;
+    b->w = w;
+    // Vertical (CSS 2 10.6.4 / 10.6.5).
+    bool ha = h == LU_NONE && lspec_height(b, cbh) == LU_NONE;
+    if (!laid) {
+        if (ha && !ta && !ba) {
+            b->forced_h = lmax(cbh - top - bottom - mt - mb, 0);
+            b->forced_h = lclamp_height(b, b->forced_h, cbh);
+            b->flags |= LBF_FIXED_H;
+        }
+        lblock_content(l, b, cbh);
+        h = b->h;
+    }
+    b->h = h;
+    if (ta && ba) {
+        top = sy;
+    } else if (ta) {
+        top = cbh - bottom - mb - h - mt;
+    } else if (!ba && !ha) {
+        lu free = cbh - top - bottom - h;
+        if (amt && amb) {
+            mt = free / 2;
+            mb = free - mt;
+        } else if (amt) {
+            mt = free - mb;
+        } else if (amb) {
+            mb = free - mt;
+        }
+    }
+    b->m[0] = mt;
+    b->m[2] = mb;
+    b->x = cbx + left + ml;
+    b->y = cby + top + mt;
 }

@@ -215,6 +215,7 @@ struct css_style {
     uint8_t font_kw;
     uint8_t monospace;    // font-family is exactly the generic monospace
     uint8_t item;         // a flex or grid item (min-width/height: auto stays auto)
+    uint8_t orig_inline;  // display was inline-level before blockification (an out-of-flow box's static position)
     float font_mul;
     const css_custom* custom;
     uint32_t hash;

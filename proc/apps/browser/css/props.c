@@ -2446,6 +2446,8 @@ void css_blockify(css_style* s, bool root, const css_style* parent) {
     if (root && d == K_CONTENTS) {
         d = K_BLOCK;
     }
+    s->orig_inline = (uint8_t) (d == K_INLINE || d == K_INLINE_BLOCK || d == K_INLINE_TABLE || d == K_INLINE_FLEX
+                                || d == K_INLINE_GRID || d == K_RUBY || d == K_MATH);
     if (b && d != K_NONE && d != K_CONTENTS) {
         d = blockified(d);
     }

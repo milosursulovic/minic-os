@@ -228,7 +228,8 @@ static const char suite_http[] =
     // The layout engine's pages (tools/layout_test/pages).
     "/layoutpages/blocks.html /layoutpages/inline.html /layoutpages/lists.html /layoutpages/tables.html "
     "/layoutpages/inlineblock.html /layoutpages/quirks.html /layoutpages/document.html /layoutpages/images.html "
-    "/layoutpages/backgrounds.html /layoutpages/fonts.html /paintpages/gradients.html /html/links.html ";
+    "/layoutpages/backgrounds.html /layoutpages/fonts.html /layoutpages/positioned.html /paintpages/gradients.html "
+    "/paintpages/positioned.html /html/links.html ";
 static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http /html/doc.html /csspages/linked.html ";
 
 static void run_list(const char* base, const char* list) {

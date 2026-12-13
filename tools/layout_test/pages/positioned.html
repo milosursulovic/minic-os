@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body { margin: 8px; font: 16px sans-serif; }
+.box { position: relative; width: 300px; height: 120px; margin: 10px 0; padding: 5px 7px; border: 3px solid #888; }
+.a { position: absolute; background: #9cf; }
+.s { width: 20px; height: 10px; background: #f96; }
+</style>
+</head>
+<body>
+<!-- relative: offsets, percentages against the containing block -->
+<div style="position: relative; top: 10px; left: 20px; width: 100px; height: 20px; background: #cfc">rel</div>
+<div style="position: relative; right: 15px; bottom: 5px; width: 50%; height: 10px; background: #ccf"></div>
+<div style="position: relative; left: 10%; top: 50%; height: 10px; background: #fcc"></div>
+<p>Text with a <span style="position: relative; top: -4px; left: 3px">raised <b>bold</b></span> span and an
+<span style="display: inline-block; position: relative; left: 6px; width: 30px; height: 12px; background: #fc0"></span> block.</p>
+
+<!-- absolute against a relative container's padding box -->
+<div class="box">
+  <div class="a" style="top: 0; left: 0">tl</div>
+  <div class="a" style="right: 4px; bottom: 6px">br text</div>
+  <div class="a" style="left: 10px; right: 20px; top: 30px; height: 10px"></div>
+  <div class="a" style="top: 10%; bottom: 10%; right: 25%; width: 40px"><div style="height: 50%; background: #036"></div></div>
+  <div class="a" style="left: 0; right: 0; width: 100px; margin: 0 auto; top: 50px; height: 8px"></div>
+  <div class="a" style="top: 0; bottom: 0; height: 20px; margin: auto 0; left: 150px; width: 8px"></div>
+  <div class="a" style="left: 50%; top: 80px; width: auto">shrink to fit this text please</div>
+</div>
+
+<!-- static positions: after margins, in lines, inline-level and block-level -->
+<div class="box" style="height: auto">
+  <div style="margin-bottom: 20px; height: 10px; background: #ddd"></div>
+  <div class="a s"></div>
+  <div style="margin-top: 30px; height: 10px; background: #ddd"></div>
+  <p style="margin: 5px 0">Some words <span class="a s"></span>then more words, and <div class="a s" style="width: 30px"></div> after it.</p>
+  <p style="margin: 5px 0; text-align: center">centered <img class="a" style="width: 12px; height: 12px"> line</p>
+</div>
+
+<!-- containing blocks: nested, none (the initial one), fixed -->
+<div class="box" style="height: 60px">
+  <div class="a" style="left: 20px; top: 10px; width: 120px; height: 40px; border: 2px solid #555; padding: 3px">
+    <div class="a" style="right: 0; bottom: 0; width: 30px; height: 15px; background: #c39"></div>
+  </div>
+  <div style="position: static">
+    <div class="a" style="left: 200px; top: 5px; width: 30px; height: 30px; background: #393"></div>
+  </div>
+</div>
+<div style="position: absolute; left: 400px; top: 20px; width: 50px; height: 50px; background: #ff0"></div>
+<div style="position: fixed; right: 10px; top: 10px; width: 60px; height: 20px; background: #0ff">fixed</div>
+<div style="position: absolute; right: 0; bottom: 0; width: 40px; height: 40px; background: #f0f"></div>
+
+<!-- an absolute table and image, padding and margins -->
+<div class="box">
+  <table class="a" style="right: 10px; top: 10px; border-spacing: 2px; border: 1px solid"><tr><td>one</td><td>two cells</td></tr></table>
+  <img class="a" style="left: 5px; bottom: 5px; width: 40px; height: 30px; margin: 4px; padding: 2px; border: 1px solid">
+  <div class="a" style="left: 5px; top: 5px; margin: 10px 20px; padding: 4px; border: 2px solid; width: 50px; height: 20px"></div>
+</div>
+</body>
+</html>

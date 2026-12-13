@@ -23,6 +23,7 @@ struct layout_painter {
     ttf_workspace* ws;
     hbuf acc;
     hbuf scratch;  // a gradient's stops and tile
+    hbuf layers;   // the stacking contexts' positioned descendants being painted
     arena mem;
     gentry* slots;
     uint32_t used;
@@ -55,6 +56,7 @@ void layout_painter_free(layout_painter* p) {
     }
     hbuf_free(&p->acc);
     hbuf_free(&p->scratch);
+    hbuf_free(&p->layers);
     arena_free(&p->mem);
     html_pages_free(p, sizeof(layout_painter));
 }
@@ -120,6 +122,9 @@ typedef struct {
     int32_t cx0, cy0, cx1, cy1;  // the clip, document pixels
     lu vx, vy, vw, vh;           // the viewport (fixed backgrounds), document LUs
     hbuf* scratch;               // the painter's
+    int32_t bx0, by0, bx1, by1;  // the whole canvas: the clip a positioned box starts from
+    int32_t scroll;              // the viewport's scroll (fixed boxes move with it), px
+    int32_t shift;               // how far the canvas is shifted for a fixed box now (0 or scroll)
 } canvas;
 
 static int32_t snap(lu v) {
@@ -1253,9 +1258,44 @@ static void draw_marker(layout_painter* p, canvas* c, const lbox* li, lu x, lu b
 
 static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t depth);
 
-static void paint_lines(layout_painter* p, canvas* c, const lbox* blk, uint32_t depth) {
-    for (const lfrag* f = blk->frags; f; f = f->next) {
+// The positioned box whose layer paints o's fragment in block blk: the
+// nearest positioned ancestor-or-self within blk's lines (NULL: none, blk
+// paints it).
+static const lbox* frag_owner(const lbox* blk, const lbox* o) {
+    const lbox* a = o->kind == LB_TEXT || o->kind == LB_BR || o->kind == LB_MARKER ? o->parent : o;
+    for (uint32_t depth = 0; a && a != blk && depth <= LAYOUT_MAX_DEPTH; a = a->parent, depth++) {
+        if (a->flags & LBF_POSITIONED) {
+            return a;
+        }
+    }
+    return NULL;
+}
+
+// The lines of blk; only: paint just the content positioned inline box
+// `only` owns (its layer), else just what no positioned box owns.
+static bool inside_box(const lbox* blk, const lbox* o, const lbox* a) {
+    for (uint32_t depth = 0; o && o != blk && depth <= LAYOUT_MAX_DEPTH; o = o->parent, depth++) {
+        if (o == a) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void paint_lines(layout_painter* p, canvas* c, const lbox* blk, uint32_t depth, const lbox* only) {
+    bool sort = (blk->flags & LBF_POS_INSIDE) != 0;
+    // `only`'s content lies from its first fragment to the end of what's
+    // inside it after its last one: walk just that.
+    bool past_last = false;
+    for (const lfrag* f = only ? only->frags : blk->frags; f; f = f->next) {
         const lbox* o = f->box;
+        if (only != NULL && past_last && !inside_box(blk, o, only)) {
+            break;
+        }
+        past_last = past_last || (only != NULL && f == only->frags_last);
+        if (sort ? frag_owner(blk, o) != only : only != NULL) {
+            continue;
+        }
         if ((int64_t) f->y > (int64_t) c->cy1 * LU_ONE || (int64_t) f->y + f->h + 64 * LU_ONE < (int64_t) c->cy0 * LU_ONE) {
             if (!(latomic(o) || o->kind == LB_REPLACED)) {
                 continue;  // off the canvas (atomics may overflow: paint them)
@@ -1302,10 +1342,12 @@ static void paint_lines(layout_painter* p, canvas* c, const lbox* blk, uint32_t 
     }
 }
 
-static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t depth) {
-    if (depth > LAYOUT_MAX_DEPTH + 8) {
-        return;
-    }
+static bool layered(const lbox* b) {
+    return (b->flags & LBF_POSITIONED) && !(b->flags & LBF_ROOT);
+}
+
+// A box's own background, borders, image and outside marker.
+static void paint_box_own(layout_painter* p, canvas* c, const lbox* b) {
     paint_box_decoration(c, b, b->x, b->y, b->w, b->h, 0, LFRAG_START | LFRAG_END);
     if (b->kind == LB_REPLACED && b->img && b->st->v[P_VISIBILITY].kw == K_VISIBLE) {
         draw_image(c, b->img, b->x + b->b[3] + b->p[3], b->y + b->b[0] + b->p[0],
@@ -1325,21 +1367,39 @@ static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t dept
         }
         draw_marker(p, c, b, b->x + b->b[3] + b->p[3], b->y + baseline, false, 0);
     }
+}
+
+static void clip_to(canvas* c, const lbox* b) {
+    int32_t x0 = snap(b->x + b->b[3]), y0 = snap(b->y + b->b[0]);
+    int32_t x1 = snap(b->x + b->w - b->b[1]), y1 = snap(b->y + b->h - b->b[2]);
+    c->cx0 = x0 > c->cx0 ? x0 : c->cx0;
+    c->cy0 = y0 > c->cy0 ? y0 : c->cy0;
+    c->cx1 = x1 < c->cx1 ? x1 : c->cx1;
+    c->cy1 = y1 < c->cy1 ? y1 : c->cy1;
+}
+
+static void paint_stack(layout_painter* p, canvas* c, const lbox* s, uint32_t depth);
+
+// A box's content: its children or lines, clipped by its overflow;
+// positioned descendants are left to the stacking context's layers.
+static void paint_box_content(layout_painter* p, canvas* c, const lbox* b, uint32_t depth) {
     canvas saved = *c;
     if (b->flags & LBF_CLIP) {
-        int32_t x0 = snap(b->x + b->b[3]), y0 = snap(b->y + b->b[0]);
-        int32_t x1 = snap(b->x + b->w - b->b[1]), y1 = snap(b->y + b->h - b->b[2]);
-        c->cx0 = x0 > c->cx0 ? x0 : c->cx0;
-        c->cy0 = y0 > c->cy0 ? y0 : c->cy0;
-        c->cx1 = x1 < c->cx1 ? x1 : c->cx1;
-        c->cy1 = y1 < c->cy1 ? y1 : c->cy1;
+        clip_to(c, b);
     }
     if (c->cx0 < c->cx1 && c->cy0 < c->cy1) {
         if (b->flags & LBF_INLINE_CHILDREN) {
-            paint_lines(p, c, b, depth);
+            paint_lines(p, c, b, depth, NULL);
         } else {
             for (const lbox* k = b->first; k; k = k->next) {
-                paint_box(p, c, k, depth + 1);
+                if (layered(k)) {
+                    continue;
+                }
+                if (k->flags & LBF_STACK) {
+                    paint_stack(p, c, k, depth + 1);  // the root element
+                } else {
+                    paint_box(p, c, k, depth + 1);
+                }
             }
         }
     }
@@ -1347,6 +1407,174 @@ static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t dept
     c->cy0 = saved.cy0;
     c->cx1 = saved.cx1;
     c->cy1 = saved.cy1;
+}
+
+static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t depth) {
+    if (depth > LAYOUT_MAX_DEPTH + 8) {
+        return;
+    }
+    paint_box_own(p, c, b);
+    paint_box_content(p, c, b, depth);
+}
+
+// ---- stacking contexts (CSS 2 Appendix E) ----
+
+typedef struct {
+    const lbox* box;
+    int32_t z;
+} layer_ref;
+
+// The positioned descendants of s that its stacking context paints, in
+// tree order: through boxes of z-index auto, not into stacking contexts.
+static void collect_layers(layout_painter* p, const lbox* b, uint32_t depth) {
+    if (depth > LAYOUT_MAX_DEPTH + 8) {
+        return;
+    }
+    for (const lbox* k = b->first; k; k = k->next) {
+        if (layered(k)) {
+            layer_ref r = {k, k->z};
+            hbuf_push(&p->layers, &r, sizeof r);
+        }
+        if (k->first && !(layered(k) && (k->flags & LBF_STACK))) {
+            collect_layers(p, k, depth + 1);
+        }
+    }
+}
+
+// A stable sort by z (bottom-up merge sort; tmp holds n entries).
+static void sort_layers(layer_ref* a, layer_ref* tmp, uint32_t n) {
+    for (uint32_t w = 1; w < n; w *= 2) {
+        for (uint32_t lo = 0; lo < n; lo += 2 * w) {
+            uint32_t mid = lo + w < n ? lo + w : n, hi = lo + 2 * w < n ? lo + 2 * w : n;
+            uint32_t i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) {
+                tmp[k++] = a[j].z < a[i].z ? a[j++] : a[i++];
+            }
+            while (i < mid) {
+                tmp[k++] = a[i++];
+            }
+            while (j < hi) {
+                tmp[k++] = a[j++];
+            }
+        }
+        for (uint32_t k = 0; k < n; k++) {
+            a[k] = tmp[k];
+        }
+    }
+}
+
+// The clip a positioned box's layer starts from: the overflow clips of
+// the ancestors on its containing block chain (an absolute box escapes
+// those between it and its containing block, a fixed one all of them).
+static void layer_clip(canvas* c, const lbox* b) {
+    c->cx0 = c->bx0;
+    c->cy0 = c->by0;
+    c->cx1 = c->bx1;
+    c->cy1 = c->by1;
+    const lbox* cb = NULL;  // clips apply again from this ancestor up
+    bool skipping = false;
+    const lbox* k = b;
+    for (uint32_t depth = 0; k && depth <= LAYOUT_MAX_DEPTH + 8; depth++) {
+        if (loof(k)) {
+            if (k->st->v[P_POSITION].kw == K_FIXED) {
+                return;
+            }
+            for (cb = k->parent; cb && !(cb->flags & LBF_POSITIONED); cb = cb->parent) {
+            }
+            if (cb == NULL) {
+                return;  // the initial containing block
+            }
+            skipping = true;
+        }
+        const lbox* a = k->parent;
+        if (a == NULL) {
+            return;
+        }
+        if (skipping && a == cb) {
+            skipping = false;
+        }
+        if (!skipping && (a->flags & LBF_CLIP)) {
+            clip_to(c, a);
+        }
+        k = a;
+    }
+}
+
+static bool in_fixed(const lbox* b) {
+    for (uint32_t depth = 0; b && depth <= LAYOUT_MAX_DEPTH + 8; b = b->parent, depth++) {
+        if (loof(b) && b->st->v[P_POSITION].kw == K_FIXED) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const lbox* inline_container(const lbox* b) {
+    while (b && !(b->flags & LBF_INLINE_CHILDREN)) {
+        b = b->parent;
+    }
+    return b;
+}
+
+static void paint_layer(layout_painter* p, canvas* c, const lbox* k, uint32_t depth) {
+    canvas saved = *c;
+    // A fixed box was laid out at scroll 0; the viewport has scrolled
+    // since: the canvas shows its coordinates shifted up by the scroll.
+    int32_t d = (in_fixed(k) ? c->scroll : 0) - c->shift;
+    c->oy -= d;
+    c->by0 -= d;
+    c->by1 -= d;
+    c->shift += d;
+    layer_clip(c, k);
+    if (c->cx0 < c->cx1 && c->cy0 < c->cy1) {
+        if (k->flags & LBF_STACK) {
+            paint_stack(p, c, k, depth + 1);
+        } else if (k->kind == LB_INLINE) {
+            const lbox* blk = inline_container(k);
+            if (blk) {
+                paint_lines(p, c, blk, depth, k);
+            }
+        } else {
+            paint_box(p, c, k, depth + 1);
+        }
+    }
+    *c = saved;
+}
+
+// A stacking context: its own box, the layers below 0, its content, then
+// the layers at 0 (z-index auto included, in tree order) and above.
+static void paint_stack(layout_painter* p, canvas* c, const lbox* s, uint32_t depth) {
+    if (depth > LAYOUT_MAX_DEPTH + 8) {
+        return;
+    }
+    uint32_t base = p->layers.len;
+    collect_layers(p, s, 0);
+    uint32_t n = (p->layers.len - base) / (uint32_t) sizeof(layer_ref);
+    if (n > 1 && hbuf_reserve(&p->layers, n * (uint32_t) sizeof(layer_ref))) {
+        layer_ref* a = (layer_ref*) (p->layers.p + base);
+        sort_layers(a, a + n, n);
+    }
+    p->layers.len = base + n * (uint32_t) sizeof(layer_ref);
+    uint32_t k = 0;
+    if (s->kind == LB_INLINE) {
+        for (; k < n && ((layer_ref*) (p->layers.p + base))[k].z < 0; k++) {
+            paint_layer(p, c, ((layer_ref*) (p->layers.p + base))[k].box, depth);
+        }
+        const lbox* blk = inline_container(s);
+        if (blk) {
+            paint_lines(p, c, blk, depth, s);
+        }
+    } else {
+        paint_box_own(p, c, s);
+        for (; k < n && ((layer_ref*) (p->layers.p + base))[k].z < 0; k++) {
+            paint_layer(p, c, ((layer_ref*) (p->layers.p + base))[k].box, depth);
+        }
+        paint_box_content(p, c, s, depth);
+    }
+    for (; k < n; k++) {
+        paint_layer(p, c, ((layer_ref*) (p->layers.p + base))[k].box, depth);
+    }
+    p->layers.len = base;
 }
 
 void layout_paint(layout_painter* p, const layout_tree* t, uint32_t* px, uint32_t w, uint32_t h, int32_t doc_x,
@@ -1364,7 +1592,13 @@ void layout_paint(layout_painter* p, const layout_tree* t, uint32_t* px, uint32_
                 (lu) scroll_y * LU_ONE,
                 (lu) t->vw * LU_ONE,
                 (lu) t->vh * LU_ONE,
-                &p->scratch};
+                &p->scratch,
+                doc_x,
+                doc_y,
+                doc_x + (int32_t) w,
+                doc_y + (int32_t) h,
+                scroll_y,
+                0};
     uint32_t bg = 0xFF000000u | (t->root_bg & 0xFFFFFF);
     if ((t->root_bg >> 24) != 255) {
         bg = blend(0xFFFFFFFFu, t->root_bg, 255);
@@ -1380,6 +1614,7 @@ void layout_paint(layout_painter* p, const layout_tree* t, uint32_t* px, uint32_
                         (lrect){html->x, html->y, html->w, html->h}, true);
     }
     if (t->root) {
+        p->layers.len = 0;
         paint_box(p, &c, t->root, 0);
     }
 }

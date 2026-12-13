@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+html { background: white; }
+body { margin: 8px; }
+.row { position: relative; height: 110px; margin-bottom: 10px; }
+.b { position: absolute; width: 60px; height: 60px; }
+</style>
+</head>
+<body>
+<!-- tree order, z-index auto/0/positive/negative, a negative layer under in-flow content -->
+<div class="row"><div class="b" style="left: 0; top: 0; background: #e33"></div><div class="b" style="left: 20px; top: 20px; background: #3a3"></div><div class="b" style="left: 40px; top: 40px; background: #36e; z-index: -1"></div><div class="b" style="left: 120px; top: 0; background: #fa0; z-index: 2"></div><div class="b" style="left: 140px; top: 20px; background: #0aa; z-index: 1"></div><div class="b" style="left: 160px; top: 40px; background: #a0a"></div><div style="margin-left: 240px; width: 80px; height: 80px; background: #ccc"></div><div class="b" style="left: 280px; top: 30px; background: #333; z-index: -5"></div></div>
+<!-- stacking contexts: a child of z 100 inside z 1 stays below a sibling of z 2 -->
+<div class="row"><div class="b" style="left: 0; top: 0; width: 100px; height: 100px; background: #fdd; z-index: 1"><div class="b" style="left: 50px; top: 50px; background: #c00; z-index: 100"></div></div><div class="b" style="left: 70px; top: 30px; background: #00c; z-index: 2"></div><div class="b" style="left: 200px; top: 0; width: 100px; height: 100px; background: #dfd"><div class="b" style="left: 50px; top: 50px; background: #080; z-index: 100"></div></div><div class="b" style="left: 270px; top: 30px; background: #808; z-index: 2"></div></div>
+<!-- overflow: hidden clips what it contains, not an absolute box whose containing block is outside -->
+<div class="row"><div style="width: 100px; height: 80px; overflow: hidden; background: #eee"><div class="b" style="left: 60px; top: 40px; background: #f80"></div><div style="position: relative; left: 70px; top: 10px; width: 60px; height: 20px; background: #08f"></div></div><div style="position: absolute; left: 200px; top: 0; width: 100px; height: 80px; overflow: hidden; background: #eee"><div class="b" style="left: 60px; top: 40px; background: #f80"></div></div></div>
+<!-- relative boxes in flow, and in lines over their neighbours -->
+<div class="row"><div style="width: 80px; height: 30px; background: #9c9"></div><div style="position: relative; top: -15px; left: 20px; width: 80px; height: 30px; background: #c99"></div><div style="width: 80px; height: 30px; background: #99c"></div><div style="position: absolute; left: 150px; top: 0; font-size: 0; line-height: 0"><span style="display: inline-block; width: 40px; height: 40px; background: #fc0"></span><span style="display: inline-block; position: relative; left: -20px; top: 10px; width: 40px; height: 40px; background: #0cf"></span><span style="display: inline-block; width: 40px; height: 40px; background: #f0c"></span></div></div>
+</body>
+</html>
