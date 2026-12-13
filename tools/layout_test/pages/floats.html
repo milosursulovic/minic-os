@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body { margin: 8px; font: 16px sans-serif; }
+.c { width: 300px; margin: 10px 0; border: 2px solid #888; }
+.l { float: left; width: 60px; height: 40px; background: #9cf; }
+.r { float: right; width: 50px; height: 30px; background: #f96; }
+.s { width: 20px; height: 20px; }
+</style>
+</head>
+<body>
+<!-- text wrapping around left and right floats -->
+<div class="c">
+  <div class="l"></div>
+  <div class="r"></div>
+  Text flows beside both floats and below them once they end, line after line, with enough words to wrap a few times here.
+</div>
+
+<!-- floats inside inline content, a float that doesn't fit the line -->
+<div class="c">
+  <p style="margin: 0">Start <span class="l s"></span>of a paragraph with a float in it, <span class="r" style="width: 200px; height: 10px"></span>and a wide one later on the line that needs to go below it.</p>
+</div>
+
+<!-- stacking: floats pile up and wrap to the next row -->
+<div class="c">
+  <div class="l"></div><div class="l" style="height: 20px"></div><div class="l"></div><div class="l" style="width: 100px"></div><div class="l" style="height: 10px"></div>
+  <div class="r"></div><div class="r" style="height: 50px"></div>
+  Some text after them.
+</div>
+
+<!-- clear: left, right, both -->
+<div class="c">
+  <div class="l"></div>
+  <div class="r" style="height: 70px"></div>
+  <div style="clear: left; height: 10px; background: #cfc"></div>
+  <div style="clear: right; height: 10px; background: #ccf"></div>
+  <div style="clear: both; margin-top: 30px; height: 10px; background: #fcc"></div>
+  <div class="l" style="clear: left"></div>
+</div>
+
+<!-- block formatting contexts avoid floats and grow around them -->
+<div class="c">
+  <div class="l"></div>
+  <div style="overflow: hidden; height: 20px; background: #cfc"></div>
+  <div style="display: flow-root; background: #ccf">flow root beside the float with text</div>
+  <div style="overflow: hidden; width: 280px; height: 10px; background: #fcc"></div>
+  <table style="background: #ffc"><tr><td>table</td></tr></table>
+</div>
+<div class="c" style="overflow: hidden">
+  <div class="l" style="height: 80px"></div>
+  short
+</div>
+
+<!-- shrink-to-fit floats, percentages, margins, auto heights -->
+<div class="c">
+  <div style="float: left; background: #cfc; padding: 3px; margin: 5px 10px 2px 4px">shrink me</div>
+  <div style="float: right; width: 30%; background: #ccf; border: 4px solid #036">thirty percent wide</div>
+  <div style="float: left; background: #fcc"><div style="width: 50px; height: 10px"></div><div style="float: left; width: 70px; height: 15px; background: #c9c"></div>x</div>
+  <p style="margin: 6px 0">A paragraph after the floats, its margin collapsing through.</p>
+</div>
+
+<!-- margins: a float's static position under a collapsed margin, a cleared block's margin -->
+<div class="c">
+  <div style="margin-bottom: 20px; height: 10px; background: #ddd"></div>
+  <div class="l s"></div>
+  <div style="margin-top: 30px; height: 10px; background: #ddd"></div>
+  <div class="r s"></div>
+  <div style="clear: both; margin-top: 5px; height: 10px; background: #ddd"></div>
+</div>
+
+<!-- nested blocks beside a float; text-align and indent in narrowed lines -->
+<div class="c">
+  <div class="l" style="height: 60px"></div>
+  <div style="margin-left: 20px; background: #eef">
+    <div style="text-align: right">right aligned beside it</div>
+    <div style="text-align: center; text-indent: 10px">centered and indented text that wraps past the float's end</div>
+  </div>
+</div>
+
+<!-- a line that doesn't fit beside the float moves below it -->
+<div class="c">
+  <div class="l" style="width: 250px; height: 30px"></div>
+  <span>Longwordthatdoesnotfit after.</span>
+</div>
+
+<!-- inline-block and list item beside floats -->
+<div class="c">
+  <div class="r" style="height: 50px"></div>
+  <span style="display: inline-block; width: 100px; height: 20px; background: #fc0"></span> text
+  <ul style="margin: 0; padding-left: 30px"><li>item one</li><li>item two</li></ul>
+</div>
+<!-- a float hanging out of its block into the next ones -->
+<div style="width: 300px">
+  <div><div class="l" style="height: 70px"></div>one line</div>
+  <p style="margin: 8px 0">The next paragraph wraps around the float that came from the previous block.</p>
+  <div style="margin-left: 70px; height: 10px; background: #cfc"></div>
+  <h3 style="margin: 12px 0 4px">heading beside</h3>
+</div>
+
+<!-- negative margins, margin-top on floats, floats in a nested block with offsets -->
+<div class="c">
+  <div class="l" style="margin-left: -10px; margin-top: 5px"></div>
+  <div class="l" style="margin-right: -30px; height: 20px; background: #c9c"></div>
+  <div class="r" style="margin-top: -5px; margin-right: 10px"></div>
+  <div style="padding: 4px 15px; border: 1px solid #000">
+    <div style="margin: 0 6px">nested text that must wrap around floats from an outer block</div>
+  </div>
+</div>
+
+<!-- clearance and margin collapsing: the cleared block's margin, an empty block, parent margins -->
+<div class="c">
+  <div style="margin-top: 15px">
+    <div class="l" style="height: 25px"></div>
+    <div style="margin-top: 10px; height: 0"></div>
+    <div style="clear: left; margin-top: 10px; height: 10px; background: #ccf"></div>
+    <div style="clear: left; margin-top: 40px; height: 10px; background: #fcc"></div>
+  </div>
+  <div class="r" style="height: 15px"></div>
+  <div style="clear: right; margin-bottom: 20px"></div>
+  <div style="margin-top: 10px; height: 5px; background: #000"></div>
+</div>
+
+<!-- a BFC root that doesn't fit beside the float moves down; auto widths shrink beside it -->
+<div class="c">
+  <div class="l" style="width: 120px"></div>
+  <div style="overflow: hidden; width: 200px; height: 10px; background: #cfc"></div>
+  <div style="overflow: hidden; height: 10px; background: #ccf; margin-left: 20px"></div>
+  <div style="overflow: hidden; height: 10px; background: #fcc; margin-left: 150px"></div>
+</div>
+
+<!-- intrinsic sizes: floats in a shrink-to-fit inline-block and a table cell -->
+<span style="display: inline-block; background: #eee"><span class="l s"></span><span class="r s"></span>words beside</span>
+<table style="border-spacing: 0"><tr><td style="background: #eef"><div class="l s"></div><div style="overflow: hidden">bfc</div>cell text</td></tr></table>
+<div style="float: left; background: #ffd">
+  <div class="l s"></div><div class="l s" style="clear: left"></div>stacked by clear
+</div>
+<div style="clear: both"></div>
+
+<!-- a float in an empty line, floats between br, pre -->
+<div class="c">
+  first<br><span class="l s"></span><br>after break
+  <pre style="margin: 0">pre <span class="r s"></span>line one
+pre line two</pre>
+</div>
+</body>
+</html>

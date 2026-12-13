@@ -96,6 +96,23 @@ CASES = [
     ("100k fixed boxes",
      page("div { position: fixed; width: 3px; height: 3px; background: blue }",
           "".join("<div style='left:%dpx;top:%dpx'></div>" % (k % 700, k % 500) for k in range(100000))), 30),
+    ("100k floats of mixed sizes, then text",
+     page("i { float: left; display: block; height: 3px } u { float: right; display: block; width: 7px; height: 9px }",
+          "".join("<i style='width:%dpx'></i>" % (1 + k % 37) if k % 5 else "<u></u>" for k in range(100000))
+          + "<p>" + "after the floats " * 1000 + "</p>"), 30),
+    ("a float per word in a 50k-word paragraph",
+     page("span { float: left; width: 3px; height: 3px }",
+          "<p>" + "word <span></span>" * 50000 + "</p>"), 30),
+    ("100k floats alternating with clear",
+     page("i { float: left; display: block; width: 5px; height: 2px } b { display: block; clear: both }",
+          "<i></i><i></i><b></b>" * 50000), 30),
+    ("deep nested blocks with floats and collapsing margins",
+     page("div { margin-top: 1px } i { float: left; display: block; width: 1px; height: 1px }",
+          "<div><i></i>" * 100000 + "x"), 30),
+    ("100k formatting contexts beside floats",
+     page("i { float: left; display: block; width: 300px; height: 100000px } "
+          "b { display: block; overflow: hidden; height: 1px } u { float: right; display: block; width: 2px; height: 3px }",
+          "<i></i>" + "<b></b><u></u>" * 100000), 30),
     ("every glyph of the BMP", page("", "<p>" + "".join(chr(c) + " " for c in range(0x20, 0x10000)
                                                         if not 0xD800 <= c < 0xE000) + "</p>"), 60),
     ("every glyph of the BMP, bold italic mono", page("p { font: italic bold 16px monospace }", "<p>" + "".join(

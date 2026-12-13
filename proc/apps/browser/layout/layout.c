@@ -254,6 +254,7 @@ bool layout_document(layout_tree* t, dom_document* doc, const layout_fonts* font
         }
     }
     hbuf_free(&l.items);
+    hbuf_free(&l.floats);
     hbuf_free(&l.lines);
     t->out_of_memory = !ok || l.oom;
     return !t->out_of_memory;

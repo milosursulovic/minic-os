@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+html { background: white; }
+body { margin: 8px; font-size: 0; line-height: 0; }
+.row { height: 110px; margin-bottom: 10px; }
+.f { float: left; width: 60px; height: 60px; }
+.blk { height: 30px; }
+</style>
+</head>
+<body>
+<!-- a float over the backgrounds of the blocks after it, under their inline content -->
+<div class="row"><div class="f" style="background: #e33; height: 90px"></div><div class="blk" style="background: #9c9"><span style="display: inline-block; width: 100px; height: 20px; background: #36e"></span></div><div class="blk" style="background: #99c; margin-left: -20px"></div><div style="width: 30px; height: 30px; background: #fa0"></div></div>
+<!-- a float with negative margins over earlier inline content; a float's own content painted with it -->
+<div class="row"><span style="display: inline-block; width: 80px; height: 40px; background: #0aa"></span><div class="f" style="margin-left: -40px; margin-top: 10px; background: #a0a"><div style="width: 30px; height: 30px; margin: 10px; background: #ff0"></div></div><div class="f" style="background: #ddd; width: 40px"><div class="f" style="width: 20px; height: 20px; background: #333"></div><div style="position: relative; left: 30px; width: 30px; height: 30px; background: #0c0"></div></div></div>
+<!-- overflow: hidden clips floats inside; a relative float is a layer; floats in lines -->
+<div class="row"><div style="width: 100px; height: 80px; overflow: hidden; background: #eee"><div class="f" style="margin-left: 70px; background: #f80"></div></div><div class="f" style="position: relative; left: 150px; top: -20px; background: #08f"></div><div class="f" style="margin-left: 100px; background: #fdd"></div><div style="margin-left: 0; height: 40px"><span style="display: inline-block; width: 200px; height: 40px; background: #c9c"></span></div></div>
+<!-- right floats, clear, a BFC beside a float -->
+<div class="row" style="width: 300px"><div class="f" style="float: right; background: #c33"></div><div class="f" style="float: right; background: #3c3; width: 30px"></div><div style="overflow: hidden; height: 50px; background: #ccf"></div><div style="clear: both; height: 20px; background: #333"></div></div>
+<!-- a float that takes no room: inline content and later blocks' content over it, their backgrounds under it -->
+<div class="row"><div class="f" style="margin-right: -60px; background: #e33"></div><span style="display: inline-block; width: 30px; height: 30px; background: #36e"></span><div style="height: 20px; margin-left: 20px; background: #9c9"><span style="display: inline-block; width: 30px; height: 15px; background: #fa0"></span></div><div class="f" style="width: 40px; height: 40px; margin: -50px -40px 0 70px; background: #0aa"></div></div>
+</body>
+</html>

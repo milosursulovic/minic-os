@@ -1296,6 +1296,9 @@ static void paint_lines(layout_painter* p, canvas* c, const lbox* blk, uint32_t 
         if (sort ? frag_owner(blk, o) != only : only != NULL) {
             continue;
         }
+        if (only == NULL && lfloating(o)) {
+            continue;  // the float phase paints it
+        }
         if ((int64_t) f->y > (int64_t) c->cy1 * LU_ONE || (int64_t) f->y + f->h + 64 * LU_ONE < (int64_t) c->cy0 * LU_ONE) {
             if (!(latomic(o) || o->kind == LB_REPLACED)) {
                 continue;  // off the canvas (atomics may overflow: paint them)
@@ -1346,9 +1349,8 @@ static bool layered(const lbox* b) {
     return (b->flags & LBF_POSITIONED) && !(b->flags & LBF_ROOT);
 }
 
-// A box's own background, borders, image and outside marker.
-static void paint_box_own(layout_painter* p, canvas* c, const lbox* b) {
-    paint_box_decoration(c, b, b->x, b->y, b->w, b->h, 0, LFRAG_START | LFRAG_END);
+// A box's own foreground: its image and outside marker.
+static void paint_box_fg(layout_painter* p, canvas* c, const lbox* b) {
     if (b->kind == LB_REPLACED && b->img && b->st->v[P_VISIBILITY].kw == K_VISIBLE) {
         draw_image(c, b->img, b->x + b->b[3] + b->p[3], b->y + b->b[0] + b->p[0],
                    b->w - b->b[1] - b->b[3] - b->p[1] - b->p[3], b->h - b->b[0] - b->b[2] - b->p[0] - b->p[2]);
@@ -1380,26 +1382,49 @@ static void clip_to(canvas* c, const lbox* b) {
 
 static void paint_stack(layout_painter* p, canvas* c, const lbox* s, uint32_t depth);
 
-// A box's content: its children or lines, clipped by its overflow;
-// positioned descendants are left to the stacking context's layers.
-static void paint_box_content(layout_painter* p, canvas* c, const lbox* b, uint32_t depth) {
+// The phases of a box's content (CSS 2 Appendix E steps 4, 5 and 7):
+// the in-flow block-level descendants' backgrounds and borders, then the
+// floats, then the foreground - lines, images, markers. A float or an
+// inline-block paints all three itself, atomically (paint_box); positioned
+// descendants are left to the stacking context's layers.
+enum { PH_BG, PH_FLOAT, PH_FG };
+
+static void paint_phase(layout_painter* p, canvas* c, const lbox* b, int phase, uint32_t depth) {
+    if (depth > LAYOUT_MAX_DEPTH + 8) {
+        return;
+    }
     canvas saved = *c;
     if (b->flags & LBF_CLIP) {
         clip_to(c, b);
     }
     if (c->cx0 < c->cx1 && c->cy0 < c->cy1) {
         if (b->flags & LBF_INLINE_CHILDREN) {
-            paint_lines(p, c, b, depth, NULL);
+            if (phase == PH_FG) {
+                paint_lines(p, c, b, depth, NULL);
+            } else if (phase == PH_FLOAT && (b->flags & LBF_FLOAT_INSIDE)) {
+                for (const lfrag* f = b->frags; f; f = f->next) {
+                    if (lfloating(f->box) && frag_owner(b, f->box) == NULL) {
+                        paint_box(p, c, f->box, depth + 1);
+                    }
+                }
+            }
         } else {
             for (const lbox* k = b->first; k; k = k->next) {
                 if (layered(k)) {
                     continue;
                 }
-                if (k->flags & LBF_STACK) {
-                    paint_stack(p, c, k, depth + 1);  // the root element
-                } else {
-                    paint_box(p, c, k, depth + 1);
+                if (lfloating(k)) {
+                    if (phase == PH_FLOAT) {
+                        paint_box(p, c, k, depth + 1);
+                    }
+                    continue;
                 }
+                if (phase == PH_BG) {
+                    paint_box_decoration(c, k, k->x, k->y, k->w, k->h, 0, LFRAG_START | LFRAG_END);
+                } else if (phase == PH_FG) {
+                    paint_box_fg(p, c, k);
+                }
+                paint_phase(p, c, k, phase, depth + 1);
             }
         }
     }
@@ -1409,11 +1434,20 @@ static void paint_box_content(layout_painter* p, canvas* c, const lbox* b, uint3
     c->cy1 = saved.cy1;
 }
 
+static void paint_box_content(layout_painter* p, canvas* c, const lbox* b, uint32_t depth) {
+    paint_phase(p, c, b, PH_BG, depth);
+    paint_phase(p, c, b, PH_FLOAT, depth);
+    paint_box_fg(p, c, b);
+    paint_phase(p, c, b, PH_FG, depth);
+}
+
+// A box painted atomically: its own background and borders, then its
+// content's phases.
 static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t depth) {
     if (depth > LAYOUT_MAX_DEPTH + 8) {
         return;
     }
-    paint_box_own(p, c, b);
+    paint_box_decoration(c, b, b->x, b->y, b->w, b->h, 0, LFRAG_START | LFRAG_END);
     paint_box_content(p, c, b, depth);
 }
 
@@ -1565,7 +1599,7 @@ static void paint_stack(layout_painter* p, canvas* c, const lbox* s, uint32_t de
             paint_lines(p, c, blk, depth, s);
         }
     } else {
-        paint_box_own(p, c, s);
+        paint_box_decoration(c, s, s->x, s->y, s->w, s->h, 0, LFRAG_START | LFRAG_END);
         for (; k < n && ((layer_ref*) (p->layers.p + base))[k].z < 0; k++) {
             paint_layer(p, c, ((layer_ref*) (p->layers.p + base))[k].box, depth);
         }
@@ -1613,8 +1647,8 @@ void layout_paint(layout_painter* p, const layout_tree* t, uint32_t* px, uint32_
         paint_bg_images(&c, html, t->bg_box->st, t->bg_box->bg,
                         (lrect){html->x, html->y, html->w, html->h}, true);
     }
-    if (t->root) {
+    if (html) {
         p->layers.len = 0;
-        paint_box(p, &c, t->root, 0);
+        paint_stack(p, &c, html, 0);  // the initial containing block paints nothing
     }
 }

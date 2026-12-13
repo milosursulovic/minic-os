@@ -43,6 +43,8 @@ enum {
 #define LBF_STACK 4096           // positioned with an integer z-index: a stacking context of its own
 #define LBF_FIXED_H 8192         // forced_h is the box's specified height (an absolute box between top and bottom)
 #define LBF_POS_INSIDE 16384     // LBF_INLINE_CHILDREN: some content on its lines is positioned (painted apart)
+#define LBF_FLOAT 32768          // floated: out of flow, in its block formatting context's exclusion space
+#define LBF_FLOAT_INSIDE 65536   // LBF_INLINE_CHILDREN: floats among its inline content
 
 typedef struct {
     lu pos;  // the largest positive margin
@@ -52,7 +54,7 @@ typedef struct {
 struct lbox {
     uint8_t kind;
     uint8_t face;  // LF_*: the font of this box's text
-    uint16_t flags;
+    uint32_t flags;
     dom_node* node;        // NULL when anonymous
     const css_style* st;   // anonymous boxes: the parent's
     lbox* parent;
@@ -130,6 +132,15 @@ typedef struct {
     hbuf lines;    // inline.c: the same for lines
     void* open;    // inline.c: the inline boxes open on a line (one line at a time)
     lu icb_h;      // the viewport's height
+    // The current block formatting context's floats (float.c): floats[fbase..]
+    // in its coordinates (the root's border box), and where the block being
+    // laid out has its border box there (its parent's estimate, corrected
+    // by laying it out again if floats were involved).
+    hbuf floats;
+    uint32_t fbase;
+    lu float_top;  // no float may start above an earlier one
+    lu cur_x, cur_y;
+    uint32_t relayouts;  // a budget: a hostile page can't make re-layout exponential
 } lctx;
 
 lbox* lbox_new(lctx* l, uint8_t kind, dom_node* node, const css_style* st);
@@ -182,6 +193,28 @@ void lposition_oof(lctx* l, lbox* b, lu cbx, lu cby, lu cbw, lu cbh);
 // position: relative's offset of b against a containing block cbw x cbh (cbh < 0: indefinite).
 void lrelative_offset(const lbox* b, lu cbw, lu cbh, lu* dx, lu* dy);
 
+// float.c - the exclusion space of the current block formatting context.
+typedef struct {
+    lu x0, y0, x1, y1;  // the margin box
+    uint8_t right;
+} lfloat;
+typedef struct {
+    uint32_t fbase, count;
+    lu float_top, cur_x, cur_y;
+} lbfc_state;
+void lbfc_enter(lctx* l, lbfc_state* saved);  // a new formatting context at (0, 0)
+void lbfc_leave(lctx* l, const lbfc_state* saved);
+bool lfloats_any(const lctx* l);
+// The room between the floats for a band [y, y + h) (h 0: the line at y)
+// within [xl, xr).
+void lfloat_band(const lctx* l, lu y, lu h, lu xl, lu xr, lu* left, lu* right);
+lu lfloat_next_bottom(const lctx* l, lu y);  // the first float bottom below y, or LU_NONE
+lu lfloat_clear(const lctx* l, uint16_t clear); // the bottom of the floats `clear` (K_LEFT/K_RIGHT/K_BOTH) clears, or LU_NONE
+lu lfloat_bottom(const lctx* l);                // of every float, or LU_NONE
+// Places float box b (laid out; margin box mw x mh) no higher than y within
+// [xl, xr) (CSS 2 9.5.1); returns its margin box's top left.
+void lfloat_place(lctx* l, const lbox* b, lu mw, lu mh, lu y, lu xl, lu xr, lu* ox, lu* oy);
+
 // table.c
 void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, bool inline_level);
 void ltable_intrinsic(lctx* l, lbox* t);
@@ -221,11 +254,18 @@ static inline lu lu_from_hu_ceil(int64_t hu) {
 }
 // In-flow and block-level (an out-of-flow box is neither block- nor inline-level).
 static inline bool lblock_level(const lbox* b) {
-    return !(b->flags & (LBF_INLINE_LEVEL | LBF_OOF))
+    return !(b->flags & (LBF_INLINE_LEVEL | LBF_OOF | LBF_FLOAT))
            && (b->kind == LB_BLOCK || b->kind == LB_TABLE || b->kind == LB_REPLACED);
 }
 static inline bool loof(const lbox* b) {
     return (b->flags & LBF_OOF) != 0;
+}
+static inline bool lfloating(const lbox* b) {
+    return (b->flags & LBF_FLOAT) != 0;
+}
+// Out of flow: absolutely positioned or floated.
+static inline bool lout(const lbox* b) {
+    return (b->flags & (LBF_OOF | LBF_FLOAT)) != 0;
 }
 static inline bool latomic(const lbox* b) {
     return (b->flags & LBF_INLINE_LEVEL) != 0;

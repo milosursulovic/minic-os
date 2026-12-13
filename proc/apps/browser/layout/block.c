@@ -404,7 +404,9 @@ static bool quirk_container(const lctx* l, const lbox* b) {
            && (b->node->tag == TAG_BODY || b->kind == LB_TCELL);
 }
 
-static void layout_child(lctx* l, lbox* c, lu cw, lu cb_h) {
+// An in-flow child c in a content box cw wide whose left edge is at cx in
+// the formatting context; cy: where c's border box is expected there.
+static void layout_child(lctx* l, lbox* c, lu cw, lu cb_h, lu cx, lu cy) {
     bool aml, amr;
     if (c->kind == LB_TABLE) {
         ltable_layout(l, c, cw, cb_h, false);
@@ -413,8 +415,53 @@ static void layout_child(lctx* l, lbox* c, lu cw, lu cb_h) {
         horizontal_margins(c, cw, c->w, aml, amr);
     } else {
         lblock_width(l, c, cw);
+        l->cur_x = cx + c->m[3];
+        l->cur_y = cy;
         lblock_content(l, c, cb_h);
     }
+}
+
+// Re-layouts are budgeted: nested boxes each laid out twice would be
+// exponential on a hostile page (it gets wrong geometry instead).
+#define RELAYOUT_BUDGET 20000
+
+static bool may_relayout(lctx* l) {
+    if (l->relayouts >= RELAYOUT_BUDGET) {
+        return false;
+    }
+    l->relayouts++;
+    return true;
+}
+
+static bool avoids_floats(const lbox* c) {
+    return (c->flags & LBF_BFC) || c->kind == LB_TABLE || c->kind == LB_REPLACED;
+}
+
+// A box that establishes a formatting context (or a table, or a replaced
+// element) beside the floats: at the first height from *y where its
+// border box fits between them (an auto width shrinks to the room there).
+// Leaves it laid out; *y and *x (its margin-box left from cx) updated.
+static void beside_floats(lctx* l, lbox* c, lu cw, lu cb_h, lu cx, lu by, lu* y, lu* x) {
+    lu ty = *y;
+    for (int tries = 0;; tries++) {
+        lu a, z;
+        lfloat_band(l, by + ty, 0, cx, cx + cw, &a, &z);
+        layout_child(l, c, z - a, cb_h, a, by + ty);
+        lu mw = c->m[3] + c->w + lmax(c->m[1], 0);  // not an over-constrained margin
+        lu a2, z2;
+        lfloat_band(l, by + ty, lmax(c->m[0] + c->h + c->m[2], 1), cx, cx + cw, &a2, &z2);
+        lu next = lfloat_next_bottom(l, by + ty);
+        if ((mw <= z2 - a2 && a2 == a) || next == LU_NONE || tries >= 64 || !may_relayout(l)) {
+            if (a2 != a || z2 != z) {
+                layout_child(l, c, z2 - a2, cb_h, a2, by + ty);
+                a = a2;
+            }
+            *x = a - cx;
+            break;
+        }
+        ty = next - by;
+    }
+    *y = ty;
 }
 
 void lblock_content(lctx* l, lbox* b, lu cb_h) {
@@ -440,6 +487,12 @@ void lblock_content(lctx* l, lbox* b, lu cb_h) {
     }
     bool qc = quirk_container(l, b);
     bool bfc = (b->flags & LBF_BFC) != 0 || b->parent == NULL;
+    lbfc_state outer;
+    if (bfc) {
+        lbfc_enter(l, &outer);  // its floats are its own
+    }
+    lu bx = l->cur_x, by = l->cur_y;  // b's border box in the formatting context
+    lu left_edge = b->b[3] + b->p[3];
     lu own_mt = b->m[0];
     lu own_mb = b->m[2];
     lu top_edge = b->b[0] + b->p[0];
@@ -448,6 +501,8 @@ void lblock_content(lctx* l, lbox* b, lu cb_h) {
     b->base_first = LU_NONE;
     b->base_last = LU_NONE;
     if (b->flags & LBF_INLINE_CHILDREN) {
+        l->cur_x = bx;
+        l->cur_y = by;
         content_h = linline_layout(l, b, cw, child_cb_h);
         b->mt = lstrut_of(own_mt);
         b->mb = lstrut_of(own_mb);
@@ -467,13 +522,96 @@ void lblock_content(lctx* l, lbox* b, lu cb_h) {
                 c->y = top_edge + (at_top && top_open ? 0 : y + lstrut_sum(s));
                 continue;
             }
-            layout_child(l, c, cw, child_cb_h);
-            c->x = b->b[3] + b->p[3] + c->m[3];
+            if (lfloating(c)) {
+                // Its top no higher than where the next in-flow box would go.
+                llayout_atomic(l, c, cw, child_cb_h);
+                lu fy = top_edge + (at_top && top_open ? 0 : y + lstrut_sum(s));
+                lu ox, oy;
+                lfloat_place(l, c, c->m[3] + c->w + c->m[1], c->m[0] + c->h + c->m[2], by + fy, bx + left_edge,
+                             bx + left_edge + cw, &ox, &oy);
+                c->x = ox - bx + c->m[3];
+                c->y = oy - by + c->m[0];
+                continue;
+            }
+            // Clearance: below the floats it clears.
+            uint16_t clr = lkw(c, P_CLEAR);
+            lu clear_to = LU_NONE;
+            if (clr == K_LEFT || clr == K_RIGHT || clr == K_BOTH) {
+                lu cb = lfloat_clear(l, clr);
+                clear_to = cb != LU_NONE ? cb - by : LU_NONE;
+            }
+            bool floats = lfloats_any(l);
+            uint32_t f0 = l->floats.len;
+            lu ft0 = l->float_top;
+            lu cx = 0;  // its margin box's left, from the content edge
+            if (avoids_floats(c) && floats) {
+                lu mt = llen(&c->st->v[P_MARGIN_TOP], c->st, cw, NULL);
+                lu ty = at_top && top_open ? top_edge : top_edge + y + lstrut_sum(lstrut_merge(s, lstrut_of(mt)));
+                if (clear_to != LU_NONE && ty < clear_to) {
+                    ty = clear_to;
+                }
+                beside_floats(l, c, cw, child_cb_h, bx + left_edge, by, &ty, &cx);
+                lu natural = at_top && top_open ? top_edge : top_edge + y + lstrut_sum(lstrut_merge(s, c->mt));
+                if (ty > natural) {
+                    clear_to = clear_to == LU_NONE ? ty : lmax(clear_to, ty);  // pushed down like clearance
+                }
+            } else if (c->kind != LB_BLOCK) {
+                layout_child(l, c, cw, child_cb_h, bx + left_edge, by);
+            } else {
+                // Expected where its own top margin puts it; laid out again
+                // if floats made that matter and it went elsewhere.
+                lblock_width(l, c, cw);
+                lu est = at_top && top_open ? top_edge : top_edge + y + lstrut_sum(lstrut_merge(s, lstrut_of(c->m[0])));
+                if (clear_to != LU_NONE && est < clear_to) {
+                    est = clear_to;
+                }
+                l->cur_x = bx + left_edge + c->m[3];
+                l->cur_y = by + est;
+                lblock_content(l, c, child_cb_h);
+                for (int pass = 0; pass < 1; pass++) {
+                    lu at = at_top && top_open ? top_edge : top_edge + y + lstrut_sum(lstrut_merge(s, c->mt));
+                    if (clear_to != LU_NONE && at < clear_to) {
+                        at = clear_to;
+                    }
+                    if (at == est || (!floats && l->floats.len == f0) || !may_relayout(l)) {
+                        break;
+                    }
+                    l->floats.len = f0;
+                    l->float_top = ft0;
+                    l->cur_x = bx + left_edge + c->m[3];
+                    l->cur_y = by + at;
+                    lblock_content(l, c, child_cb_h);
+                }
+            }
+            c->x = left_edge + cx + c->m[3];
             if (qc && at_top && quirky_margin(c, 0)) {
                 c->mt = lstrut_of(0);
             }
             if (qc && b->kind == LB_TCELL && c->next == NULL && quirky_margin(c, 2)) {
                 c->mb = lstrut_of(0);
+            }
+            if (clear_to != LU_NONE) {
+                // Clearance separates its top margin from what came before.
+                // Whether it has any: where its top would be without it (as
+                // if it had a bottom border: an empty box's own top margin).
+                lstrut hyp = c->flags & LBF_COLLAPSE_THROUGH ? lstrut_of(c->m[0]) : c->mt;
+                lu at = at_top && top_open ? top_edge : top_edge + y + lstrut_sum(lstrut_merge(s, hyp));
+                if (at < clear_to) {
+                    if (at_top && top_open) {
+                        top = lstrut_merge(top, s);
+                    }
+                    at_top = false;
+                    c->y = clear_to;
+                    y = clear_to - top_edge + c->h;
+                    s = c->mb;
+                    if (b->base_first == LU_NONE && c->base_first != LU_NONE) {
+                        b->base_first = c->y + c->base_first;
+                    }
+                    if (c->base_last != LU_NONE) {
+                        b->base_last = c->y + c->base_last;
+                    }
+                    continue;
+                }
             }
             if (c->flags & LBF_COLLAPSE_THROUGH) {
                 lstrut both = lstrut_merge(c->mt, c->mb);
@@ -533,6 +671,14 @@ void lblock_content(lctx* l, lbox* b, lu cb_h) {
             }
         }
     }
+    if (bfc) {
+        // A formatting context's auto height holds its floats (CSS 2 10.6.7).
+        lu fb = lfloat_bottom(l);
+        if (fb != LU_NONE) {
+            content_h = lmax(content_h, fb - top_edge);
+        }
+        lbfc_leave(l, &outer);
+    }
     lu h = spec != LU_NONE ? spec : content_h + vertical_bp(b);
     // Quirks mode: the root and the body stretch to the viewport.
     if (l->t->quirks && spec == LU_NONE && (b->flags & LBF_ROOT)) {
@@ -555,7 +701,7 @@ void lblock_content(lctx* l, lbox* b, lu cb_h) {
     if (through) {
         b->flags |= LBF_COLLAPSE_THROUGH;
     } else {
-        b->flags &= (uint16_t) ~LBF_COLLAPSE_THROUGH;
+        b->flags &= (uint32_t) ~LBF_COLLAPSE_THROUGH;
     }
 }
 
@@ -589,6 +735,8 @@ void lintrinsic(lctx* l, lbox* b) {
     } else if (b->flags & LBF_INLINE_CHILDREN) {
         linline_intrinsic(l, b, &mn, &mx);
     } else {
+        // Floats sit side by side, and beside a box that avoids them.
+        lu fl = 0, fr = 0;
         for (lbox* c = b->first; c; c = c->next) {
             lu cmn, cmx;
             if (loof(c)) {
@@ -596,7 +744,23 @@ void lintrinsic(lctx* l, lbox* b) {
             }
             lcontribution(l, c, &cmn, &cmx);
             mn = lmax(mn, cmn);
-            mx = lmax(mx, cmx);
+            if (lfloating(c)) {
+                if (c->st->v[P_FLOAT].kw == K_RIGHT) {
+                    fr += cmx;
+                } else {
+                    fl += cmx;
+                }
+                mx = lmax(mx, fl + fr);
+                continue;
+            }
+            uint16_t clr = lkw(c, P_CLEAR);
+            if (clr == K_LEFT || clr == K_BOTH) {
+                fl = 0;
+            }
+            if (clr == K_RIGHT || clr == K_BOTH) {
+                fr = 0;
+            }
+            mx = lmax(mx, avoids_floats(c) ? fl + fr + cmx : cmx);
         }
         ledges(b, 0, NULL, NULL);  // the children's contributions reused the scratch fields of b? no: restore anyway
     }

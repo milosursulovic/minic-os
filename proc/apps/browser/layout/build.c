@@ -256,7 +256,7 @@ static bool ws_text(const lbox* b) {
 // Moves every run of children for which `in_run` holds into a new
 // anonymous box of `kind` (flags) in their place. drop_ws: whitespace-only
 // text between runs is dropped (tables).
-static void wrap_runs(lctx* l, lbox* parent, bool (*in_run)(const lbox*), uint8_t kind, uint16_t flags,
+static void wrap_runs(lctx* l, lbox* parent, bool (*in_run)(const lbox*), uint8_t kind, uint32_t flags,
                       bool drop_ws, void (*fix)(lctx*, lbox*)) {
     lbox* c = parent->first;
     parent->first = NULL;
@@ -358,14 +358,14 @@ static void fix_container(lctx* l, lbox* b) {
             lcollapse_white_space(l, c);
             bool empty = true;
             for (lbox* k = c->first; k && empty; k = k->next) {
-                empty = (k->kind == LB_TEXT && k->len == 0) || loof(k);
+                empty = (k->kind == LB_TEXT && k->len == 0) || lout(k);
             }
             if (empty) {
                 // Splice the out-of-flow children in c's place.
                 lbox* at = prev;
                 for (lbox* k = c->first; k;) {
                     lbox* kn = k->next;
-                    if (loof(k)) {
+                    if (lout(k)) {
                         k->parent = b;
                         if (at) {
                             at->next = k;
@@ -424,7 +424,7 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         return;
     }
     uint8_t kind;
-    uint16_t flags = 0;
+    uint32_t flags = 0;
     switch (d) {
     case K_INLINE:
     case K_RUBY:
@@ -510,6 +510,12 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
             flags |= LBF_STACK;
             z = zi->num > 2.0e9f ? 2000000000 : zi->num < -2.0e9f ? -2000000000 : (int32_t) zi->num;
         }
+    }
+    // A float (not when absolutely positioned - the cascade dropped it -
+    // nor as a flex or grid item).
+    if (!(flags & LBF_OOF) && st->v[P_FLOAT].kw != K_NONE && !st->item && !is_table_kind(kind)) {
+        flags |= LBF_FLOAT | LBF_BFC;
+        flags &= ~(uint32_t) LBF_INLINE_LEVEL;
     }
     lbox* b = lbox_new(l, kind, n, st);
     if (b == NULL) {
@@ -642,8 +648,9 @@ bool lbuild(lctx* l, dom_document* doc) {
     build_node(l, icb, html, 0);
     if (icb->first) {
         icb->first->flags |= LBF_ROOT | LBF_BFC | LBF_STACK;
+        icb->first->flags &= (uint32_t) ~LBF_FLOAT;  // the root doesn't float
         if (!lblock_level(icb->first)) {
-            icb->first->flags &= (uint16_t) ~LBF_INLINE_LEVEL;  // the root is always block-level
+            icb->first->flags &= (uint32_t) ~LBF_INLINE_LEVEL;  // the root is always block-level
             if (icb->first->kind == LB_INLINE) {
                 icb->first->kind = LB_BLOCK;
                 fix_container(l, icb->first);

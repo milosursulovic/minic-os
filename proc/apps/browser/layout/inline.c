@@ -13,12 +13,14 @@
 
 #include "lbox.h"
 
-// IT_OOF: an out-of-flow box - nothing on the line, only its static position.
-enum { IT_TEXT, IT_OPEN, IT_CLOSE, IT_ATOMIC, IT_BR, IT_OOF };
+// IT_OOF: an out-of-flow box - nothing on the line, only its static
+// position. IT_FLOAT: a float, placed when the line reaches it.
+enum { IT_TEXT, IT_OPEN, IT_CLOSE, IT_ATOMIC, IT_BR, IT_OOF, IT_FLOAT };
 
 typedef struct {
     uint8_t kind;
     uint8_t ws;       // the white-space keyword governing this item
+    uint8_t state;    // IT_FLOAT: 0 not yet placed, 1 placed, 2 placed after the current line
     lbox* box;
     lfont font;       // text: its font; open/close: the box's
     lu edge;          // open: start edge (margin + border + padding); close: end edge; atomic: margin-box width
@@ -176,7 +178,7 @@ static void collapse_walk(lctx* l, lbox* b, ws_state* s) {
             collapse_text(l, c, s);
         } else if (c->kind == LB_INLINE) {
             collapse_walk(l, c, s);
-        } else if (loof(c)) {
+        } else if (lout(c)) {
             continue;  // opaque to white-space processing
         } else if (c->kind == LB_BR) {
             s->space = true;
@@ -215,7 +217,7 @@ static bool push_item(lctx* l, uint8_t kind, lbox* b, const layout_fonts* fonts)
         it.edge = b->m[3] + b->b[3] + b->p[3];
     } else if (kind == IT_CLOSE) {
         it.edge = b->p[1] + b->b[1] + b->m[1];
-    } else if (kind == IT_ATOMIC) {
+    } else if (kind == IT_ATOMIC || kind == IT_FLOAT) {
         it.edge = b->m[3] + b->w + b->m[1];
     }
     if (!hbuf_push(&l->items, &it, sizeof it)) {
@@ -250,6 +252,11 @@ static void itemize(lctx* l, lbox* b, lu cw, lu cb_h, int mode) {
                 }
                 break;
             }
+            if (lfloating(c) && mode == 0) {
+                llayout_atomic(l, c, cw, cb_h);
+                push_item(l, IT_FLOAT, c, fonts);
+                break;
+            }
             if (mode == 0) {
                 llayout_atomic(l, c, cw, cb_h);
                 push_item(l, IT_ATOMIC, c, fonts);
@@ -257,7 +264,8 @@ static void itemize(lctx* l, lbox* b, lu cw, lu cb_h, int mode) {
                 lu mn, mx;
                 lcontribution(l, c, &mn, &mx);
                 ledges(c, 0, NULL, NULL);
-                push_item(l, IT_ATOMIC, c, fonts);
+                // max-content: floats go beside the line, not on it
+                push_item(l, lfloating(c) && mode == 2 ? IT_FLOAT : IT_ATOMIC, c, fonts);
                 ((litem*) (l->items.p + l->items.len - sizeof(litem)))->edge = mode == 1 ? mn : mx;
             }
             break;
@@ -280,7 +288,31 @@ typedef struct {
     lu indent;     // the first line's text-indent
     bool min_mode; // min-content: overflow-wrap: anywhere breaks words
     bool intrinsic;
+    // Layout with floats: the block, where its border box is in the
+    // formatting context, the line's top there and the content box's
+    // edges; lleft: the line's left edge (floats placed on it move it).
+    lbox* blk;
+    lu bx, by, line_top, strut, xl, xr, lleft;
+    bool deferred;  // a float on this line went below it: so do later ones
 } breaker;
+
+static lfrag* new_frag(lctx* l, lbox* block, lbox* box, uint8_t edges);
+
+// Places the float of item w no higher than y and gives it a fragment.
+static void place_float(breaker* bk, litem* w, lu y) {
+    lbox* b = w->box;
+    lu ox, oy;
+    lfloat_place(bk->l, b, w->edge, b->m[0] + b->h + b->m[2], y, bk->xl, bk->xr, &ox, &oy);
+    lfrag* f = new_frag(bk->l, bk->blk, b, LFRAG_START | LFRAG_END);
+    if (f) {
+        f->x = ox - bk->bx + b->m[3];
+        f->y = oy - bk->by + b->m[0];
+        f->w = b->w;
+        f->h = b->h;
+        f->baseline = f->y;
+    }
+    w->state = 1;
+}
 
 static bool overflows(const breaker* bk, int64_t content_hu, bool first) {
     if (bk->avail < 0) {
@@ -300,7 +332,7 @@ static lpos after_closes(const breaker* bk, lpos p) {
 }
 
 // One line from `start`; returns its end.
-static lline break_line(const breaker* bk, lpos start, bool first) {
+static lline break_line(breaker* bk, lpos start, bool first) {
     lline ln = {start, start, 0, true};
     int64_t x = 0;
     int64_t trail = 0;
@@ -322,6 +354,27 @@ static lline break_line(const breaker* bk, lpos start, bool first) {
             continue;
         }
         if (it->kind == IT_OOF) {
+            p.i++;
+            p.o = 0;
+            continue;
+        }
+        if (it->kind == IT_FLOAT) {
+            // On this line if it fits beside what's there (or nothing is),
+            // which narrows the line; else after it.
+            litem* w = &bk->it[p.i];
+            if (w->state == 0 && !bk->intrinsic) {
+                lu room = bk->avail - (first ? bk->indent : 0) - lu_from_hu_ceil(x - trail);
+                if (!bk->deferred && (w->edge <= room || !content)) {
+                    place_float(bk, w, bk->line_top);
+                    lu a, z;
+                    lfloat_band(bk->l, bk->line_top, bk->strut, bk->xl, bk->xr, &a, &z);
+                    bk->avail = z - a;
+                    bk->lleft = a;
+                } else {
+                    w->state = 2;
+                    bk->deferred = true;
+                }
+            }
             p.i++;
             p.o = 0;
             continue;
@@ -476,14 +529,32 @@ void linline_intrinsic(lctx* l, lbox* b, lu* min, lu* max) {
         uint32_t ibase = l->items.len;
         uint32_t lbase = l->lines.len;
         itemize(l, b, 0, -1, mode);
-        breaker bk = {l, items_at(l, ibase), (l->items.len - ibase) / (uint32_t) sizeof(litem), mode == 1 ? 0 : -1,
-                      text_indent(b, 0), mode == 1, true};
+        breaker bk = {.l = l,
+                      .it = items_at(l, ibase),
+                      .n = (l->items.len - ibase) / (uint32_t) sizeof(litem),
+                      .avail = mode == 1 ? 0 : -1,
+                      .indent = text_indent(b, 0),
+                      .min_mode = mode == 1,
+                      .intrinsic = true};
         uint32_t count = 0;
         lu widest = 0;
         if (!l->oom && break_all(l, &bk, &count)) {
             lline* lines = (lline*) (l->lines.p + lbase);
+            // Floats add to the lines they're on and the ones after, until
+            // one clears them (Blink's max-content).
+            lu floats = 0;
             for (uint32_t k = 0; k < count; k++) {
-                lu w = lu_from_hu_ceil(lines[k].width) + (k == 0 ? bk.indent : 0);
+                for (uint32_t i = lines[k].start.i; i < lines[k].end.i && i < bk.n; i++) {
+                    if (bk.it[i].kind == IT_FLOAT) {
+                        uint16_t clr = lkw(bk.it[i].box, P_CLEAR);
+                        if (clr == K_LEFT || clr == K_RIGHT || clr == K_BOTH) {
+                            widest = lmax(widest, floats);
+                            floats = 0;
+                        }
+                        floats += bk.it[i].edge;
+                    }
+                }
+                lu w = lu_from_hu_ceil(lines[k].width) + (k == 0 ? bk.indent : 0) + floats;
                 widest = lmax(widest, w);
             }
         }
@@ -587,7 +658,7 @@ static lu emit_line(lctx* l, lbox* blk, const breaker* bk, const lline* ln, lope
                     }
                     o = q;
                 }
-            } else if (x->kind != IT_OPEN && x->kind != IT_CLOSE && x->kind != IT_OOF) {
+            } else if (x->kind != IT_OPEN && x->kind != IT_CLOSE && x->kind != IT_OOF && x->kind != IT_FLOAT) {
                 cend = (lpos){p.i + 1, 0};
             }
             p.i++;
@@ -710,6 +781,8 @@ static lu emit_line(lctx* l, lbox* blk, const breaker* bk, const lline* ln, lope
             }
             break;
         }
+        case IT_FLOAT:
+            break;  // its fragment came when it was placed
         case IT_BR: {
             lfrag* f = new_frag(l, blk, t->box, 0);
             if (f) {
@@ -965,27 +1038,28 @@ static lu emit_line(lctx* l, lbox* blk, const breaker* bk, const lline* ln, lope
 }
 
 lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
+    // Where b's border box is in its formatting context (the caller set
+    // it; laying out floats and inline-blocks below changes l->cur).
+    lu bx = l->cur_x, by = l->cur_y;
     uint32_t ibase = l->items.len;
-    uint32_t lbase = l->lines.len;
     b->frags = NULL;
     b->frags_last = NULL;
-    b->flags &= (uint16_t) ~(LBF_HAS_LINES | LBF_POS_INSIDE);
+    b->flags &= (uint32_t) ~(LBF_HAS_LINES | LBF_POS_INSIDE | LBF_FLOAT_INSIDE);
     itemize(l, b, width, cb_h, 0);
     if (l->oom) {
         return 0;
     }
-    breaker bk = {l, NULL, (l->items.len - ibase) / (uint32_t) sizeof(litem), width, text_indent(b, width), false,
-                  false};
-    uint32_t count = 0;
+    breaker bk = {.l = l,
+                  .n = (l->items.len - ibase) / (uint32_t) sizeof(litem),
+                  .avail = width,
+                  .indent = text_indent(b, width)};
     bk.it = items_at(l, ibase);
-    if (!break_all(l, &bk, &count)) {
-        return 0;
-    }
-    bk.it = items_at(l, ibase);  // the items didn't move, but be explicit
     for (uint32_t k = 0; k < bk.n; k++) {
         if ((bk.it[k].box->flags & LBF_POSITIONED) && bk.it[k].kind != IT_CLOSE) {
             b->flags |= LBF_POS_INSIDE;  // painted apart: paint_lines has to look
-            break;
+        }
+        if (bk.it[k].kind == IT_FLOAT) {
+            b->flags |= LBF_FLOAT_INSIDE;  // painted apart too
         }
     }
     lfont rf;
@@ -1003,11 +1077,65 @@ lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
     lu top_edge = b->b[0] + b->p[0];
     lu left = b->b[3] + b->p[3];
     lu y = 0;
-    for (uint32_t k = 0; k < count && !l->oom; k++) {
-        lline* ln = (lline*) (l->lines.p + lbase) + k;
+    bk.blk = b;
+    bk.bx = bx;
+    bk.by = by;
+    bk.xl = bx + left;
+    bk.xr = bx + left + width;
+    bk.strut = ra + rd;
+    bool floats = (b->flags & LBF_FLOAT_INSIDE) || lfloats_any(l);
+    lpos p = {0, 0};
+    bool first = true;
+    while (p.i < bk.n && !l->oom) {
+        // The line's room: beside the floats at its top, down past them
+        // when its content doesn't fit there.
+        lline ln;
+        lu line_left = left;
+        for (uint32_t tries = 0;; tries++) {
+            bk.line_top = by + top_edge + y;
+            bk.avail = width;
+            bk.lleft = bk.xl;
+            bk.deferred = false;
+            if (floats) {
+                lu a, z;
+                lfloat_band(l, bk.line_top, bk.strut, bk.xl, bk.xr, &a, &z);
+                bk.avail = lmax(z - a, 0);
+                bk.lleft = a;
+            }
+            ln = break_line(&bk, p, first);
+            if (!pos_less(p, ln.end)) {
+                ln.end = (lpos){p.i + 1, 0};  // never stall
+            }
+            line_left = bk.lleft - bx;
+            if (!floats || bk.avail >= width || tries >= 64
+                || lu_from_hu_ceil(ln.width) + (first ? bk.indent : 0) <= bk.avail) {
+                break;
+            }
+            lu next = lfloat_next_bottom(l, bk.line_top);
+            if (next == LU_NONE || next <= bk.line_top) {
+                break;
+            }
+            for (uint32_t k = p.i; k < ln.end.i && k < bk.n; k++) {
+                if (bk.it[k].kind == IT_FLOAT && bk.it[k].state == 2) {
+                    bk.it[k].state = 0;  // tried again on the next line
+                }
+            }
+            y = next - by - top_edge;
+        }
+        bool last = ln.end.i >= bk.n;
         lu baseline;
-        lu h = emit_line(l, b, &bk, ln, open, &nopen, &rf, ra, rd, top_edge + y, left, width, k == 0, k + 1 == count,
+        lu h = emit_line(l, b, &bk, &ln, open, &nopen, &rf, ra, rd, top_edge + y, line_left, bk.avail, first, last,
                          &baseline);
+        // Floats that didn't fit on the line go below it.
+        if (bk.deferred) {
+            for (uint32_t k = p.i; k < ln.end.i && k < bk.n; k++) {
+                if (bk.it[k].kind == IT_FLOAT && bk.it[k].state == 2) {
+                    place_float(&bk, &bk.it[k], by + top_edge + y + h);
+                }
+            }
+        }
+        p = ln.end;
+        first = false;
         if (baseline != LU_NONE && h > 0) {
             if (b->base_first == LU_NONE) {
                 b->base_first = baseline;
@@ -1020,6 +1148,5 @@ lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
         y += h;
     }
     l->items.len = ibase;
-    l->lines.len = lbase;
     return y;
 }

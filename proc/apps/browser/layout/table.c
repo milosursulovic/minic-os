@@ -186,7 +186,7 @@ static void column_widths(lctx* l, lbox* t, tgrid* g, const lu* hb) {
                 if ((c->span == 1) != (pass == 0)) {
                     continue;
                 }
-                c->flags &= (uint16_t) ~LBF_INTRINSIC;
+                c->flags &= (uint32_t) ~LBF_INTRINSIC;
                 lintrinsic(l, c);
                 lu mn = c->min_w, mx = c->max_w;
                 if (hb) {
@@ -573,7 +573,7 @@ void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, bool inline_level) {
     t->h = y;
     t->mt = lstrut_of(t->m[0]);
     t->mb = lstrut_of(t->m[2]);
-    t->flags &= (uint16_t) ~LBF_COLLAPSE_THROUGH;
+    t->flags &= (uint32_t) ~LBF_COLLAPSE_THROUGH;
     // Baseline: the first row's.
     t->base_first = LU_NONE;
     t->base_last = LU_NONE;
