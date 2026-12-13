@@ -36,6 +36,9 @@ static void finalize_frags(layout_tree* t, lbox* b) {
         f->baseline += b->y;
         lbox* o = f->box;
         if (o->kind == LB_TEXT || o->kind == LB_INLINE || o->kind == LB_BR) {
+            // The fragments end to end: backgrounds are sliced from that.
+            f->slice_x = o->frags == NULL ? 0 : o->slice_w;
+            o->slice_w = f->slice_x + f->w;
             if (o->frags == NULL) {
                 o->frags = f;
                 o->x = f->x;
@@ -98,9 +101,10 @@ static uint32_t argb(const css_value* v, const css_style* st) {
 }
 
 bool lhas_background(const css_style* st) {
-    if ((argb(&st->v[P_BACKGROUND_COLOR], st) >> 24) != 0) {
-        return true;
-    }
+    return (argb(&st->v[P_BACKGROUND_COLOR], st) >> 24) != 0 || lhas_bg_images(st);
+}
+
+bool lhas_bg_images(const css_style* st) {
     const css_value* v = &st->v[P_BACKGROUND_IMAGE];
     const css_value* it = (const css_value*) v->u.p;
     for (uint32_t k = 0; v->type == CV_LIST && k < v->n; k++) {
@@ -152,7 +156,7 @@ bool layout_document(layout_tree* t, dom_document* doc, const layout_fonts* font
             if ((bg >> 24) != 0) {
                 t->root_bg = bg;
             }
-            t->bg_box = src->bg ? src : NULL;
+            t->bg_box = lhas_bg_images(src->st) ? src : NULL;
         }
     }
     hbuf_free(&l.items);

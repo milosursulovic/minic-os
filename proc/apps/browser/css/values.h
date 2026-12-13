@@ -96,6 +96,7 @@ typedef enum {
     CV_TOKENS,    // u.p = css_token array, n tokens (kept for later: transform, gradients)
     CV_ATTR,      // attr(name): u.p = name, n bytes (content)
     CV_COUNTER,   // counter()/counters(): u.p = css_value[3] (name, separator or none, style)
+    CV_GRADIENT,  // u.p = css_gradient (a background-image layer)
 } css_value_type;
 
 typedef enum {
@@ -131,6 +132,28 @@ typedef struct {
         const void* p;
     } u;
 } css_value;
+
+// A gradient (CSS Images 4). Stops in order; a hint has no color.
+typedef struct {
+    css_value color;  // CV_COLOR (possibly currentcolor); CV_NONE: a color hint
+    css_value pos;    // a length-percentage (conic: CV_LEN, the turn as pct), or CV_NONE
+} css_gstop;
+
+enum { CG_LINEAR, CG_RADIAL, CG_CONIC };
+enum { CG_FARTHEST_CORNER, CG_FARTHEST_SIDE, CG_CLOSEST_CORNER, CG_CLOSEST_SIDE, CG_EXPLICIT };
+
+typedef struct {
+    uint8_t kind;       // CG_*
+    uint8_t repeating;
+    uint8_t to;         // linear: 0 the angle; else 1 left, 2 right, 4 top, 8 bottom
+    uint8_t circle;     // radial: a circle (else an ellipse)
+    uint8_t size;       // radial: CG_FARTHEST_CORNER...; CG_EXPLICIT: rx (circle: both) and ry
+    float angle;        // linear: degrees, 0 = to top; conic: the from angle
+    css_value rx, ry;   // radial CG_EXPLICIT radii (lengths; ellipse: length-percentages)
+    css_value px, py;   // radial/conic center: CV_LEN as background-position (kw 1: a percentage)
+    uint32_t nstops;
+    css_gstop* stops;
+} css_gradient;
 
 // calc(): a tree over the sum/product/min/max/clamp of numbers, lengths
 // and percentages.
@@ -182,6 +205,14 @@ bool css_compute_length(arena* mem, const css_value* in, const css_len_ctx* ctx,
 // Evaluates a math function to a number / px (percentages against basis).
 double css_calc_eval(const css_calc* c, const css_len_ctx* ctx, double basis, int* kind);
 float css_unit_to_px(float v, uint8_t unit, const css_len_ctx* ctx);
+
+// Math without libm (radians), for gradients.
+double css_sqrt(double x);
+double css_pow(double b, double e);  // b > 0
+double css_log(double x);
+double css_sin(double x);
+double css_cos(double x);
+double css_atan2(double y, double x);
 
 // The legacy color value parser (HTML: bgcolor, color attributes).
 bool css_parse_legacy_color(const char* s, uint32_t len, uint32_t* rgb);

@@ -71,6 +71,7 @@ struct lbox {
     const layout_image* img;  // LB_REPLACED <img>: its image, NULL without one
     const layout_image** bg;  // the background layers' images (NULL entries: none), or NULL
     uint32_t nbg;
+    lu slice_w;               // LB_INLINE: the widths of all its fragments, end to end
 };
 
 // One piece of inline content on one line.
@@ -84,6 +85,7 @@ struct lfrag {
     uint32_t len;
     uint8_t edges;
     lu expand;      // justified text: extra space per U+0020, in 1/65536 px
+    lu slice_x;     // inline: where this fragment starts in the box's fragments laid end to end
     lfrag* next;
 };
 
@@ -127,6 +129,8 @@ lbox* lbox_new(lctx* l, uint8_t kind, dom_node* node, const css_style* st);
 // A background of its own: a color that isn't transparent, or an image
 // layer other than none (even one that didn't load).
 bool lhas_background(const css_style* st);
+// An image layer other than none (a URL, loaded or not, or a gradient).
+bool lhas_bg_images(const css_style* st);
 void* lctx_alloc(lctx* l, uint64_t size);
 bool lbuild(lctx* l, dom_document* doc);  // l->t->root
 

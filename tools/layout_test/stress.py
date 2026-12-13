@@ -70,6 +70,16 @@ CASES = [
     ("32 background layers on 10k boxes",
      page("div { height: 2px; background: " + ", ".join(["url(tile.png) %dpx 0" % k for k in range(32)]) + " }",
           "<div></div>" * 10000), 30),
+    # Gradients: the most stops a gradient takes, hints, huge and tiny tiles.
+    ("1024-stop gradients with hints on 10k boxes",
+     page("div { height: 4px; background: linear-gradient(90deg, " + ", ".join(
+         "#%06x %dpx, %dpx" % (k * 2654435761 % 0xFFFFFF, k, k) for k in range(511)) + ", red) }",
+          "<div></div>" * 10000), 30),
+    ("huge gradient boxes and 1px gradient tiles",
+     page("div { width: 3e7px; height: 3e7px; background: radial-gradient(1e9px 1e-3px at -1e9px 50%, red, blue), "
+          "repeating-conic-gradient(red 0 0.001deg, blue 0 0.002deg) 0 0 / 1px 1px, "
+          "repeating-linear-gradient(red 0 1e-9px, blue 0 2e-9px) 0 0 / 3e7px 3e7px no-repeat, "
+          "linear-gradient(red, blue) 0 0 / 1e-6px 1e-6px space }", "<div></div>" * 20), 30),
     ("every glyph of the BMP", page("", "<p>" + "".join(chr(c) + " " for c in range(0x20, 0x10000)
                                                         if not 0xD800 <= c < 0xE000) + "</p>"), 60),
     ("every glyph of the BMP, bold italic mono", page("p { font: italic bold 16px monospace }", "<p>" + "".join(

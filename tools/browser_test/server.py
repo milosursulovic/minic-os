@@ -30,6 +30,7 @@ PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages")
 # The CSS engine's test pages (and their sheets, under css/), served as is.
 CSS_PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "css_test", "pages")
 LAYOUT_PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "layout_test", "pages")
+PAINT_PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "layout_test", "paint")
 
 
 def generated_page():
@@ -144,6 +145,11 @@ def respond(path, host, https, conn):
                 and os.path.isfile(os.path.join(LAYOUT_PAGES, "img", parts[1])):
             with open(os.path.join(LAYOUT_PAGES, "img", parts[1]), "rb") as f:
                 return fixed(b"200 OK", f.read(), image_types[ext])
+    if path.startswith("/paintpages/"):
+        name = path[len("/paintpages/"):]
+        if "/" not in name and name.endswith(".html") and os.path.isfile(os.path.join(PAINT_PAGES, name)):
+            with open(os.path.join(PAINT_PAGES, name), "rb") as f:
+                return fixed(b"200 OK", f.read(), b"text/html; charset=utf-8")
     if path == "/to-http" and https:
         name = host.split(b":")[0]
         return fixed(b"302 Found", b"", extra=[(b"Location", b"http://" + name + b":8100/plain")])

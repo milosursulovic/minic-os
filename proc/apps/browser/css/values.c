@@ -1495,3 +1495,108 @@ void css_fmt_color(hbuf* out, uint32_t rgb, float alpha) {
     }
     put_s(out, ")");
 }
+
+// ---- math for painting (no libm here) ----
+
+double css_sqrt(double x) {
+    if (!(x > 0)) {
+        return 0;
+    }
+    uint64_t bits;
+    __builtin_memcpy(&bits, &x, 8);
+    bits = (bits >> 1) + (1023ull << 51);  // halves the exponent: within 6% of the root
+    double y;
+    __builtin_memcpy(&y, &bits, 8);
+    for (int k = 0; k < 5; k++) {
+        y = 0.5 * (y + x / y);
+    }
+    return y;
+}
+
+static double ln_(double x) {
+    // x = m * 2^e with m in [0.75, 1.5): ln m by the atanh series.
+    uint64_t bits;
+    __builtin_memcpy(&bits, &x, 8);
+    int e = (int) ((bits >> 52) & 0x7FF) - 1023;
+    bits = (bits & 0x000FFFFFFFFFFFFFull) | (1023ull << 52);
+    double m;
+    __builtin_memcpy(&m, &bits, 8);
+    if (m > 1.5) {
+        m *= 0.5;
+        e++;
+    }
+    double t = (m - 1) / (m + 1), t2 = t * t, sum = 0, term = t;
+    for (int n = 1; n < 40; n += 2) {
+        sum += term / n;
+        term *= t2;
+    }
+    return 2 * sum + e * 0.6931471805599453;
+}
+
+static double exp_(double x) {
+    if (x < -700) {
+        return 0;
+    }
+    if (x > 700) {
+        x = 700;
+    }
+    // e^x = 2^k * e^r, |r| <= ln2 / 2.
+    double kf = x / 0.6931471805599453;
+    int64_t k = (int64_t) (kf < 0 ? kf - 0.5 : kf + 0.5);
+    double r = x - (double) k * 0.6931471805599453, sum = 1, term = 1;
+    for (int n = 1; n < 20; n++) {
+        term *= r / n;
+        sum += term;
+    }
+    uint64_t bits = (uint64_t) (k + 1023) << 52;
+    double scale;
+    __builtin_memcpy(&scale, &bits, 8);
+    return sum * scale;
+}
+
+double css_log(double x) {
+    return x > 0 ? ln_(x) : -1e300;
+}
+
+double css_pow(double b, double e) {
+    if (b <= 0) {
+        return e == 0 ? 1 : 0;
+    }
+    return exp_(e * ln_(b));
+}
+
+double css_sin(double x) {
+    return sin_(x);
+}
+
+double css_cos(double x) {
+    return cos_(x);
+}
+
+// atan for |x| <= 1: reduced below tan(pi/12) by
+// atan x = pi/6 + atan((x sqrt3 - 1) / (x + sqrt3)), then the series.
+static double atan01(double x) {
+    double base = 0;
+    if (x > 0.2679491924311227) {
+        x = (x * 1.7320508075688772 - 1) / (x + 1.7320508075688772);
+        base = 0.5235987755982988;
+    }
+    double x2 = x * x, term = x, sum = 0;
+    for (int n = 1; n < 30; n += 2) {
+        sum += term / n;
+        term *= -x2;
+    }
+    return base + sum;
+}
+
+double css_atan2(double y, double x) {
+    double ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    if (ax == 0 && ay == 0) {
+        return 0;
+    }
+    double a = ay <= ax ? atan01(ay / ax) : 1.5707963267948966 - atan01(ax / ay);
+    if (x < 0) {
+        a = 3.141592653589793 - a;
+    }
+    return y < 0 ? -a : a;
+}

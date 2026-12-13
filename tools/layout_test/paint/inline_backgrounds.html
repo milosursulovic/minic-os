@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+html { background: white; }
+body { margin: 8px; }
+div { width: 330px; line-height: 0; font-size: 0; margin-bottom: 40px; }
+span { padding: 12px 15px; border: 3px solid rgba(0, 0, 0, 0.4); background: #ffe0c0 url(../pages/img/tile.png) repeat-x 0 3px; }
+i { display: inline-block; vertical-align: top; width: 70px; height: 40px; }
+</style>
+</head>
+<body>
+<!-- an inline over three lines: the image runs on from line to line -->
+<div><span><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+<!-- no-repeat at the right end, padding-box clip -->
+<div><span style="background: #c0e0ff url(../pages/img/alpha.png) no-repeat right 5px top 2px padding-box"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+<!-- percentages of the sliced width -->
+<div><span style="background: #e0ffe0 url(../pages/img/tile.png) no-repeat 50% 50%"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+</body>
+</html>

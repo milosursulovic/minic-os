@@ -40,7 +40,8 @@ LAYOUT_HOST_TEST = sys.argv[5] if len(sys.argv) > 5 else "build/tools/layout_hos
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Where server.py serves each page from, so its relative sheets resolve.
 SERVED = {"/html/": os.path.join(HERE, "pages"), "/csspages/": os.path.join(HERE, "..", "css_test", "pages"),
-          "/layoutpages/": os.path.join(HERE, "..", "layout_test", "pages")}
+          "/layoutpages/": os.path.join(HERE, "..", "layout_test", "pages"),
+          "/paintpages/": os.path.join(HERE, "..", "layout_test", "paint")}
 CA = os.path.join(certs, "root_ec.crt")
 
 CLICKS = {

@@ -22,6 +22,7 @@ struct layout_painter {
     const layout_fonts* fonts;
     ttf_workspace* ws;
     hbuf acc;
+    hbuf scratch;  // a gradient's stops and tile
     arena mem;
     gentry* slots;
     uint32_t used;
@@ -53,6 +54,7 @@ void layout_painter_free(layout_painter* p) {
         html_pages_free(p->slots, sizeof(gentry) * GLYPH_SLOTS);
     }
     hbuf_free(&p->acc);
+    hbuf_free(&p->scratch);
     arena_free(&p->mem);
     html_pages_free(p, sizeof(layout_painter));
 }
@@ -117,6 +119,7 @@ typedef struct {
     int32_t ox, oy;  // the document position of pixel (0, 0)
     int32_t cx0, cy0, cx1, cy1;  // the clip, document pixels
     lu vx, vy, vw, vh;           // the viewport (fixed backgrounds), document LUs
+    hbuf* scratch;               // the painter's
 } canvas;
 
 static int32_t snap(lu v) {
@@ -383,9 +386,16 @@ static double floor_d(double v) {
 }
 
 // The tile size of image img in an origin box o (CSS Backgrounds 3 3.9).
+// img NULL: a gradient, which has no natural size or ratio - what isn't
+// given is the origin box's.
 static void tile_size(const css_style* st, uint32_t k, const layout_image* img, lrect o, lu* tw, lu* th) {
-    int64_t iw = (int64_t) img->w * LU_ONE, ih = (int64_t) img->h * LU_ONE;
+    int64_t iw = img ? (int64_t) img->w * LU_ONE : o.w, ih = img ? (int64_t) img->h * LU_ONE : o.h;
     const css_value* sz = layer(st, P_BACKGROUND_SIZE, k);
+    if (img == NULL && sz->type == CV_KW) {
+        *tw = o.w;
+        *th = o.h;
+        return;
+    }
     if (sz->type == CV_KW && (sz->kw == K_COVER || sz->kw == K_CONTAIN)) {
         // Width-limited when o is relatively narrower than the image.
         bool by_width = (int64_t) o.w * ih <= (int64_t) o.h * iw;
@@ -413,9 +423,9 @@ static void tile_size(const css_style* st, uint32_t k, const layout_image* img, 
         w = (lu) iw;
         h = (lu) ih;
     } else if (ha) {
-        h = (lu) ((int64_t) w * ih / iw);
+        h = img ? (lu) ((int64_t) w * ih / iw) : o.h;
     } else if (wa) {
-        w = (lu) ((int64_t) h * iw / ih);
+        w = img ? (lu) ((int64_t) h * iw / ih) : o.w;
     }
     // round: a whole number of tiles; the other axis keeps the ratio when
     // its size is auto.
@@ -470,6 +480,38 @@ static bg_axis tile_axis(uint16_t rep, lu origin, lu extent, lu tile, lu pos) {
     return a;
 }
 
+// Where pixel p's center falls in its tile (px from the tile's start);
+// cov: how much of the pixel the tile covers (space
+// edges). False where the layer has nothing.
+static bool axis_local(const bg_axis* a, int64_t p, double* local, uint32_t* cov) {
+    *cov = 65536;
+    double c = (double) (p * LU_ONE + LU_ONE / 2 - a->start);
+    if (a->step == 0) {
+        *local = c / LU_ONE;
+        return p >= a->p0 && p < a->p1;
+    }
+    double step = (double) a->step, tile = (double) a->tile;
+    double l = c - floor_d(c / step) * step;
+    if (a->step != a->tile) {
+        double left = c - LU_ONE / 2, ts = floor_d(left / step) * step, best = 0, best_ts = 0;
+        for (int k = 0; k < 2; k++, ts += step) {
+            double lo = left > ts ? left : ts, hi = left + LU_ONE < ts + tile ? left + LU_ONE : ts + tile;
+            if (hi - lo > best) {
+                best = hi - lo;
+                best_ts = ts;
+            }
+        }
+        if (best <= 0) {
+            return false;
+        }
+        *cov = (uint32_t) (best / LU_ONE * 65536.0 + 0.5);
+        l = c - best_ts;
+        l = l < 0 ? 0 : l >= tile ? tile : l;
+    }
+    *local = l / LU_ONE;
+    return true;
+}
+
 // The sample for pixel p; false where the layer has nothing.
 static bool axis_sample(const bg_axis* a, int64_t p, uint32_t m, isample* s) {
     if (a->step == 0) {
@@ -517,14 +559,378 @@ static bool axis_sample(const bg_axis* a, int64_t p, uint32_t m, isample* s) {
     return true;
 }
 
+// ---- gradients ----
+
+// A gradient laid out for one tile size: color stops (premultiplied,
+// 0..1) at positions along the gradient's parameter.
+typedef struct {
+    uint8_t kind, repeating;
+    double dx, dy, len;         // linear: the direction and the line's length
+    double w, h;                // the tile, px
+    double cx, cy, rx, ry;      // radial / conic: the center; radial radii
+    double from;                // conic: the start angle, turns
+    uint32_t n;
+    double* pos;
+    double (*col)[4];
+} gradient_geom;
+
+static void stop_color(const css_value* v, const css_style* st, double* out) {
+    if (v->type == CV_COLOR && v->kw == K_CURRENTCOLOR) {
+        v = &st->v[P_COLOR];
+    }
+    double a = v->type == CV_COLOR ? v->num : 0;
+    a = a < 0 ? 0 : a > 1 ? 1 : a;
+    uint32_t rgb = v->type == CV_COLOR ? v->u.rgb : 0;
+    out[0] = a * ((rgb >> 16) & 255) / 255.0;
+    out[1] = a * ((rgb >> 8) & 255) / 255.0;
+    out[2] = a * (rgb & 255) / 255.0;
+    out[3] = a;
+}
+
+static double stop_pos(const css_value* v, const css_style* st, double basis) {
+    if (v->type == CV_LEN) {
+        return v->num + basis * v->pct / 100.0;
+    }
+    if (v->type == CV_CALC) {
+        float fs = st->v[P_FONT_SIZE].num;
+        css_len_ctx ctx = {fs, fs, fs * 1.2f, fs * 1.2f, 0, 0};
+        int kind = 0;
+        return css_calc_eval((const css_calc*) v->u.p, &ctx, basis, &kind);
+    }
+    return 0;
+}
+
+static double dmin(double a, double b) {
+    return a < b ? a : b;
+}
+
+static double dmax(double a, double b) {
+    return a > b ? a : b;
+}
+
+// Lays g out for a w x h px tile (CSS Images 4: gradient lines, ending
+// shapes, color stop fixup), in gradient_bytes(g) bytes at mem.
+static uint64_t gradient_bytes(const css_gradient* g) {
+    // A hint becomes up to 9 stops: room for 9 per entry, plus the
+    // specified positions and two flags per entry.
+    return ((uint64_t) g->nstops * 9 * sizeof(double) * 5 + (uint64_t) g->nstops * (sizeof(double) + 2) + 7) & ~7ull;
+}
+
+static void gradient_layout(const css_gradient* g, const css_style* st, double w, double h, double* mem,
+                            gradient_geom* o) {
+    *o = (gradient_geom){0};
+    o->kind = g->kind;
+    o->repeating = g->repeating;
+    o->w = w;
+    o->h = h;
+    double basis = 1;
+    if (g->kind == CG_LINEAR) {
+        if (g->to) {
+            double sx = (g->to & 2) ? 1 : (g->to & 1) ? -1 : 0, sy = (g->to & 8) ? 1 : (g->to & 4) ? -1 : 0;
+            if (sx != 0 && sy != 0) {
+                // To a corner: perpendicular to the line through the other two.
+                double nrm = css_sqrt(w * w + h * h);
+                o->dx = nrm > 0 ? sx * h / nrm : 0;
+                o->dy = nrm > 0 ? sy * w / nrm : 0;
+            } else {
+                o->dx = sx;
+                o->dy = sy;
+            }
+        } else {
+            double a = g->angle * 3.141592653589793 / 180.0;
+            o->dx = css_sin(a);
+            o->dy = -css_cos(a);
+        }
+        o->len = (o->dx < 0 ? -o->dx : o->dx) * w + (o->dy < 0 ? -o->dy : o->dy) * h;
+        basis = o->len;
+    } else {
+        o->cx = stop_pos(&g->px, st, w);
+        o->cy = stop_pos(&g->py, st, h);
+    }
+    if (g->kind == CG_RADIAL) {
+        double l = o->cx < 0 ? -o->cx : o->cx, r = w - o->cx < 0 ? o->cx - w : w - o->cx;
+        double t = o->cy < 0 ? -o->cy : o->cy, b = h - o->cy < 0 ? o->cy - h : h - o->cy;
+        double near_x = dmin(l, r), near_y = dmin(t, b), far_x = dmax(l, r), far_y = dmax(t, b);
+        switch (g->size) {
+        case CG_CLOSEST_SIDE:
+            o->rx = g->circle ? dmin(near_x, near_y) : near_x;
+            o->ry = g->circle ? o->rx : near_y;
+            break;
+        case CG_FARTHEST_SIDE:
+            o->rx = g->circle ? dmax(far_x, far_y) : far_x;
+            o->ry = g->circle ? o->rx : far_y;
+            break;
+        case CG_CLOSEST_CORNER:
+            if (g->circle) {
+                // The nearest of the four corners.
+                double d = 1e300;
+                for (int k = 0; k < 4; k++) {
+                    double ex = (k & 1) ? r : l, ey = (k & 2) ? b : t;
+                    d = dmin(d, ex * ex + ey * ey);
+                }
+                o->rx = o->ry = css_sqrt(d);
+            } else {
+                o->rx = near_x * 1.4142135623730951;
+                o->ry = near_y * 1.4142135623730951;
+            }
+            break;
+        case CG_EXPLICIT:
+            o->rx = stop_pos(&g->rx, st, w);
+            o->ry = g->circle ? o->rx : stop_pos(&g->ry, st, h);
+            break;
+        default:  // farthest-corner
+            if (g->circle) {
+                o->rx = o->ry = css_sqrt(far_x * far_x + far_y * far_y);
+            } else {
+                o->rx = far_x * 1.4142135623730951;
+                o->ry = far_y * 1.4142135623730951;
+            }
+            break;
+        }
+        basis = o->rx;
+    }
+    if (g->kind == CG_CONIC) {
+        o->from = g->angle / 360.0;
+        basis = 1;
+    }
+    uint32_t n = g->nstops;
+    uint64_t cap = (uint64_t) n * 9;
+    o->pos = mem;
+    o->col = (double (*)[4]) (mem + cap);
+    double* p = mem + cap * 5;
+    bool* has = (bool*) (p + n);
+    bool* is_hint = has + n;
+    // Specified positions, clamped to never go back (stops and hints).
+    double maxp = -1e300;
+    for (uint32_t k = 0; k < n; k++) {
+        const css_gstop* s = &g->stops[k];
+        is_hint[k] = s->color.type == CV_NONE;
+        has[k] = s->pos.type != CV_NONE;
+        if (has[k]) {
+            p[k] = g->kind == CG_CONIC ? (s->pos.pct / 100.0) : stop_pos(&s->pos, st, basis);
+        }
+    }
+    if (!has[0]) {
+        p[0] = 0;
+        has[0] = true;
+    }
+    if (!has[n - 1]) {
+        p[n - 1] = basis;
+        has[n - 1] = true;
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        if (has[k]) {
+            p[k] = p[k] < maxp ? maxp : p[k];
+            maxp = p[k];
+        }
+    }
+    // Runs of color stops without positions: evenly between their neighbors.
+    for (uint32_t k = 0; k < n; k++) {
+        if (has[k]) {
+            continue;
+        }
+        uint32_t e = k;
+        while (!has[e]) {
+            e++;
+        }
+        uint32_t cnt = 0;
+        for (uint32_t i = k; i < e; i++) {
+            cnt += !is_hint[i];
+        }
+        uint32_t j = 0;
+        for (uint32_t i = k; i < e; i++) {
+            if (!is_hint[i]) {
+                j++;
+                p[i] = p[k - 1] + (p[e] - p[k - 1]) * j / (cnt + 1);
+            }
+        }
+        k = e;
+    }
+    // Color stops; a hint between two of them becomes 9 stops on the
+    // curve t^(ln .5 / ln H), H the hint's fraction of the segment - as
+    // Blink does, so the curve is drawn linearly between those.
+    uint32_t m = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        if (!is_hint[k]) {
+            o->pos[m] = p[k];
+            stop_color(&g->stops[k].color, st, o->col[m]);
+            m++;
+            continue;
+        }
+        double l = p[k - 1], r = p[k + 1], h = p[k];
+        double lc[4], rc[4];
+        stop_color(&g->stops[k - 1].color, st, lc);
+        stop_color(&g->stops[k + 1].color, st, rc);
+        double seg = r - l;
+        if (seg <= 0 || ((h - l) / seg > 0.4999 && (h - l) / seg < 0.5001)) {
+            continue;  // no curve: linear
+        }
+        if (h <= l || h >= r) {
+            // The hint on one end: a hard switch to the other color there.
+            o->pos[m] = h;
+            for (int c = 0; c < 4; c++) {
+                o->col[m][c] = h <= l ? rc[c] : lc[c];
+            }
+            m++;
+            continue;
+        }
+        double at[9];
+        if (r - h < h - l) {
+            for (int j = 0; j < 7; j++) {
+                at[j] = l + (h - l) * (7 + j) / 13;
+            }
+            at[7] = h + (r - h) / 3;
+            at[8] = h + (r - h) * 2 / 3;
+        } else {
+            at[0] = l + (h - l) / 3;
+            at[1] = l + (h - l) * 2 / 3;
+            for (int j = 0; j < 7; j++) {
+                at[j + 2] = h + (r - h) * j / 13;
+            }
+        }
+        double e = css_log(0.5) / css_log((h - l) / seg);
+        for (int j = 0; j < 9; j++) {
+            double f = css_pow((at[j] - l) / seg, e);
+            o->pos[m] = at[j];
+            for (int c = 0; c < 4; c++) {
+                o->col[m][c] = lc[c] + (rc[c] - lc[c]) * f;
+            }
+            m++;
+        }
+    }
+    o->n = m;
+}
+
+// The premultiplied color at (x, y) px in the tile.
+static void gradient_at(const gradient_geom* g, double x, double y, double* out) {
+    double t;
+    if (g->kind == CG_LINEAR) {
+        // From the start of the gradient line, whose center is the tile's.
+        t = (x - g->w / 2) * g->dx + (y - g->h / 2) * g->dy + g->len / 2;
+    } else if (g->kind == CG_RADIAL) {
+        double ex = x - g->cx, ey = y - g->cy;
+        if (g->rx <= 0 || g->ry <= 0) {
+            t = 1e300;
+        } else {
+            double u = ex / g->rx, v = ey / g->ry;
+            t = css_sqrt(u * u + v * v) * g->rx;
+        }
+    } else {
+        double a = css_atan2(x - g->cx, g->cy - y) / 6.283185307179586 - g->from;
+        t = a - floor_d(a);
+    }
+    const double* p = g->pos;
+    uint32_t n = g->n;
+    if (g->repeating) {
+        double period = p[n - 1] - p[0];
+        if (period <= 0) {
+            for (int c = 0; c < 4; c++) {
+                out[c] = g->col[n - 1][c];
+            }
+            return;
+        }
+        double q = (t - p[0]) / period;
+        t = p[0] + (q - floor_d(q)) * period;
+    }
+    if (t <= p[0]) {
+        for (int c = 0; c < 4; c++) {
+            out[c] = g->col[0][c];
+        }
+        return;
+    }
+    if (t >= p[n - 1]) {
+        for (int c = 0; c < 4; c++) {
+            out[c] = g->col[n - 1][c];
+        }
+        return;
+    }
+    // The last stop at or before t.
+    uint32_t lo = 0, hi = n - 1;
+    while (hi - lo > 1) {
+        uint32_t mid = (lo + hi) / 2;
+        if (p[mid] <= t) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    double seg = p[hi] - p[lo];
+    double f = seg > 0 ? (t - p[lo]) / seg : 1;
+    for (int c = 0; c < 4; c++) {
+        out[c] = g->col[lo][c] + (g->col[hi][c] - g->col[lo][c]) * f;
+    }
+}
+
+// Composites premultiplied color pm (0..1) with coverage cov onto *d.
+static void put_color(uint32_t* d, const double* pm, uint32_t cov) {
+    double k = cov / 65536.0 * 255.0;
+    uint32_t a = (uint32_t) (pm[3] * k + 0.5);
+    if (a == 0) {
+        return;
+    }
+    uint32_t r = (uint32_t) (pm[0] * k + 0.5) + (((*d >> 16) & 255) * (255 - a) + 127) / 255;
+    uint32_t g = (uint32_t) (pm[1] * k + 0.5) + (((*d >> 8) & 255) * (255 - a) + 127) / 255;
+    uint32_t b = (uint32_t) (pm[2] * k + 0.5) + ((*d & 255) * (255 - a) + 127) / 255;
+    *d = 0xFF000000u | (r > 255 ? 255 : r) << 16 | (g > 255 ? 255 : g) << 8 | (b > 255 ? 255 : b);
+}
+
+// img's bilinear sample at (u, v), its own pixels (a pixel's center at
+// i + 0.5), clamped at the edges: premultiplied, 0..1.
+static void image_at(const layout_image* img, double u, double v, double* pm) {
+    double f[2] = {u - 0.5, v - 0.5};
+    uint32_t i0[2], i1[2];
+    double t[2];
+    uint32_t m[2] = {img->w, img->h};
+    for (int a = 0; a < 2; a++) {
+        double x = f[a] < 0 ? 0 : f[a] > m[a] - 1 ? m[a] - 1 : f[a];
+        i0[a] = (uint32_t) x;
+        i1[a] = i0[a] + 1 < m[a] ? i0[a] + 1 : i0[a];
+        t[a] = x - i0[a];
+    }
+    uint32_t q[4] = {img->px[(uint64_t) i0[1] * img->w + i0[0]], img->px[(uint64_t) i0[1] * img->w + i1[0]],
+                     img->px[(uint64_t) i1[1] * img->w + i0[0]], img->px[(uint64_t) i1[1] * img->w + i1[0]]};
+    double wt[4] = {(1 - t[0]) * (1 - t[1]), t[0] * (1 - t[1]), (1 - t[0]) * t[1], t[0] * t[1]};
+    pm[0] = pm[1] = pm[2] = pm[3] = 0;
+    for (int k = 0; k < 4; k++) {
+        double a = (q[k] >> 24) / 255.0;
+        pm[0] += wt[k] * a * ((q[k] >> 16) & 255) / 255.0;
+        pm[1] += wt[k] * a * ((q[k] >> 8) & 255) / 255.0;
+        pm[2] += wt[k] * a * (q[k] & 255) / 255.0;
+        pm[3] += wt[k] * a;
+    }
+}
+
+// A premultiplied 0..1 color as 8-bit 0xAARRGGBB, not premultiplied.
+static uint32_t unpremul(const double* pm) {
+    double a = pm[3] < 0 ? 0 : pm[3] > 1 ? 1 : pm[3];
+    uint32_t a8 = (uint32_t) (a * 255.0 + 0.5);
+    if (a8 == 0) {
+        return 0;
+    }
+    uint32_t out = a8 << 24;
+    for (int k = 0; k < 3; k++) {
+        double v = pm[k] / a * 255.0 + 0.5;
+        out |= (uint32_t) (v < 0 ? 0 : v > 255 ? 255 : v) << (16 - 8 * k);
+    }
+    return out;
+}
+
+enum { GRADIENT_TILE_PIXELS = 1 << 20 };
+
 // The background images of box b, last layer first: positioned against
 // its border box r (whose box geometry b gives), painted within the
 // layer's clip box - or within the whole canvas for the canvas background.
 static void paint_bg_images(canvas* c, const lbox* b, const css_style* st, const layout_image* const* imgs,
-                            uint32_t n, lrect r, bool whole_canvas) {
-    for (uint32_t k = n; k-- > 0;) {
-        const layout_image* img = imgs[k];
-        if (img == NULL) {
+                            lrect r, bool whole_canvas) {
+    const css_value* list = &st->v[P_BACKGROUND_IMAGE];
+    if (list->type != CV_LIST) {
+        return;
+    }
+    const css_value* items = (const css_value*) list->u.p;
+    for (uint32_t k = list->n; k-- > 0;) {
+        const css_gradient* g = items[k].type == CV_GRADIENT ? (const css_gradient*) items[k].u.p : NULL;
+        const layout_image* img = imgs && g == NULL ? imgs[k] : NULL;
+        if (img == NULL && g == NULL) {
             continue;
         }
         lrect o = layer(st, P_BACKGROUND_ATTACHMENT, k)->kw == K_FIXED
@@ -564,20 +970,88 @@ static void paint_bg_images(canvas* c, const lbox* b, const css_style* st, const
             y0 = ay.p0 > y0 ? ay.p0 : y0;
             y1 = ay.p1 < y1 ? ay.p1 : y1;
         }
+        // As Skia's picture shader: the tile rasterized to whole pixels,
+        // then drawn like an image - unless it's too big to hold. With
+        // space the pattern's cell is the tile and its gap: that's what
+        // gets rasterized and repeated.
+        gradient_geom gg = {0};
+        layout_image tile = {0};
+        bool spaced = (ax.step && ax.step != ax.tile) || (ay.step && ay.step != ay.tile);
+        if (g || spaced) {
+            int64_t cw = ax.step ? ax.step : tw, ch = ay.step ? ay.step : th;
+            uint64_t w = ((uint64_t) cw + LU_ONE - 1) / LU_ONE, h = ((uint64_t) ch + LU_ONE - 1) / LU_ONE;
+            uint64_t gb = g ? gradient_bytes(g) : 0, tb = w * h <= GRADIENT_TILE_PIXELS ? w * h * 4 : 0;
+            if (x0 >= x1 || y0 >= y1 || gb + tb > 0x40000000u || !hbuf_reserve(c->scratch, (uint32_t) (gb + tb))) {
+                y1 = y0;  // nothing to paint, or no memory
+            } else {
+                if (g) {
+                    gradient_layout(g, st, (double) tw / LU_ONE, (double) th / LU_ONE, (double*) c->scratch->p, &gg);
+                }
+                uint32_t* px = tb ? (uint32_t*) (c->scratch->p + gb) : NULL;
+                if (px) {
+                    double sx = (double) cw / LU_ONE / (double) w, sy = (double) ch / LU_ONE / (double) h;
+                    double tx = (double) tw / LU_ONE, ty = (double) th / LU_ONE;
+                    // A raster pixel the tile's edge crosses is covered in part.
+                    for (uint64_t j = 0; j < h; j++) {
+                        double y = ((double) j + 0.5) * sy, cy = (ty - (double) j * sy) / sy;
+                        cy = cy > 1 ? 1 : cy;
+                        for (uint64_t i = 0; i < w; i++) {
+                            double x = ((double) i + 0.5) * sx, cx = (tx - (double) i * sx) / sx, pm[4];
+                            cx = cx > 1 ? 1 : cx;
+                            if (cx <= 0 || cy <= 0) {
+                                px[j * w + i] = 0;  // the gap
+                                continue;
+                            }
+                            if (g) {
+                                gradient_at(&gg, x, y, pm);
+                            } else {
+                                image_at(img, x * img->w / tx, y * img->h / ty, pm);
+                            }
+                            for (int q = 0; q < 4; q++) {
+                                pm[q] *= cx * cy;
+                            }
+                            px[j * w + i] = unpremul(pm);
+                        }
+                    }
+                    ax.tile = ax.step ? ax.step : ax.tile;
+                    ay.tile = ay.step ? ay.step : ay.tile;
+                    tile = (layout_image){(uint32_t) w, (uint32_t) h, px};
+                    img = &tile;
+                    g = NULL;
+                }
+            }
+        }
         // The columns' samples once per 256 columns, not per pixel.
         for (int64_t cx = x0; y0 < y1 && cx < x1; cx += 256) {
             isample xs[256];
+            double xl[256];
+            uint32_t xc[256];
             bool xok[256];
             int64_t cn = x1 - cx < 256 ? x1 - cx : 256;
             for (int64_t i = 0; i < cn; i++) {
-                xok[i] = axis_sample(&ax, cx + i, img->w, &xs[i]);
+                xok[i] = g ? axis_local(&ax, cx + i, &xl[i], &xc[i]) : axis_sample(&ax, cx + i, img->w, &xs[i]);
             }
             for (int64_t py = y0; py < y1; py++) {
+                uint32_t* row = c->px + (py - c->oy) * c->w + (cx - c->ox);
+                if (g) {
+                    double yl;
+                    uint32_t yc;
+                    if (!axis_local(&ay, py, &yl, &yc)) {
+                        continue;
+                    }
+                    for (int64_t i = 0; i < cn; i++) {
+                        if (xok[i]) {
+                            double pm[4];
+                            gradient_at(&gg, xl[i], yl, pm);
+                            put_color(&row[i], pm, (uint32_t) (((uint64_t) xc[i] * yc) >> 16));
+                        }
+                    }
+                    continue;
+                }
                 isample sy;
                 if (!axis_sample(&ay, py, img->h, &sy)) {
                     continue;
                 }
-                uint32_t* row = c->px + (py - c->oy) * c->w + (cx - c->ox);
                 for (int64_t i = 0; i < cn; i++) {
                     if (xok[i]) {
                         put_sample(&row[i], img, xs[i], sy);
@@ -592,7 +1066,10 @@ static void paint_bg_images(canvas* c, const lbox* b, const css_style* st, const
     }
 }
 
-static void paint_box_decoration(canvas* c, const lbox* b, lu x, lu y, lu w, lu h, uint8_t edges) {
+// x, y, w, h: the box, or an inline box's fragment: its background is
+// positioned and clipped as if the fragments were one box laid end to
+// end (box-decoration-break: slice), each fragment showing its piece.
+static void paint_box_decoration(canvas* c, const lbox* b, lu x, lu y, lu w, lu h, lu slice_x, uint8_t edges) {
     if (b->flags & LBF_ANON) {
         return;
     }
@@ -604,11 +1081,20 @@ static void paint_box_decoration(canvas* c, const lbox* b, lu x, lu y, lu w, lu 
         const css_value* img = &b->st->v[P_BACKGROUND_IMAGE];
         uint32_t layers = img->type == CV_LIST && img->n > 0 ? img->n : 1;
         lrect r = {x, y, w, h};
+        canvas saved = *c;
+        if (b->kind == LB_INLINE) {
+            r = (lrect){x - slice_x, y, b->slice_w, h};
+            int64_t fx0 = snap64(x), fx1 = snap64((int64_t) x + w);
+            c->cx0 = fx0 > c->cx0 ? (int32_t) fx0 : c->cx0;
+            c->cx1 = fx1 < c->cx1 ? (int32_t) fx1 : c->cx1;
+        }
         lrect cb = bg_box(b, r, layer(b->st, P_BACKGROUND_CLIP, layers - 1)->kw);
         fill_rect(c, cb.x, cb.y, cb.w, cb.h, color_of(&b->st->v[P_BACKGROUND_COLOR], b->st));
-        if (b->bg) {
-            paint_bg_images(c, b, b->st, b->bg, b->nbg, r, false);
+        if (c->cx0 < c->cx1 && lhas_bg_images(b->st)) {
+            paint_bg_images(c, b, b->st, b->bg, r, false);
         }
+        c->cx0 = saved.cx0;
+        c->cx1 = saved.cx1;
     }
     int32_t x0 = snap(x), y0 = snap(y), x1 = snap(x + w), y1 = snap(y + h);
     for (int s = 0; s < 4; s++) {
@@ -777,7 +1263,7 @@ static void paint_lines(layout_painter* p, canvas* c, const lbox* blk, uint32_t 
         }
         switch (o->kind) {
         case LB_INLINE:
-            paint_box_decoration(c, o, f->x, f->y, f->w, f->h, f->edges);
+            paint_box_decoration(c, o, f->x, f->y, f->w, f->h, f->slice_x, f->edges);
             break;
         case LB_TEXT: {
             if (f->len == 0 || o->st->v[P_VISIBILITY].kw != K_VISIBLE) {
@@ -820,7 +1306,7 @@ static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t dept
     if (depth > LAYOUT_MAX_DEPTH + 8) {
         return;
     }
-    paint_box_decoration(c, b, b->x, b->y, b->w, b->h, LFRAG_START | LFRAG_END);
+    paint_box_decoration(c, b, b->x, b->y, b->w, b->h, 0, LFRAG_START | LFRAG_END);
     if (b->kind == LB_REPLACED && b->img && b->st->v[P_VISIBILITY].kw == K_VISIBLE) {
         draw_image(c, b->img, b->x + b->b[3] + b->p[3], b->y + b->b[0] + b->p[0],
                    b->w - b->b[1] - b->b[3] - b->p[1] - b->p[3], b->h - b->b[0] - b->b[2] - b->p[0] - b->p[2]);
@@ -877,7 +1363,8 @@ void layout_paint(layout_painter* p, const layout_tree* t, uint32_t* px, uint32_
                 0,
                 (lu) scroll_y * LU_ONE,
                 (lu) t->vw * LU_ONE,
-                (lu) t->vh * LU_ONE};
+                (lu) t->vh * LU_ONE,
+                &p->scratch};
     uint32_t bg = 0xFF000000u | (t->root_bg & 0xFFFFFF);
     if ((t->root_bg >> 24) != 255) {
         bg = blend(0xFFFFFFFFu, t->root_bg, 255);
@@ -889,7 +1376,7 @@ void layout_paint(layout_painter* p, const layout_tree* t, uint32_t* px, uint32_
     // element's box, over the whole canvas.
     const lbox* html = t->root ? t->root->first : NULL;
     if (t->bg_box && html && (html->flags & LBF_ROOT) && t->bg_box->st->v[P_VISIBILITY].kw == K_VISIBLE) {
-        paint_bg_images(&c, html, t->bg_box->st, t->bg_box->bg, t->bg_box->nbg,
+        paint_bg_images(&c, html, t->bg_box->st, t->bg_box->bg,
                         (lrect){html->x, html->y, html->w, html->h}, true);
     }
     if (t->root) {

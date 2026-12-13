@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+html { background: white; }
+body { margin: 8px; }
+.b { display: inline-block; vertical-align: top; width: 120px; height: 70px; margin: 0 8px 8px 0; padding: 6px; border: 4px solid rgba(0, 0, 0, 0.25); background-color: #dde8f0; }
+</style>
+</head>
+<body>
+<!-- linear: angles, sides, corners --><div><div class="b" style="background-image: linear-gradient(red, blue)"></div><div class="b" style="background-image: linear-gradient(90deg, #fc0, #063)"></div><div class="b" style="background-image: linear-gradient(to top left, white, black)"></div><div class="b" style="background-image: linear-gradient(0.3turn, red 10%, lime 40%, blue 90%)"></div><div class="b" style="background-image: linear-gradient(to right, red 30px, blue 30px)"></div></div>
+<!-- radial: shapes, sizes, positions --><div><div class="b" style="background-image: radial-gradient(yellow, green)"></div><div class="b" style="background-image: radial-gradient(circle, #fff, #00f)"></div><div class="b" style="background-image: radial-gradient(circle closest-side at 30% 40%, red, transparent)"></div><div class="b" style="background-image: radial-gradient(ellipse farthest-side at 20px 10px, orange, navy)"></div><div class="b" style="background-image: radial-gradient(40px 20px at right bottom, black, white)"></div></div>
+<!-- conic, repeating, hints, transparency --><div><div class="b" style="background-image: conic-gradient(red, yellow, lime, aqua, blue, magenta, red)"></div><div class="b" style="background-image: conic-gradient(from 45deg at 31% 70%, #222 25%, #eee 0 50%, #222 0 75%, #eee 0)"></div><div class="b" style="background-image: repeating-linear-gradient(45deg, #036 0 6px, #9cf 6px 12px)"></div><div class="b" style="background-image: repeating-radial-gradient(circle, red 0, white 10px, red 20px)"></div><div class="b" style="background-image: linear-gradient(to right, red, 20%, blue)"></div></div>
+<!-- transparency, sizes and repeats, layers --><div><div class="b" style="background-image: linear-gradient(rgba(255,0,0,0.8), transparent)"></div><div class="b" style="background: #ffe linear-gradient(to right, #f80, #08f) 0 0 / 30px 20px"></div><div class="b" style="background: #ffe radial-gradient(circle, #c00 40%, transparent 41%) center / 25px 25px space"></div><div class="b" style="background: linear-gradient(transparent 50%, rgba(0,0,0,0.5) 50%) 0 0 / 100% 8px, linear-gradient(90deg, #fc0, #c0f)"></div><div class="b" style="background: radial-gradient(farthest-corner at 0 0, lime, blue) no-repeat 10px 10px / 60% 50% content-box"></div></div>
+<!-- fractional tiles: repeat, round, space --><div><div class="b" style="background: #ffe radial-gradient(circle, #c00 40%, transparent 41%) 0.25px 0.5px / 25.5px 25.25px"></div><div class="b" style="background: #ffe radial-gradient(circle, #c00 40%, transparent 41%) 0 0 / 25px 25px round"></div><div class="b" style="background: #ffe linear-gradient(45deg, #08c 30%, transparent 30% 70%, #08c 70%) 0 0 / 17px 13px space"></div><div class="b" style="background: repeating-conic-gradient(#333 0 25%, #ccc 0 50%) 3px 2px / 14.25px 14.25px"></div></div>
+</body>
+</html>

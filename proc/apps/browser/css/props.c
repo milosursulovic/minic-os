@@ -473,7 +473,7 @@ static bool parse_cursor(const css_tokens* ts, uint32_t i, uint32_t end, int p, 
 //
 // Every background longhand is a list of layers (CV_LIST, n >= 1), one
 // value per comma-separated layer:
-//   image          CV_URL, or none (a gradient too: accepted, not painted)
+//   image          CV_URL, CV_GRADIENT or none
 //   position-x/-y  CV_LEN: a percentage plus an offset (left 10px = 0% + 10px,
 //                  right 10px = 100% - 10px); kw = 1 marks a percentage
 //   size           cover / contain, or CV_LIST of two: CV_LEN or auto each
@@ -498,40 +498,7 @@ static bool layer_list(arena* mem, const css_value* items, uint32_t n, css_value
     return true;
 }
 
-static bool bg_image_layer(const css_tokens* ts, uint32_t c, css_value* out) {
-    const css_token* t = &ts->t[c];
-    *out = (css_value){0};
-    if (css_is_ident(t, "none")) {
-        *out = kw_value(K_NONE);
-        return true;
-    }
-    if (t->type == CT_URL) {
-        out->type = CV_URL;
-        out->u.p = t->s;
-        out->n = t->len;
-        return true;
-    }
-    if (t->type != CT_FUNCTION) {
-        return false;
-    }
-    if (css_ieq(t->s, t->len, "url")) {
-        uint32_t a = css_skip_ws(ts, c + 1, t->end);
-        if (a >= t->end || ts->t[a].type != CT_STRING || css_skip_ws(ts, a + 1, t->end) != t->end) {
-            return false;
-        }
-        out->type = CV_URL;
-        out->u.p = ts->t[a].s;
-        out->n = ts->t[a].len;
-        return true;
-    }
-    static const char g_gradients[] = "linear-gradient radial-gradient conic-gradient repeating-linear-gradient "
-                                      "repeating-radial-gradient repeating-conic-gradient";
-    if (in_list(g_gradients, t->s, t->len)) {
-        *out = kw_value(K_NONE);  // not painted yet
-        return true;
-    }
-    return false;
-}
+static bool bg_image_layer(arena* mem, const css_tokens* ts, uint32_t c, css_value* out);
 
 static uint16_t comp_kw(const css_tokens* ts, uint32_t c, const char* list) {
     const css_token* t = &ts->t[c];
@@ -738,6 +705,311 @@ static uint32_t bg_layers(const css_tokens* ts, uint32_t i, uint32_t end, uint32
     }
 }
 
+// ---- gradients ----
+
+// The comma-separated groups of a function's arguments [i, end).
+static uint32_t arg_groups(const css_tokens* ts, uint32_t i, uint32_t end, uint32_t* s, uint32_t* e, uint32_t max) {
+    uint32_t n = 0, start = i;
+    for (uint32_t k = i;; k = css_next(ts, k)) {
+        if (k >= end || ts->t[k].type == CT_COMMA) {
+            if (n == max) {
+                return max + 1;
+            }
+            s[n] = start;
+            e[n++] = k > end ? end : k;
+            if (k >= end) {
+                return n;
+            }
+            start = k + 1;
+        }
+    }
+}
+
+static bool angle_of(const css_token* t, float* deg) {
+    if (t->type == CT_NUMBER && t->num == 0) {
+        *deg = 0;
+        return true;
+    }
+    if (t->type != CT_DIMENSION) {
+        return false;
+    }
+    float f = t->num;
+    if (css_ieq(t->u, t->ulen, "deg")) {
+        *deg = f;
+    } else if (css_ieq(t->u, t->ulen, "rad")) {
+        *deg = f * 57.29577951308232f;
+    } else if (css_ieq(t->u, t->ulen, "grad")) {
+        *deg = f * 0.9f;
+    } else if (css_ieq(t->u, t->ulen, "turn")) {
+        *deg = f * 360;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// in <color-space> [<hue-interpolation> hue]? at cs[*k]: accepted, the
+// interpolation stays premultiplied sRGB.
+static bool skip_interpolation(const css_tokens* ts, const uint32_t* cs, uint32_t n, uint32_t* k) {
+    if (*k >= n || !css_is_ident(&ts->t[cs[*k]], "in") || *k + 1 >= n || ts->t[cs[*k + 1]].type != CT_IDENT) {
+        return false;
+    }
+    *k += 2;
+    if (*k + 1 < n && ts->t[cs[*k + 1]].type == CT_IDENT && css_is_ident(&ts->t[cs[*k + 1]], "hue")
+        && comp_kw(ts, cs[*k], "shorter longer increasing decreasing") != K_INVALID) {
+        *k += 2;
+    }
+    return true;
+}
+
+// A color stop or hint [s, e): <color> <position>{0,2} (conic: angles or
+// percentages), or a lone position (a hint). Appends 1-2 stops.
+static bool gradient_stop(arena* mem, const css_tokens* ts, uint32_t s, uint32_t e, bool conic, hbuf* out) {
+    uint32_t cs[MAX_COMPS + 1];
+    uint32_t n = components(ts, s, e, cs);
+    if (n == 0 || n > 3) {
+        return false;
+    }
+    css_value color = {0}, pos[2] = {{0}, {0}};
+    uint32_t npos = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        uint32_t ce = comp_end(ts, cs[k], e);
+        css_value v;
+        float deg;
+        if (conic && angle_of(&ts->t[cs[k]], &deg)) {
+            v = (css_value){0};
+            v.type = CV_LEN;
+            v.pct = deg / 360.0f * 100.0f;
+            v.kw = 1;
+        } else if (conic ? (ts->t[cs[k]].type == CT_PERCENT
+                            && css_parse_length(mem, ts, cs[k], ce, CSS_LP_PERCENT | CSS_LP_NEGATIVE, &v))
+                         : css_parse_length(mem, ts, cs[k], ce,
+                                            CSS_LP_LENGTH | CSS_LP_PERCENT | CSS_LP_NEGATIVE | CSS_LP_UNITLESS_ZERO, &v)) {
+            // a position
+        } else if (k == 0 && css_parse_color(mem, ts, cs[k], ce, &color)) {
+            continue;
+        } else {
+            return false;
+        }
+        if (npos == 2) {
+            return false;
+        }
+        pos[npos++] = v;
+    }
+    if (color.type == CV_NONE && npos != 1) {
+        return false;
+    }
+    for (uint32_t k = 0; k < (npos ? npos : 1); k++) {
+        css_gstop st = {color, k < npos ? pos[k] : (css_value){0}};
+        if (!hbuf_push(out, &st, sizeof(st))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool parse_gradient(arena* mem, const css_tokens* ts, uint32_t c, css_value* out) {
+    const css_token* t = &ts->t[c];
+    const char* name = t->s;
+    uint32_t len = t->len;
+    css_gradient g = {0};
+    if (len > 10 && css_ieq(name, 10, "repeating-")) {
+        g.repeating = 1;
+        name += 10;
+        len -= 10;
+    }
+    if (css_ieq(name, len, "linear-gradient")) {
+        g.kind = CG_LINEAR;
+        g.angle = 180;  // to bottom
+    } else if (css_ieq(name, len, "radial-gradient")) {
+        g.kind = CG_RADIAL;
+    } else if (css_ieq(name, len, "conic-gradient")) {
+        g.kind = CG_CONIC;
+    } else {
+        return false;
+    }
+    g.px.type = g.py.type = CV_LEN;
+    g.px.pct = g.py.pct = 50;
+    g.px.kw = g.py.kw = 1;
+    // The groups: many stops are allowed, but not unbounded.
+    enum { MAX_GROUPS = 1024 };
+    uint32_t* gs = (uint32_t*) arena_alloc(mem, sizeof(uint32_t) * 2 * (MAX_GROUPS + 1));
+    if (gs == NULL) {
+        return false;
+    }
+    uint32_t* ge = gs + MAX_GROUPS + 1;
+    uint32_t ng = arg_groups(ts, c + 1, t->end, gs, ge, MAX_GROUPS);
+    if (ng > MAX_GROUPS || ng < 2) {
+        return false;
+    }
+    // The prelude, when the first group isn't a stop.
+    uint32_t first = 0;
+    uint32_t cs[MAX_COMPS + 1];
+    uint32_t n = components(ts, gs[0], ge[0], cs);
+    if (n == 0 || n > MAX_COMPS) {
+        return false;
+    }
+    uint32_t k = 0;
+    bool prelude = false;
+    skip_interpolation(ts, cs, n, &k);
+    if (g.kind == CG_LINEAR) {
+        float deg;
+        if (k < n && angle_of(&ts->t[cs[k]], &deg)) {
+            g.angle = deg;
+            k++;
+        } else if (k < n && css_is_ident(&ts->t[cs[k]], "to")) {
+            k++;
+            uint8_t to = 0;
+            while (k < n && ts->t[cs[k]].type == CT_IDENT) {
+                uint16_t kw = comp_kw(ts, cs[k], "left right top bottom");
+                uint8_t bit = kw == K_LEFT ? 1 : kw == K_RIGHT ? 2 : kw == K_TOP ? 4 : kw == K_BOTTOM ? 8 : 0;
+                if (bit == 0 || (to & bit) || ((bit & 3) && (to & 3)) || ((bit & 12) && (to & 12))) {
+                    break;
+                }
+                to |= bit;
+                k++;
+            }
+            if (to == 0) {
+                return false;
+            }
+            g.to = to;
+        }
+    } else {
+        bool shape = false, size = false;
+        while (k < n) {
+            const css_token* x = &ts->t[cs[k]];
+            float deg;
+            int szk = css_is_ident(x, "farthest-corner") ? CG_FARTHEST_CORNER
+                      : css_is_ident(x, "farthest-side") ? CG_FARTHEST_SIDE
+                      : css_is_ident(x, "closest-corner") ? CG_CLOSEST_CORNER
+                      : css_is_ident(x, "closest-side")   ? CG_CLOSEST_SIDE
+                                                          : -1;
+            if (g.kind == CG_RADIAL && !shape && (css_is_ident(x, "circle") || css_is_ident(x, "ellipse"))) {
+                g.circle = css_is_ident(x, "circle");
+                shape = true;
+                k++;
+            } else if (g.kind == CG_RADIAL && !size && szk >= 0) {
+                g.size = (uint8_t) szk;
+                size = true;
+                k++;
+            } else if (g.kind == CG_RADIAL && !size
+                       && css_parse_length(mem, ts, cs[k], comp_end(ts, cs[k], ge[0]),
+                                           CSS_LP_LENGTH | CSS_LP_PERCENT | CSS_LP_UNITLESS_ZERO, &g.rx)) {
+                g.size = CG_EXPLICIT;
+                size = true;
+                k++;
+                if (k < n && css_parse_length(mem, ts, cs[k], comp_end(ts, cs[k], ge[0]),
+                                              CSS_LP_LENGTH | CSS_LP_PERCENT | CSS_LP_UNITLESS_ZERO, &g.ry)) {
+                    k++;
+                } else {
+                    g.ry = (css_value){0};
+                }
+            } else if (g.kind == CG_CONIC && css_is_ident(x, "from") && k + 1 < n
+                       && angle_of(&ts->t[cs[k + 1]], &deg)) {
+                g.angle = deg;
+                k += 2;
+            } else if (css_is_ident(x, "at")) {
+                uint32_t run = n - k - 1 < 4 ? n - k - 1 : 4;
+                while (run > 0 && !parse_bg_position(mem, ts, cs + k + 1, run, ge[0], false, &g.px, &g.py)) {
+                    run--;
+                }
+                if (run == 0) {
+                    return false;
+                }
+                k += 1 + run;
+            } else if (!skip_interpolation(ts, cs, n, &k)) {
+                break;
+            }
+        }
+        if (g.size == CG_EXPLICIT) {
+            bool two = g.ry.type != CV_NONE;
+            bool pct = (g.rx.type == CV_LEN && g.rx.pct != 0) || g.rx.type == CV_CALC;
+            if ((shape && g.circle && (two || pct)) || (shape && !g.circle && !two) || (!two && pct)) {
+                return false;
+            }
+            g.circle = !two;
+            if (g.rx.type == CV_LEN && (g.rx.num < 0 || g.rx.pct < 0)) {
+                return false;
+            }
+            if (two && g.ry.type == CV_LEN && (g.ry.num < 0 || g.ry.pct < 0)) {
+                return false;
+            }
+        }
+    }
+    if (k > 0) {
+        if (k != n) {
+            return false;
+        }
+        prelude = true;
+        first = 1;
+    }
+    (void) prelude;
+    // The stops: color stops, a hint only between two of them.
+    hbuf stops = {0};
+    bool ok = true;
+    for (uint32_t i = first; i < ng && ok; i++) {
+        uint32_t before = stops.len / sizeof(css_gstop);
+        ok = gradient_stop(mem, ts, gs[i], ge[i], g.kind == CG_CONIC, &stops);
+        const css_gstop* all = (const css_gstop*) stops.p;
+        if (ok && all[before].color.type == CV_NONE
+            && (i == first || i == ng - 1 || all[before - 1].color.type == CV_NONE)) {
+            ok = false;
+        }
+    }
+    uint32_t ns = stops.len / sizeof(css_gstop);
+    uint32_t colors = 0;
+    for (uint32_t i = 0; ok && i < ns; i++) {
+        colors += ((const css_gstop*) stops.p)[i].color.type != CV_NONE;
+    }
+    css_gradient* gp = ok && colors >= 2 ? (css_gradient*) arena_alloc(mem, sizeof(css_gradient)) : NULL;
+    css_gstop* sp = gp ? (css_gstop*) arena_alloc(mem, stops.len) : NULL;
+    if (sp != NULL) {
+        __builtin_memcpy(sp, stops.p, stops.len);
+        g.stops = sp;
+        g.nstops = ns;
+        *gp = g;
+        *out = (css_value){0};
+        out->type = CV_GRADIENT;
+        out->u.p = gp;
+    }
+    hbuf_free(&stops);
+    return sp != NULL;
+}
+
+static bool bg_image_layer(arena* mem, const css_tokens* ts, uint32_t c, css_value* out) {
+    const css_token* t = &ts->t[c];
+    *out = (css_value){0};
+    if (css_is_ident(t, "none")) {
+        *out = kw_value(K_NONE);
+        return true;
+    }
+    if (t->type == CT_URL) {
+        out->type = CV_URL;
+        out->u.p = t->s;
+        out->n = t->len;
+        return true;
+    }
+    if (t->type != CT_FUNCTION) {
+        return false;
+    }
+    if (css_ieq(t->s, t->len, "url")) {
+        uint32_t a = css_skip_ws(ts, c + 1, t->end);
+        if (a >= t->end || ts->t[a].type != CT_STRING || css_skip_ws(ts, a + 1, t->end) != t->end) {
+            return false;
+        }
+        out->type = CV_URL;
+        out->u.p = ts->t[a].s;
+        out->n = ts->t[a].len;
+        return true;
+    }
+    static const char g_gradients[] = "linear-gradient radial-gradient conic-gradient repeating-linear-gradient "
+                                      "repeating-radial-gradient repeating-conic-gradient";
+    if (in_list(g_gradients, t->s, t->len)) {
+        return parse_gradient(mem, ts, c, out);
+    }
+    return false;
+}
+
 static bool parse_bg(arena* mem, int p, const css_tokens* ts, uint32_t i, uint32_t end, bool quirks, css_value* out) {
     uint32_t ls[MAX_LAYERS + 1], le[MAX_LAYERS + 1];
     uint32_t nl = bg_layers(ts, i, end, ls, le);
@@ -755,7 +1027,7 @@ static bool parse_bg(arena* mem, int p, const css_tokens* ts, uint32_t i, uint32
         bool ok;
         switch (p) {
         case P_BACKGROUND_IMAGE:
-            ok = n == 1 && bg_image_layer(ts, cs[0], &items[l]);
+            ok = n == 1 && bg_image_layer(mem, ts, cs[0], &items[l]);
             break;
         case P_BACKGROUND_POSITION_X:
         case P_BACKGROUND_POSITION_Y: {
@@ -1231,7 +1503,7 @@ static bool parse_bg_shorthand(const sh_ctx* c, uint32_t i, uint32_t end, css_va
         while (k < n) {
             const css_token* t = &ts->t[cs[k]];
             uint16_t kw;
-            if (!img && bg_image_layer(ts, cs[k], &v[0])) {
+            if (!img && bg_image_layer(c->mem, ts, cs[k], &v[0])) {
                 img = true;
                 k++;
                 continue;
@@ -1908,6 +2180,35 @@ static bool compute_bg_len(arena* mem, const css_value* v, const css_len_ctx* lc
     return true;
 }
 
+// A gradient's lengths in px (colors stay: currentcolor is the element's).
+static bool compute_gradient(arena* mem, const css_value* v, const css_len_ctx* lc, css_value* o, bool* changed) {
+    const css_gradient* g = (const css_gradient*) v->u.p;
+    bool any = false;
+    css_gradient* n = (css_gradient*) arena_alloc(mem, sizeof(css_gradient));
+    css_gstop* s = n ? (css_gstop*) arena_alloc(mem, sizeof(css_gstop) * g->nstops) : NULL;
+    if (s == NULL) {
+        return false;
+    }
+    *n = *g;
+    if (!compute_bg_len(mem, &g->rx, lc, &n->rx, &any) || !compute_bg_len(mem, &g->ry, lc, &n->ry, &any)
+        || !compute_bg_len(mem, &g->px, lc, &n->px, &any) || !compute_bg_len(mem, &g->py, lc, &n->py, &any)) {
+        return false;
+    }
+    for (uint32_t k = 0; k < g->nstops; k++) {
+        s[k] = g->stops[k];
+        if (!compute_bg_len(mem, &g->stops[k].pos, lc, &s[k].pos, &any)) {
+            return false;
+        }
+    }
+    n->stops = s;
+    *o = *v;
+    if (any) {
+        o->u.p = n;  // else the copy is just unused arena space
+        *changed = true;
+    }
+    return true;
+}
+
 static bool compute_bg(arena* mem, const css_value* v, const css_len_ctx* lc, css_value* o) {
     *o = *v;
     if (v->type != CV_LIST) {
@@ -1917,7 +2218,9 @@ static bool compute_bg(arena* mem, const css_value* v, const css_len_ctx* lc, cs
     css_value items[MAX_LAYERS];
     bool changed = false;
     for (uint32_t k = 0; k < v->n && k < MAX_LAYERS; k++) {
-        if (!compute_bg_len(mem, &in[k], lc, &items[k], &changed)) {
+        bool ok = in[k].type == CV_GRADIENT ? compute_gradient(mem, &in[k], lc, &items[k], &changed)
+                                            : compute_bg_len(mem, &in[k], lc, &items[k], &changed);
+        if (!ok) {
             return false;
         }
     }
