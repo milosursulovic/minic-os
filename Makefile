@@ -669,6 +669,55 @@ layouttest-host: build/tools/layout_host_test
 	python3 tools/layout_test/compare.py build/tools/layout_host_test tools/layout_test/pages tools/layout_test/ref
 	LAYOUT_STACK_KB=8192 python3 tools/layout_test/stress.py build/tools/layout_host_test build/layout_test/stress
 
+# The image decoders (proc/lib/jpeg, gif, png) on the host under
+# ASan/UBSan: every image of three pinned corpora (jpeg-decoder's reftest
+# and crashtest images incl. Mozilla's and imagetestsuite, image-gif's
+# tests, image-png's PngSuite and bugfixes) plus tools/image_test's own
+# samples (mkjpeg.py, mkgif.py) against Chrome's decode, recorded in
+# tools/image_test/ref (compare.py; --chrome <chrome> re-records them).
+# Every image must match exactly, be refused by both, or be a listed
+# known difference.
+IMAGE_HOST_SRCS := tools/image_test/image_host_test.c proc/lib/jpeg/jpeg.c proc/lib/gif/gif.c \
+    proc/lib/png/png_core.c proc/lib/inflate/inflate.c kernel/security/hash/sha256.c
+IMAGE_CORPORA := build/image_test/jpeg-decoder/tests/reftest/images \
+    build/image_test/jpeg-decoder/tests/reftest/images/mozilla \
+    build/image_test/jpeg-decoder/tests/crashtest/images \
+    build/image_test/jpeg-decoder/tests/crashtest/images/imagetestsuite \
+    build/image_test/image-gif/tests/crashtest build/image_test/image-gif/tests/regression \
+    build/image_test/image-gif/tests/samples build/image_test/image-gif/tests/stall \
+    build/image_test/image-png/tests/pngsuite build/image_test/image-png/tests/bugfixes \
+    tools/image_test/samples tools/image_test/gifs
+build/tools/image_host_test: $(IMAGE_HOST_SRCS) proc/lib/jpeg/jpeg.h proc/lib/gif/gif.h proc/lib/png/png_core.h
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -DPNG_MAX_DIMENSION=65535 -fsanitize=address,undefined -fno-sanitize-recover=all \
+	    -I. -o $@ $(IMAGE_HOST_SRCS) -lm
+
+build/image_test/jpeg-decoder/.pinned:
+	@mkdir -p build/image_test
+	rm -rf build/image_test/jpeg-decoder
+	git clone -q https://github.com/image-rs/jpeg-decoder.git build/image_test/jpeg-decoder
+	git -C build/image_test/jpeg-decoder checkout -q eb2d7c0f6a2d0298aba7a7f8b9ca1440353e8f8c
+	touch $@
+
+build/image_test/image-gif/.pinned:
+	@mkdir -p build/image_test
+	rm -rf build/image_test/image-gif
+	git clone -q https://github.com/image-rs/image-gif.git build/image_test/image-gif
+	git -C build/image_test/image-gif checkout -q a5f89ddc2b29424334244c97456b4a26e208aa7d
+	touch $@
+
+build/image_test/image-png/.pinned:
+	@mkdir -p build/image_test
+	rm -rf build/image_test/image-png
+	git clone -q https://github.com/image-rs/image-png.git build/image_test/image-png
+	git -C build/image_test/image-png checkout -q 6f79aaacd121e63c31290917a93052df807c29ac
+	touch $@
+
+.PHONY: imagetest-host
+imagetest-host: build/tools/image_host_test build/image_test/jpeg-decoder/.pinned \
+    build/image_test/image-gif/.pinned build/image_test/image-png/.pinned
+	python3 tools/image_test/compare.py build/tools/image_host_test tools/image_test/ref $(IMAGE_CORPORA)
+
 build/css_test/css-parsing-tests/An+B.json:
 	@mkdir -p build/css_test
 	git clone -q $(CSS_PARSING_TESTS_URL) build/css_test/css-parsing-tests
