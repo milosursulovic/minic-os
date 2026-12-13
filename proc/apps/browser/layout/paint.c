@@ -18,7 +18,24 @@ typedef struct {
 
 #define GLYPH_SLOTS 8192
 
+// An opacity group being painted (CSS Color 4 opacity): the canvas rows it
+// has touched are copied before the first write (gen_of[row] == gen marks
+// them) into data - records of the row number and its pixels - and at the
+// end every copied row R becomes R + (painted - R) * alpha: the group
+// composited over what was there. Groups nest up to OPACITY_DEPTH deep
+// (deeper ones paint as if opaque).
+#define OPACITY_DEPTH 8
+typedef struct {
+    uint32_t* gen_of;  // rows_h entries
+    uint32_t rows_h;
+    uint32_t gen;
+    uint32_t alpha;    // 0..255
+    hbuf data;
+} opgroup;
+
 struct layout_painter {
+    opgroup groups[OPACITY_DEPTH];
+    uint32_t ngroups;
     const layout_fonts* fonts;
     ttf_workspace* ws;
     hbuf acc;
@@ -57,6 +74,12 @@ void layout_painter_free(layout_painter* p) {
     hbuf_free(&p->acc);
     hbuf_free(&p->scratch);
     hbuf_free(&p->layers);
+    for (uint32_t k = 0; k < OPACITY_DEPTH; k++) {
+        if (p->groups[k].gen_of) {
+            html_pages_free(p->groups[k].gen_of, p->groups[k].rows_h * (uint32_t) sizeof(uint32_t));
+        }
+        hbuf_free(&p->groups[k].data);
+    }
     arena_free(&p->mem);
     html_pages_free(p, sizeof(layout_painter));
 }
@@ -125,7 +148,98 @@ typedef struct {
     int32_t bx0, by0, bx1, by1;  // the whole canvas: the clip a positioned box starts from
     int32_t scroll;              // the viewport's scroll (fixed boxes move with it), px
     int32_t shift;               // how far the canvas is shifted for a fixed box now (0 or scroll)
+    layout_painter* gp;          // its opacity groups
 } canvas;
+
+// Copies canvas row "row" for every open opacity group that has not yet.
+static void group_touch(canvas* c, int64_t row) {
+    layout_painter* p = c->gp;
+    for (uint32_t k = 0; k < p->ngroups; k++) {
+        opgroup* g = &p->groups[k];
+        if (g->gen_of[row] == g->gen) {
+            continue;
+        }
+        uint32_t r = (uint32_t) row;
+        if (hbuf_reserve(&g->data, 4 + (uint32_t) c->w * 4)) {
+            hbuf_push(&g->data, &r, 4);
+            hbuf_push(&g->data, c->px + row * c->w, (uint32_t) c->w * 4);
+            g->gen_of[row] = g->gen;
+        }
+    }
+}
+
+// The pixels of document row py (inside the canvas) about to be written.
+static uint32_t* canvas_row(canvas* c, int64_t py) {
+    int64_t row = py - c->oy;
+    if (c->gp && c->gp->ngroups) {
+        group_touch(c, row);
+    }
+    return c->px + row * c->w;
+}
+
+// Opens a group with alpha a (1..254); false: too deep or no memory, paint
+// it as if opaque.
+static bool group_begin(canvas* c, uint32_t a) {
+    layout_painter* p = c->gp;
+    if (p == NULL || p->ngroups >= OPACITY_DEPTH) {
+        return false;
+    }
+    opgroup* g = &p->groups[p->ngroups];
+    if (g->rows_h != (uint32_t) c->h) {
+        if (g->gen_of) {
+            html_pages_free(g->gen_of, g->rows_h * (uint32_t) sizeof(uint32_t));
+        }
+        g->rows_h = 0;
+        g->gen_of = (uint32_t*) html_pages_alloc((uint32_t) c->h * (uint32_t) sizeof(uint32_t));
+        if (g->gen_of == NULL) {
+            return false;
+        }
+        g->rows_h = (uint32_t) c->h;
+        for (uint32_t r = 0; r < g->rows_h; r++) {
+            g->gen_of[r] = 0;
+        }
+        g->gen = 0;
+    }
+    if (++g->gen == 0) {
+        for (uint32_t r = 0; r < g->rows_h; r++) {
+            g->gen_of[r] = 0;
+        }
+        g->gen = 1;
+    }
+    g->data.len = 0;
+    g->alpha = a;
+    p->ngroups++;
+    return true;
+}
+
+// Closes the innermost group: each row it touched becomes the old row
+// plus (painted - old) * alpha, per channel as Skia's lerp rounds.
+static void group_end(canvas* c) {
+    layout_painter* p = c->gp;
+    opgroup* g = &p->groups[--p->ngroups];
+    uint32_t s = g->alpha + (g->alpha >> 7);  // 0..256
+    uint32_t rec = 4 + (uint32_t) c->w * 4;
+    for (uint32_t off = 0; off + rec <= g->data.len; off += rec) {
+        uint32_t r;
+        const uint8_t* d = g->data.p + off;
+        r = (uint32_t) d[0] | ((uint32_t) d[1] << 8) | ((uint32_t) d[2] << 16) | ((uint32_t) d[3] << 24);
+        const uint32_t* old = (const uint32_t*) (d + 4);
+        uint32_t* row = c->px + (int64_t) r * c->w;
+        for (int32_t x = 0; x < c->w; x++) {
+            uint32_t b = old[x], q = row[x];
+            if (b == q) {
+                continue;
+            }
+            uint32_t out = 0xFF000000u;
+            for (int sh = 0; sh < 24; sh += 8) {
+                int32_t bc = (int32_t) ((b >> sh) & 255), qc = (int32_t) ((q >> sh) & 255);
+                out |= (uint32_t) (bc + (((qc - bc) * (int32_t) s) >> 8)) << sh;
+            }
+            row[x] = out;
+        }
+    }
+    g->data.len = 0;
+}
 
 static int32_t snap(lu v) {
     return (int32_t) ((v + LU_ONE / 2) >> 6);
@@ -155,7 +269,7 @@ static void fill_px(canvas* c, int64_t x0, int64_t y0, int64_t x1, int64_t y1, u
     x1 = x1 > c->cx1 ? c->cx1 : x1;
     y1 = y1 > c->cy1 ? c->cy1 : y1;
     for (int64_t y = y0; y < y1; y++) {
-        uint32_t* row = c->px + (y - c->oy) * c->w;
+        uint32_t* row = canvas_row(c, y);
         for (int64_t x = x0; x < x1; x++) {
             row[x - c->ox] = blend(row[x - c->ox], argb, 255);
         }
@@ -324,7 +438,7 @@ static void draw_image(canvas* c, const layout_image* img, lu x, lu y, lu w, lu 
     int64_t cx1 = x1 > c->cx1 ? c->cx1 : x1, cy1 = y1 > c->cy1 ? c->cy1 : y1;
     for (int64_t py = cy0; py < cy1; py++) {
         isample sy = sample_at_px(py - y0, dh, img->h);
-        uint32_t* row = c->px + (py - c->oy) * c->w;
+        uint32_t* row = canvas_row(c, py);
         for (int64_t px = cx0; px < cx1; px++) {
             put_sample(&row[px - c->ox], img, sample_at_px(px - x0, dw, img->w), sy);
         }
@@ -1037,7 +1151,7 @@ static void paint_bg_images(canvas* c, const lbox* b, const css_style* st, const
                 xok[i] = g ? axis_local(&ax, cx + i, &xl[i], &xc[i]) : axis_sample(&ax, cx + i, img->w, &xs[i]);
             }
             for (int64_t py = y0; py < y1; py++) {
-                uint32_t* row = c->px + (py - c->oy) * c->w + (cx - c->ox);
+                uint32_t* row = canvas_row(c, py) + (cx - c->ox);
                 if (g) {
                     double yl;
                     uint32_t yc;
@@ -1145,7 +1259,7 @@ static void draw_glyphs(layout_painter* p, canvas* c, const lfont* f, const char
                     if (py < c->cy0 || py >= c->cy1) {
                         continue;
                     }
-                    uint32_t* row = c->px + (int64_t) (py - c->oy) * c->w;
+                    uint32_t* row = canvas_row(c, py);
                     for (int32_t xx = 0; xx < e->w; xx++) {
                         int32_t px = gx + xx;
                         uint8_t cv = e->cov[yy * e->w + xx];
@@ -1220,7 +1334,7 @@ static void draw_symbol(canvas* c, uint16_t sym, lu x, lu y, lu size, uint32_t c
             }
             int64_t px = x0 + xx, py = y0 + yy;
             if (hits && px >= c->cx0 && px < c->cx1 && py >= c->cy0 && py < c->cy1) {
-                uint32_t* d = &c->px[(py - c->oy) * c->w + (px - c->ox)];
+                uint32_t* d = canvas_row(c, py) + (px - c->ox);
                 *d = blend(*d, col, hits * 255 / 16);
             }
         }
@@ -1258,13 +1372,13 @@ static void draw_marker(layout_painter* p, canvas* c, const lbox* li, lu x, lu b
 
 static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t depth);
 
-// The positioned box whose layer paints o's fragment in block blk: the
-// nearest positioned ancestor-or-self within blk's lines (NULL: none, blk
-// paints it).
+// The layer box (positioned, or with opacity) that paints o's fragment in
+// block blk: the nearest one ancestor-or-self within blk's lines (NULL:
+// none, blk paints it).
 static const lbox* frag_owner(const lbox* blk, const lbox* o) {
     const lbox* a = o->kind == LB_TEXT || o->kind == LB_BR || o->kind == LB_MARKER ? o->parent : o;
     for (uint32_t depth = 0; a && a != blk && depth <= LAYOUT_MAX_DEPTH; a = a->parent, depth++) {
-        if (a->flags & LBF_POSITIONED) {
+        if (a->flags & (LBF_POSITIONED | LBF_OPACITY)) {
             return a;
         }
     }
@@ -1346,7 +1460,16 @@ static void paint_lines(layout_painter* p, canvas* c, const lbox* blk, uint32_t 
 }
 
 static bool layered(const lbox* b) {
-    return (b->flags & (LBF_POSITIONED | LBF_ZITEM)) && !(b->flags & LBF_ROOT);
+    return (b->flags & (LBF_POSITIONED | LBF_ZITEM | LBF_OPACITY)) && !(b->flags & LBF_ROOT);
+}
+
+// The group alpha of an opacity box (255: none).
+static uint32_t group_alpha(const lbox* b) {
+    if (!(b->flags & LBF_OPACITY)) {
+        return 255;
+    }
+    float o = b->st->v[P_OPACITY].num;
+    return o <= 0 ? 0 : o >= 1 ? 255 : (uint32_t) (o * 255.0f + 0.5f);
 }
 
 // A box's own foreground: its image and outside marker.
@@ -1607,7 +1730,9 @@ static void paint_layer(layout_painter* p, canvas* c, const lbox* k, uint32_t de
     c->by1 -= d;
     c->shift += d;
     layer_clip(c, k);
-    if (c->cx0 < c->cx1 && c->cy0 < c->cy1) {
+    uint32_t a = group_alpha(k);
+    bool group = a < 255 && c->cx0 < c->cx1 && c->cy0 < c->cy1 && a > 0 && group_begin(c, a);
+    if (c->cx0 < c->cx1 && c->cy0 < c->cy1 && a > 0) {
         if (k->flags & LBF_STACK) {
             paint_stack(p, c, k, depth + 1);
         } else if (k->kind == LB_INLINE) {
@@ -1618,6 +1743,9 @@ static void paint_layer(layout_painter* p, canvas* c, const lbox* k, uint32_t de
         } else {
             paint_box(p, c, k, depth + 1);
         }
+    }
+    if (group) {
+        group_end(c);
     }
     *c = saved;
 }
@@ -1679,7 +1807,8 @@ void layout_paint(layout_painter* p, const layout_tree* t, uint32_t* px, uint32_
                 doc_x + (int32_t) w,
                 doc_y + (int32_t) h,
                 scroll_y,
-                0};
+                0,
+                p};
     uint32_t bg = 0xFF000000u | (t->root_bg & 0xFFFFFF);
     if ((t->root_bg >> 24) != 255) {
         bg = blend(0xFFFFFFFFu, t->root_bg, 255);
@@ -1696,6 +1825,14 @@ void layout_paint(layout_painter* p, const layout_tree* t, uint32_t* px, uint32_
     }
     if (html) {
         p->layers.len = 0;
-        paint_stack(p, &c, html, 0);  // the initial containing block paints nothing
+        p->ngroups = 0;
+        uint32_t a = group_alpha(html);  // the root's opacity: everything but the canvas background
+        bool group = a < 255 && a > 0 && group_begin(&c, a);
+        if (a > 0) {
+            paint_stack(p, &c, html, 0);  // the initial containing block paints nothing
+        }
+        if (group) {
+            group_end(&c);
+        }
     }
 }

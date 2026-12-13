@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body { margin: 8px; font: 16px sans-serif; }
+.c { width: 400px; margin: 10px 0; border: 2px solid #888; }
+.a { float: left; width: 50px; height: 10px; background: #9cf; }
+.b { float: right; clear: left; width: 300px; height: 50px; background: #f96; }
+.t { font-size: 6px; line-height: 8px; }
+.ib { display: inline-block; width: 20px; height: 40px; background: #cfc; }
+.side { float: left; width: 60px; height: 400px; background: #9cf; }
+.g { float: right; width: 20px; height: 20px; background: #f96; }
+.g2 { float: left; width: 20px; height: 20px; background: #f96; }
+</style>
+</head>
+<body>
+<!-- a line taller than its strut reaching a narrower float: tried again in the narrower room -->
+<div class="c"><div class="a"></div><div class="b"></div><div class="t" style="text-align: right">x <span class="ib"></span> y</div></div>
+<!-- the same, the content doesn't fit the narrower room -->
+<div class="c"><div class="a"></div><div class="b"></div><div class="t">xxxxxxxxxxxxxxxxxxxxxxxxxxxxx <span class="ib"></span> yyyyyy</div></div>
+<!-- a tall line whose text gets narrower twice -->
+<div class="c"><div class="a"></div><div class="b" style="width: 100px"></div><div class="b" style="clear: right; width: 200px"></div><div class="t" style="text-align: right">x <span class="ib" style="height: 70px"></span> y</div></div>
+<!-- a sidebar float, then more than 64 small floats beside it, then text -->
+<div class="c" id="side">
+<div class="side"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+<div class="g"></div>
+Text after many floats still flows beside the sidebar, line after line, with enough words in it to wrap a few times down the page beside the tall float on the left.
+<div style="clear: left; height: 10px; background: #cfc"></div>
+</div>
+<!-- the same with left floats stacked beside the sidebar and a block formatting context root -->
+<div class="c">
+<div class="side" style="height: 300px"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div class="g2"></div>
+<div style="overflow: hidden; height: 20px; background: #ccf"></div>
+<p style="margin: 0">More text beside the sidebar after the floats end.</p>
+<div style="clear: both; height: 5px; background: #fcc"></div>
+</div>
+</body>
+</html>

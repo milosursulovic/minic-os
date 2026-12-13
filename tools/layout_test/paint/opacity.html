@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+html { background: white; }
+body { margin: 8px; font: 16px sans-serif; }
+.row { position: relative; height: 110px; margin-bottom: 10px; background: #fe9; }
+.b { width: 60px; height: 60px; }
+.a { position: absolute; width: 60px; height: 60px; }
+</style>
+</head>
+<body>
+<!-- a group: overlapping children composited first, then faded as one; opacity 0 paints nothing -->
+<div class="row"><div style="opacity: 0.5; width: 150px; height: 90px; background: #36e"><div class="b" style="background: #e33"></div><div class="b" style="margin: -30px 0 0 30px; background: #3a3"></div></div><div style="position: absolute; left: 170px; top: 0; opacity: 0; width: 80px; height: 80px; background: #000"></div><div style="position: absolute; left: 270px; top: 10px; opacity: 0.25; width: 80px; height: 80px; background: #000"></div><div style="position: absolute; left: 370px; top: 10px; opacity: 0.8"><div class="b" style="opacity: 0.5; background: #c00"></div></div></div>
+<!-- stacking: painted as z-index 0, after in-flow content and earlier z-index auto layers, before z > 0 -->
+<div class="row"><div class="a" style="left: 30px; top: 30px; background: #e33"></div><div class="b" style="opacity: 0.6; background: #36e"></div><div class="a" style="left: 60px; top: 10px; background: #3a3; z-index: 1"></div><div style="margin: -40px 0 0 120px; width: 80px; height: 80px; background: #ccc"></div><div class="a" style="left: 160px; top: 20px; opacity: 0.7; background: #a0a; z-index: -1"></div><div style="position: absolute; left: 260px; top: 0; opacity: 0.5; width: 100px; height: 100px; background: #fff"><div class="a" style="left: 50px; top: 50px; background: #080; z-index: 100"></div></div><div class="a" style="left: 330px; top: 30px; background: #00c; z-index: 2"></div></div>
+<!-- inline boxes, inline-blocks, floats and flex items with opacity -->
+<div class="row" style="font-size: 0; line-height: 0"><i style="display: inline-block; width: 40px; height: 30px; background: #333"></i><span style="opacity: 0.5"><i style="display: inline-block; width: 40px; height: 30px; background: #c00"></i><i style="display: inline-block; width: 40px; height: 30px; margin-left: -10px; background: #00c"></i></span><i style="display: inline-block; opacity: 0.4; width: 50px; height: 20px; background: #c00"></i><i style="display: inline-block; width: 40px; height: 30px; background: #333"></i><div style="float: right; opacity: 0.3; width: 60px; height: 60px; background: #060"></div><div style="display: flex; opacity: 0.9; width: 200px; background: #ddd"><div style="opacity: 0.5; width: 50px; height: 30px; background: #00f"></div><div style="width: 50px; height: 30px; background: #f00; margin-left: -20px"></div></div></div>
+<!-- inside overflow: hidden, and a group whose child sticks out -->
+<div class="row"><div style="width: 100px; height: 80px; overflow: hidden; background: #eee"><div style="opacity: 0.5; width: 160px; height: 40px; background: #f80"></div></div><div style="position: absolute; left: 150px; top: 10px; opacity: 0.5; width: 40px; height: 40px; background: #08f"><div style="width: 120px; height: 20px; margin-top: 30px; background: #f08"></div></div></div>
+</body>
+</html>

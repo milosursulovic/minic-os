@@ -414,24 +414,80 @@ static bool in_body(const tgrid* g, uint32_t r) {
     return d != K_TABLE_HEADER_GROUP && d != K_TABLE_FOOTER_GROUP;
 }
 
-// Blink's distribution of a table's excess height: to the body rows (all
-// rows when there are none) - first the non-empty ones without a height
-// of their own, in proportion to their heights; else the empty ones
-// without one, equally; else all of them in proportion. The rounding goes
-// to the last row that gets some.
-static void distribute_excess(const tgrid* g, lu* rh, int64_t extra) {
-    bool any_body = false;
-    for (uint32_t r = 0; r < g->nrows; r++) {
-        any_body |= in_body(g, r);
+// A percentage height of its own (a plain percentage, not calc()), or 0.
+static float pct_height_of(const lbox* b) {
+    const css_value* v = &b->st->v[P_HEIGHT];
+    return v->type == CV_LEN && v->num == 0 && v->pct > 0 ? v->pct : 0;
+}
+
+// A row's percentage: its own or its cells', the largest.
+static float row_pct(const tgrid* g, uint32_t r) {
+    float p = pct_height_of(g->rows[r]);
+    for (const lbox* c = g->rows[r]->first; c; c = c->next) {
+        float q = c->rspan == 1 ? pct_height_of(c) : 0;
+        p = q > p ? q : p;
     }
-    for (int pass = 0; pass < 3; pass++) {
-        int64_t total = 0;
-        uint32_t count = 0, last = 0;
-        for (uint32_t r = 0; r < g->nrows; r++) {
-            bool ok = (!any_body || in_body(g, r))
-                      && (pass == 2 || (!row_fixed(g, r) && (pass == 0 ? rh[r] > 0 : rh[r] == 0)));
-            if (ok) {
-                total += rh[r];
+    return p;
+}
+
+// What percentage row r still wants in a section of height sec; *left is
+// the percentage not yet taken by the rows before it (100% at most).
+static int64_t pct_want(const tgrid* g, const lu* rh, uint32_t r, int64_t sec, float* left) {
+    float p = row_pct(g, r);
+    if (p <= 0) {
+        return 0;
+    }
+    p = p < *left ? p : *left;
+    *left -= p;
+    int64_t want = (int64_t) ((double) sec * p / 100.0) - rh[r];
+    return want > 0 ? want : 0;
+}
+
+static bool free_row(const tgrid* g, uint32_t r) {
+    return !row_fixed(g, r) && row_pct(g, r) <= 0;
+}
+
+// Rows [a, z) of one section get `extra`. Percentage rows first: each
+// wants its percentage of the section's new height and gets it, or a
+// share in proportion to what it wants when they want more than there is.
+// The rest goes to the non-empty rows without a height of their own, in
+// proportion to their heights; else to the empty ones without one,
+// equally; else to all of them in proportion. The rounding goes to the
+// last row that gets some.
+static void distribute_rows(const tgrid* g, lu* rh, uint32_t a, uint32_t z, int64_t extra) {
+    int64_t sec = extra + (int64_t) g->vs * (z - a - 1);
+    for (uint32_t r = a; r < z; r++) {
+        sec += rh[r];
+    }
+    int64_t total = 0;
+    uint32_t last = a;
+    float left = 100.0f;
+    for (uint32_t r = a; r < z; r++) {
+        int64_t w = pct_want(g, rh, r, sec, &left);
+        if (w > 0) {
+            total += w;
+            last = r;
+        }
+    }
+    if (total > 0) {
+        int64_t given = 0;
+        left = 100.0f;
+        for (uint32_t r = a; r < z; r++) {
+            int64_t w = pct_want(g, rh, r, sec, &left);
+            if (w > 0) {
+                int64_t d = total <= extra ? w : r == last ? extra - given : extra * w / total;
+                rh[r] += (lu) d;
+                given += d;
+            }
+        }
+        extra -= given;
+    }
+    for (int pass = 0; pass < 3 && extra > 0; pass++) {
+        int64_t sum = 0;
+        uint32_t count = 0;
+        for (uint32_t r = a; r < z; r++) {
+            if (pass == 2 || (free_row(g, r) && (pass == 0 ? rh[r] > 0 : rh[r] == 0))) {
+                sum += rh[r];
                 count++;
                 last = r;
             }
@@ -440,17 +496,62 @@ static void distribute_excess(const tgrid* g, lu* rh, int64_t extra) {
             continue;
         }
         int64_t given = 0;
-        for (uint32_t r = 0; r < g->nrows; r++) {
-            bool ok = (!any_body || in_body(g, r))
-                      && (pass == 2 || (!row_fixed(g, r) && (pass == 0 ? rh[r] > 0 : rh[r] == 0)));
-            if (!ok) {
-                continue;
+        for (uint32_t r = a; r < z; r++) {
+            if (pass == 2 || (free_row(g, r) && (pass == 0 ? rh[r] > 0 : rh[r] == 0))) {
+                int64_t d = r == last ? extra - given : sum > 0 ? extra * rh[r] / sum : extra / count;
+                rh[r] += (lu) d;
+                given += d;
             }
-            int64_t d = r == last ? extra - given : total > 0 ? extra * rh[r] / total : extra / count;
-            rh[r] += (lu) d;
-            given += d;
         }
         return;
+    }
+}
+
+// The rows of r's section (its row group) end before the returned row.
+static uint32_t section_end(const tgrid* g, uint32_t r) {
+    uint32_t z = r + 1;
+    while (z < g->nrows && g->rows[z]->parent == g->rows[r]->parent) {
+        z++;
+    }
+    return z;
+}
+
+static int64_t section_height(const tgrid* g, const lu* rh, uint32_t a, uint32_t z) {
+    int64_t h = (int64_t) g->vs * (z - a - 1);
+    for (uint32_t r = a; r < z; r++) {
+        h += rh[r];
+    }
+    return h;
+}
+
+// Blink's distribution of a table's excess height: to the body sections
+// (every section when there are none) in proportion to their heights
+// (equally when they have none; the rounding to the last), then within
+// each to its rows (distribute_rows).
+static void distribute_excess(const tgrid* g, lu* rh, int64_t extra) {
+    bool any_body = false;
+    for (uint32_t r = 0; r < g->nrows; r++) {
+        any_body |= in_body(g, r);
+    }
+    int64_t total = 0;
+    uint32_t count = 0, last = 0;
+    for (uint32_t a = 0, z; a < g->nrows; a = z) {
+        z = section_end(g, a);
+        if (!any_body || in_body(g, a)) {
+            total += section_height(g, rh, a, z);
+            count++;
+            last = a;
+        }
+    }
+    int64_t given = 0;
+    for (uint32_t a = 0, z; a < g->nrows && count > 0; a = z) {
+        z = section_end(g, a);
+        if (!any_body || in_body(g, a)) {
+            int64_t h = section_height(g, rh, a, z);
+            int64_t d = a == last ? extra - given : total > 0 ? extra * h / total : extra / count;
+            given += d;
+            distribute_rows(g, rh, a, z, d);
+        }
     }
 }
 

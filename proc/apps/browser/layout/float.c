@@ -2,8 +2,21 @@
 // the margin boxes of its floats, in its coordinates - and placing a float
 // in it. Lines and boxes that establish a formatting context ask it for
 // the room between the floats at some height.
+//
+// The floats are in placement order, so their tops never go up (9.5.1
+// rule 5, float_top). Each one is linked to the previous float on its side
+// and to the previous one there with a lower bottom: walking back from the
+// newest, a float ending above the query skips straight to the next one
+// that could still reach it - every float between ends higher. A query
+// then visits the floats beside the band plus a few, however many floats
+// came before (a tall sidebar beside 100k small floats is still found),
+// and `clear` is the running lowest bottom of each side.
 
 #include "lbox.h"
+
+// Floats one query visits per side at most: only a hostile page (thousands
+// of floats beside the same line) reaches it - wrong geometry, never a hang.
+#define FLOAT_VISITS 1024
 
 static const lfloat* float_at(const lctx* l, uint32_t k) {
     return (const lfloat*) (l->floats.p) + k;
@@ -13,15 +26,14 @@ static uint32_t float_count(const lctx* l) {
     return l->floats.len / (uint32_t) sizeof(lfloat);
 }
 
-// Queries look at the latest FLOAT_WINDOW floats only: content flows down,
-// so older floats are almost always above it, and a page of 100k floats
-// can't make every line and placement cost 100k (wrong geometry on such
-// a page, never a hang).
-#define FLOAT_WINDOW 64
-
-static uint32_t window_start(const lctx* l) {
+// The newest float on a side (0 left, 1 right) in this formatting context.
+static uint32_t last_on(const lctx* l, uint8_t right) {
     uint32_t n = float_count(l);
-    return n - l->fbase > FLOAT_WINDOW ? n - FLOAT_WINDOW : l->fbase;
+    if (n <= l->fbase) {
+        return LFLOAT_NONE;
+    }
+    const lfloat* f = float_at(l, n - 1);
+    return f->right == right ? n - 1 : f->other;
 }
 
 void lbfc_enter(lctx* l, lbfc_state* saved) {
@@ -48,24 +60,36 @@ bool lfloats_any(const lctx* l) {
     return float_count(l) > l->fbase;
 }
 
-static bool overlaps(const lfloat* f, lu y, lu h) {
-    if (f->y1 <= f->y0) {
-        return false;
-    }
-    return h > 0 ? f->y0 < y + h && f->y1 > y : f->y0 <= y && f->y1 > y;
-}
-
 void lfloat_band(const lctx* l, lu y, lu h, lu xl, lu xr, lu* left, lu* right) {
     lu a = xl, b = xr;
-    for (uint32_t k = window_start(l), n = float_count(l); k < n; k++) {
-        const lfloat* f = float_at(l, k);
-        if (!overlaps(f, y, h)) {
-            continue;
+    for (uint8_t side = 0; side < 2; side++) {
+        uint32_t k = last_on(l, side);
+        uint32_t visits = FLOAT_VISITS;
+        // The newest ones may start below the band.
+        while (k != LFLOAT_NONE && visits > 0) {
+            const lfloat* f = float_at(l, k);
+            if (h > 0 ? f->y0 < y + h : f->y0 <= y) {
+                break;
+            }
+            k = f->prev;
+            visits--;
         }
-        if (f->right) {
-            b = lmin(b, f->x0);
-        } else {
-            a = lmax(a, f->x1);
+        // From here every float starts above the band's end.
+        while (k != LFLOAT_NONE && visits > 0) {
+            const lfloat* f = float_at(l, k);
+            visits--;
+            if (f->y1 <= y) {
+                k = f->lower;
+                continue;
+            }
+            if (f->y1 > f->y0) {
+                if (side) {
+                    b = lmin(b, f->x0);
+                } else {
+                    a = lmax(a, f->x1);
+                }
+            }
+            k = f->prev;
         }
     }
     *left = a;
@@ -74,23 +98,35 @@ void lfloat_band(const lctx* l, lu y, lu h, lu xl, lu xr, lu* left, lu* right) {
 
 lu lfloat_next_bottom(const lctx* l, lu y) {
     lu best = LU_NONE;
-    for (uint32_t k = window_start(l), n = float_count(l); k < n; k++) {
-        const lfloat* f = float_at(l, k);
-        if (f->y1 > y && f->y1 > f->y0 && (best == LU_NONE || f->y1 < best)) {
-            best = f->y1;
+    for (uint8_t side = 0; side < 2; side++) {
+        uint32_t k = last_on(l, side);
+        for (uint32_t visits = FLOAT_VISITS; k != LFLOAT_NONE && visits > 0; visits--) {
+            const lfloat* f = float_at(l, k);
+            if (f->y1 <= y) {
+                k = f->lower;
+                continue;
+            }
+            if (f->y1 > f->y0 && (best == LU_NONE || f->y1 < best)) {
+                best = f->y1;
+            }
+            k = f->prev;
         }
     }
     return best;
 }
 
 lu lfloat_clear(const lctx* l, uint16_t clear) {
+    uint32_t n = float_count(l);
+    if (n <= l->fbase) {
+        return LU_NONE;
+    }
+    const lfloat* f = float_at(l, n - 1);
     lu best = LU_NONE;
-    for (uint32_t k = window_start(l), n = float_count(l); k < n; k++) {
-        const lfloat* f = float_at(l, k);
-        bool side = clear == K_BOTH || (clear == K_LEFT && !f->right) || (clear == K_RIGHT && f->right);
-        if (side && (best == LU_NONE || f->y1 > best)) {
-            best = f->y1;
-        }
+    if (clear == K_BOTH || clear == K_LEFT) {
+        best = lmax(best, f->max_y1[0]);
+    }
+    if (clear == K_BOTH || clear == K_RIGHT) {
+        best = lmax(best, f->max_y1[1]);
     }
     return best;
 }
@@ -100,7 +136,7 @@ lu lfloat_bottom(const lctx* l) {
 }
 
 void lfloat_place(lctx* l, const lbox* b, lu mw, lu mh, lu y, lu xl, lu xr, lu* ox, lu* oy) {
-    bool right = b->st->v[P_FLOAT].kw == K_RIGHT;
+    uint8_t right = b->st->v[P_FLOAT].kw == K_RIGHT;
     if (l->float_top != INT32_MIN) {
         y = lmax(y, l->float_top);
     }
@@ -125,8 +161,26 @@ void lfloat_place(lctx* l, const lbox* b, lu mw, lu mh, lu y, lu xl, lu xr, lu* 
         }
         y = next;
     }
-    lfloat f = {right ? z - mw : a, y, 0, y + mh, (uint8_t) right};
+    lfloat f = {.x0 = right ? z - mw : a, .y0 = y, .y1 = y + mh, .right = right};
     f.x1 = f.x0 + mw;
+    f.prev = last_on(l, right);
+    f.other = last_on(l, !right);
+    // The previous one on this side with a lower bottom: the chain from
+    // f.prev skips every float ending no lower than the one it starts at.
+    uint32_t j = f.prev;
+    while (j != LFLOAT_NONE && float_at(l, j)->y1 <= f.y1) {
+        j = float_at(l, j)->lower;
+    }
+    f.lower = j;
+    uint32_t n = float_count(l);
+    if (n > l->fbase) {
+        f.max_y1[0] = float_at(l, n - 1)->max_y1[0];
+        f.max_y1[1] = float_at(l, n - 1)->max_y1[1];
+    } else {
+        f.max_y1[0] = LU_NONE;
+        f.max_y1[1] = LU_NONE;
+    }
+    f.max_y1[right] = lmax(f.max_y1[right], f.y1);
     if (!hbuf_push(&l->floats, &f, sizeof f)) {
         l->oom = true;
     }

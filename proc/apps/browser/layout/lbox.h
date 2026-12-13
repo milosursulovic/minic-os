@@ -47,6 +47,7 @@ enum {
 #define LBF_FLOAT_INSIDE 65536   // LBF_INLINE_CHILDREN: floats among its inline content
 #define LBF_FLEX 131072          // display: flex / inline-flex: its children are flex items
 #define LBF_ZITEM 262144         // a flex item with an integer z-index: a stacking context, not positioned
+#define LBF_OPACITY 524288       // opacity below 1: a stacking context painted as a group, z-index 0 unless positioned
 
 typedef struct {
     lu pos;  // the largest positive margin
@@ -180,6 +181,10 @@ lu lwidth_value(lctx* l, lbox* b, int p, lu cb_w);
 lu lclamp_width(lctx* l, lbox* b, lu w, lu cb_w);   // min-/max-width applied to a border-box width
 lu lheight_limit(const lbox* b, int p, lu cb_h);    // P_MIN_HEIGHT / P_MAX_HEIGHT as a border-box height, or LU_NONE
 void lreplaced_box(lctx* l, lbox* b, lu cb_w, lu cb_h, lu* w, lu* h);  // a replaced box's border-box size
+// A replaced box's border-box size along one axis for border-box size s
+// along the other (from_width: s is the width), through its aspect ratio,
+// unclamped; LU_NONE when it has none.
+lu lreplaced_transfer(const lbox* b, lu s, bool from_width);
 bool lmay_relayout(lctx* l);                        // takes one from the re-layout budget
 
 // flex.c: b's items in its content box cw wide (cb_h: b's containing
@@ -217,8 +222,15 @@ void lrelative_offset(const lbox* b, lu cbw, lu cbh, lu* dx, lu* dy);
 // float.c - the exclusion space of the current block formatting context.
 typedef struct {
     lu x0, y0, x1, y1;  // the margin box
+    // The index (float.c): the previous float on the same side, the
+    // previous one there whose bottom is lower, the last one on the other
+    // side (LFLOAT_NONE: none in this formatting context), and the lowest
+    // bottom on each side so far.
+    uint32_t prev, lower, other;
+    lu max_y1[2];
     uint8_t right;
 } lfloat;
+#define LFLOAT_NONE UINT32_MAX
 typedef struct {
     uint32_t fbase, count;
     lu float_top, cur_x, cur_y;

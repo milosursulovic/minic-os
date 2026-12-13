@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body { margin: 8px; font: 16px sans-serif; }
+.f { display: flex; margin: 4px 0; border: 1px solid #888; }
+.col { flex-direction: column; }
+i { display: block; background: #9cf; font-style: normal; }
+</style>
+</head>
+<body>
+<!-- replaced items: stretched, flexed, in rows and columns -->
+<div class="f" style="height: 100px"><img src="img/alpha.png"><img src="img/s420.jpg"></div>
+<div class="f" style="width: 300px; align-items: flex-start"><img style="flex: 1" src="img/alpha.png"></div>
+<div class="f" style="width: 300px; align-items: flex-start"><img style="flex: 1; min-width: 0" src="img/s420.jpg"><img style="flex: 2; min-width: 0" src="img/alpha.png"></div>
+<div class="f col" style="height: 200px; align-items: flex-start"><img style="flex: 1" src="img/alpha.png"></div>
+<div class="f col" style="width: 200px"><img src="img/alpha.png"><img src="img/tall.png"></div>
+<div class="f col" style="width: 200px; height: 90px"><img style="flex: 1; min-height: 0" src="img/alpha.png"><img style="flex: 1; min-height: 0" src="img/s420.jpg"></div>
+<div class="f" style="width: 100px"><img src="img/alpha.png" style="width: 100%"><img src="img/s420.jpg"></div>
+<div class="f" style="height: 60px; width: 400px"><img src="img/alpha.png" style="align-self: center"><img src="img/tall.png" style="flex: 1"></div>
+<div class="f" style="width: 400px"><img src="img/alpha.png" style="height: 40px"><img src="img/s420.jpg" style="flex-basis: 100px"></div>
+
+<!-- flex-basis in intrinsic sizes -->
+<div style="float: left; clear: left"><div class="f"><i style="flex-basis: 200px">a</i><i>b</i></div></div>
+<div style="float: left; clear: left"><div class="f"><i style="flex-basis: 10px">long words here</i><i>b</i></div></div>
+<div style="float: left; clear: left"><div class="f"><i style="flex: 0 0 150px">a</i><i style="flex: 1 0 20px">b</i></div></div>
+<div style="float: left; clear: left"><div class="f"><i style="flex-basis: 200px; max-width: 50px">a</i><i style="width: 80px">b</i></div></div>
+<div style="float: left; clear: left"><div class="f" style="flex-wrap: wrap"><i style="flex-basis: 120px">a</i><i style="flex-basis: 60px">bbbbbbbbb ccc</i></div></div>
+<div style="float: left; clear: left"><div class="f col"><i style="flex-basis: 100px">a</i><i style="flex-basis: 20px">b b</i></div></div>
+<div style="float: left; clear: left"><div class="f"><i style="flex-basis: 50%">a</i><i>b</i></div></div>
+<div style="float: left; clear: left; width: 0"><div class="f"><i style="flex-basis: 200px">aa bb</i><i>cc</i></div></div>
+<div style="clear: both"></div>
+
+<!-- column wrap with an indefinite height -->
+<div class="f col" style="flex-wrap: wrap; width: 300px; min-height: 100px"><i style="height: 60px">a</i><i style="height: 60px">b</i><i style="height: 60px">c</i></div>
+<div class="f col" style="flex-wrap: wrap; width: 300px; max-height: 100px"><i style="height: 60px">a</i><i style="height: 60px">b</i><i style="height: 60px">c</i></div>
+<div style="height: auto"><div class="f col" style="flex-wrap: wrap; width: 300px; height: 50%"><i style="height: 60px">a</i><i style="height: 60px">b</i></div></div>
+<div class="f col" style="flex-wrap: wrap; width: 300px; max-height: 100px; min-height: 150px"><i style="height: 60px">a</i><i style="height: 60px">b</i><i style="height: 60px">c</i></div>
+<div class="f col" style="flex-wrap: wrap; width: 300px; height: auto; max-height: 130px; box-sizing: border-box; padding: 10px"><i style="height: 60px">a</i><i style="height: 60px">b</i><i style="height: 60px">c</i></div>
+</body>
+</html>

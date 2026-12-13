@@ -533,6 +533,11 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         flags |= LBF_FLOAT | LBF_BFC;
         flags &= ~(uint32_t) LBF_INLINE_LEVEL;
     }
+    // Opacity below 1: a stacking context painted as one group, as if
+    // positioned with z-index 0 (CSS Color 4; table parts ignore it here).
+    if (kind != LB_BR && !is_table_kind(kind) && st->v[P_OPACITY].num < 1.0f) {
+        flags |= LBF_OPACITY | LBF_STACK;
+    }
     lbox* b = lbox_new(l, kind, n, st);
     if (b == NULL) {
         return;

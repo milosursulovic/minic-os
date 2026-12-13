@@ -453,6 +453,21 @@ void lreplaced_box(lctx* l, lbox* b, lu cb_w, lu cb_h, lu* w, lu* h) {
     replaced_box(l, b, cb_w, cb_h, w, h);
 }
 
+lu lreplaced_transfer(const lbox* b, lu s, bool from_width) {
+    lu rw, rh;
+    if (b->img) {
+        rw = (lu) b->img->w * LU_ONE;
+        rh = (lu) b->img->h * LU_ONE;
+    } else if (!attr_ratio(b, &rw, &rh)) {
+        return LU_NONE;
+    }
+    if (rw <= 0 || rh <= 0) {
+        return LU_NONE;
+    }
+    lu hbp = horizontal_bp(b), vbp = vertical_bp(b);
+    return from_width ? ratio_mul(lmax(s - hbp, 0), rh, rw) + vbp : ratio_mul(lmax(s - vbp, 0), rw, rh) + hbp;
+}
+
 static bool avoids_floats(const lbox* c) {
     return (c->flags & LBF_BFC) || c->kind == LB_TABLE || c->kind == LB_REPLACED;
 }

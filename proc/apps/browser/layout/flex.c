@@ -23,6 +23,7 @@ typedef struct {
     lu viol;                         // resolving: clamped minus unclamped size
     uint16_t align;                  // align-self, resolved
     bool frozen, stretch;
+    bool ratio_w;                    // a column's replaced item: its auto width follows its height
     bool am_s, am_e, ac_s, ac_e;     // auto margins, main / cross axis (start: left or top)
 } fitem;
 
@@ -114,8 +115,10 @@ static void layout_at_width(lctx* l, lbox* c, lu w, lu cw, lu cb_h) {
         lu rw, rh;
         lreplaced_box(l, c, cw, cb_h, &rw, &rh);
         ledges(c, cw, NULL, NULL);
+        // An auto height follows the used width through the aspect ratio.
+        lu t = lspec_height(c, cb_h) == LU_NONE ? lreplaced_transfer(c, w, true) : LU_NONE;
         c->w = w;
-        c->h = rh;
+        c->h = t != LU_NONE ? lclamp_height(c, t, cb_h) : rh;
         c->base_first = c->base_last = LU_NONE;
         return;
     }
@@ -202,6 +205,25 @@ static void setup_item(lctx* l, lbox* b, uint32_t base, uint32_t k, lu cw, lu de
             lreplaced_box(l, c, cw, def_h, &rw, &rh);
             ledges(c, cw, NULL, NULL);
             content = cmin = rw - mbp;
+            if (wv != LU_NONE) {
+                // The content size suggestion is its natural width (or the
+                // one its height gives), not the specified one.
+                lu hv = lspec_height(c, def_h);
+                lu t = hv != LU_NONE ? lreplaced_transfer(c, lclamp_height(c, hv, def_h), false) : LU_NONE;
+                if (t != LU_NONE) {
+                    cmin = t - mbp;
+                } else if (c->img) {
+                    cmin = (lu) c->img->w * LU_ONE;
+                }
+            }
+            // Stretched to a definite cross size, an auto width follows it.
+            if (wv == LU_NONE && single && def_h >= 0 && align == K_STRETCH && !amt && !amb
+                && lspec_height(c, def_h) == LU_NONE) {
+                lu t = lreplaced_transfer(c, lclamp_height(c, def_h - c->m[0] - c->m[2], def_h), false);
+                if (t != LU_NONE) {
+                    content = t - mbp;
+                }
+            }
         } else {
             content = c->max_w - mbp;
             cmin = (c->kind == LB_BLOCK ? c->cmin_w : c->min_w) - mbp;
@@ -228,7 +250,7 @@ static void setup_item(lctx* l, lbox* b, uint32_t base, uint32_t k, lu cw, lu de
             lu rw, rh;
             lreplaced_box(l, c, cw, def_h, &rw, &rh);
             ledges(c, cw, NULL, NULL);
-            w = rw;
+            w = stretch && single ? lclamp_width(l, c, cw - c->m[1] - c->m[3], cw) : rw;
         } else if (stretch && single) {
             w = lclamp_width(l, c, cw - c->m[1] - c->m[3], cw);
         } else if (wv != LU_NONE) {
@@ -266,6 +288,8 @@ static void setup_item(lctx* l, lbox* b, uint32_t base, uint32_t k, lu cw, lu de
     it->shrink = anon ? 1.0f : c->st->v[P_FLEX_SHRINK].num;
     it->align = align;
     it->stretch = stretch;
+    it->ratio_w = !row && c->kind == LB_REPLACED && !anon && lwidth_value(l, c, P_WIDTH, cw) == LU_NONE
+                  && !(align == K_STRETCH && !aml && !amr);
     it->am_s = row ? aml : amt;
     it->am_e = row ? amr : amb;
     it->ac_s = row ? amt : aml;
@@ -478,8 +502,9 @@ lu lflex_layout(lctx* l, lbox* b, lu cw, lu cb_h) {
     // Lines (section 9.3).
     lu main_limit = row ? cw : def_h;
     if (!row && def_h < 0) {
-        lu mx = lheight_limit(b, P_MAX_HEIGHT, cb_h);
-        main_limit = mx == LU_NONE ? LU_BIG : lmax(mx - vbp, 0);
+        // An indefinite height breaks at max-height (min-height winning).
+        lu lim = lclamp_height(b, LU_BIG, cb_h);
+        main_limit = lim >= LU_BIG ? LU_BIG : lmax(lim - vbp, 0);
     }
     uint32_t lbase = l->flex.len, nl = 0;
     int64_t widest = 0;  // the longest line's hypothetical main size
@@ -524,6 +549,10 @@ lu lflex_layout(lctx* l, lbox* b, lu cw, lu cb_h) {
             layout_at_width(l, c, used, cw, def_h);
         } else {
             set_height(l, c, used, cw, def_h);
+            lu t = f->ratio_w ? lreplaced_transfer(c, used, false) : LU_NONE;
+            if (t != LU_NONE) {
+                c->w = lclamp_width(l, c, t, cw);
+            }
         }
         f = &items_of(l, base)[k];
         f->cross = row ? c->h : c->w;
@@ -577,9 +606,12 @@ lu lflex_layout(lctx* l, lbox* b, lu cw, lu cb_h) {
         lu free = free64 > LU_BIG ? LU_BIG : free64 < -LU_BIG ? -LU_BIG : (lu) free64;
         uint16_t ac = lkw(b, P_ALIGN_CONTENT);
         if ((ac == K_NORMAL || ac == K_STRETCH || ac == 0) && free > 0) {
-            lu each = free / (lu) nl;
+            // Each line's share ends where the running total rounds to.
+            int64_t prev = 0;
             for (uint32_t i = 0; i < nl; i++) {
-                lines_of(l, lbase)[i].cross += each;
+                int64_t upto = ((int64_t) free * (i + 1) * 2 + nl) / (2 * (int64_t) nl);
+                lines_of(l, lbase)[i].cross += (lu) (upto - prev);
+                prev = upto;
             }
         } else {
             uint16_t kw = flex_relative(ac, false, !row);
@@ -744,6 +776,55 @@ lu lflex_layout(lctx* l, lbox* b, lu cw, lu cb_h) {
     return row ? cross_size : main_size;
 }
 
+// A row item's outer min-/max-content contributions (Flexbox 9.9.3, as
+// Blink sums them): a definite flex base size caps them when it can't
+// grow and floors them when it can't shrink, then its min and max width
+// (an automatic minimum: the content size suggestion) clamp them.
+static void clamp_contribution(lctx* l, lbox* c, lu* cmn, lu* cmx) {
+    const css_value* fb = &c->st->v[P_FLEX_BASIS];
+    lu hbp = lhbp(c);
+    lu base = LU_NONE;
+    if (fb->type == CV_KW) {
+        if (fb->kw == K_AUTO) {
+            base = lwidth_value(l, c, P_WIDTH, -1);
+        }
+    } else if (fb->type == CV_LEN && fb->pct == 0) {
+        base = llen(fb, c->st, -1, NULL) + (c->st->v[P_BOX_SIZING].kw == K_BORDER_BOX ? 0 : hbp);
+    }
+    if (base == LU_NONE) {
+        return;
+    }
+    lu m = *cmx - c->max_w;  // its margins
+    base = lmax(base, hbp) + m;
+    if (c->st->v[P_FLEX_GROW].num == 0.0f) {
+        *cmx = lmin(*cmx, base);
+        *cmn = lmin(*cmn, base);
+    }
+    if (c->st->v[P_FLEX_SHRINK].num == 0.0f) {
+        *cmx = lmax(*cmx, base);
+        *cmn = lmax(*cmn, base);
+    }
+    lu wv = lwidth_value(l, c, P_WIDTH, -1);
+    lu mx = lwidth_value(l, c, P_MAX_WIDTH, -1);
+    lu hi = mx == LU_NONE ? LU_BIG : mx;
+    lu lo;
+    const css_value* mv = &c->st->v[P_MIN_WIDTH];
+    if (!(mv->type == CV_KW && mv->kw == K_AUTO)) {
+        lu mn = lwidth_value(l, c, P_MIN_WIDTH, -1);
+        lo = mn == LU_NONE ? 0 : mn;
+        hi = lmax(hi, lo);  // min-width wins
+    } else if (c->flags & LBF_CLIP) {
+        lo = 0;
+    } else {
+        lo = c->kind == LB_BLOCK ? c->cmin_w : c->min_w;
+        lo = lmin(wv != LU_NONE ? lmin(lo, wv) : lo, hi);
+    }
+    lo += m;
+    hi = hi >= LU_BIG ? LU_BIG : hi + m;
+    *cmx = lmax(lmin(*cmx, hi), lo);
+    *cmn = lmax(lmin(*cmn, hi), lo);
+}
+
 void lflex_intrinsic(lctx* l, lbox* b, lu* min, lu* max) {
     bool row = !column(b);
     uint16_t wk = lkw(b, P_FLEX_WRAP);
@@ -757,6 +838,9 @@ void lflex_intrinsic(lctx* l, lbox* b, lu* min, lu* max) {
         }
         lu cmn, cmx;
         lcontribution(l, c, &cmn, &cmx);
+        if (row && !(c->flags & LBF_ANON)) {
+            clamp_contribution(l, c, &cmn, &cmx);
+        }
         if (row) {
             mx += cmx + (n > 0 ? gap : 0);
             mn = single ? mn + cmn + (n > 0 ? gap : 0) : (cmn > mn ? cmn : mn);

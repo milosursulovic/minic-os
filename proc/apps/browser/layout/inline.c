@@ -290,13 +290,24 @@ typedef struct {
     bool intrinsic;
     // Layout with floats: the block, where its border box is in the
     // formatting context, the line's top there and the content box's
-    // edges; lleft: the line's left edge (floats placed on it move it).
+    // edges; lleft: the line's left edge (floats placed on it move it);
+    // band_h: how far down the line's room is taken (its strut, or its
+    // height once laid out - see linline_layout).
     lbox* blk;
-    lu bx, by, line_top, strut, xl, xr, lleft;
+    lu bx, by, line_top, strut, band_h, xl, xr, lleft;
     bool deferred;  // a float on this line went below it: so do later ones
 } breaker;
 
 static lfrag* new_frag(lctx* l, lbox* block, lbox* box, uint8_t edges);
+
+// Floats between start and end that went below the line get another try.
+static void retry_floats(breaker* bk, lpos start, lpos end) {
+    for (uint32_t k = start.i; k < end.i && k < bk->n; k++) {
+        if (bk->it[k].kind == IT_FLOAT && bk->it[k].state == 2) {
+            bk->it[k].state = 0;
+        }
+    }
+}
 
 // Places the float of item w no higher than y and gives it a fragment.
 static void place_float(breaker* bk, litem* w, lu y) {
@@ -367,7 +378,7 @@ static lline break_line(breaker* bk, lpos start, bool first) {
                 if (!bk->deferred && (w->edge <= room || !content)) {
                     place_float(bk, w, bk->line_top);
                     lu a, z;
-                    lfloat_band(bk->l, bk->line_top, bk->strut, bk->xl, bk->xr, &a, &z);
+                    lfloat_band(bk->l, bk->line_top, bk->band_h, bk->xl, bk->xr, &a, &z);
                     bk->avail = z - a;
                     bk->lleft = a;
                 } else {
@@ -1055,7 +1066,7 @@ lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
                   .indent = text_indent(b, width)};
     bk.it = items_at(l, ibase);
     for (uint32_t k = 0; k < bk.n; k++) {
-        if ((bk.it[k].box->flags & LBF_POSITIONED) && bk.it[k].kind != IT_CLOSE) {
+        if ((bk.it[k].box->flags & (LBF_POSITIONED | LBF_OPACITY)) && bk.it[k].kind != IT_CLOSE) {
             b->flags |= LBF_POS_INSIDE;  // painted apart: paint_lines has to look
         }
         if (bk.it[k].kind == IT_FLOAT) {
@@ -1067,7 +1078,7 @@ lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
     lu ra, rd;
     box_metrics(&rf, b->st, &ra, &rd);
     if (l->open == NULL) {
-        l->open = lctx_alloc(l, sizeof(lopen) * MAX_OPEN);
+        l->open = lctx_alloc(l, sizeof(lopen) * MAX_OPEN * 2);  // + a copy to undo a line
         if (l->open == NULL) {
             return 0;
         }
@@ -1088,9 +1099,13 @@ lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
     bool first = true;
     while (p.i < bk.n && !l->oom) {
         // The line's room: beside the floats at its top, down past them
-        // when its content doesn't fit there.
+        // when its content doesn't fit there. A line taller than its strut
+        // that reaches a narrower room lower down is laid out again in that
+        // room, at the same top (Blink's next layout opportunity).
         lline ln;
         lu line_left = left;
+        lu h, baseline;
+        bk.band_h = bk.strut;
         for (uint32_t tries = 0;; tries++) {
             bk.line_top = by + top_edge + y;
             bk.avail = width;
@@ -1098,7 +1113,7 @@ lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
             bk.deferred = false;
             if (floats) {
                 lu a, z;
-                lfloat_band(l, bk.line_top, bk.strut, bk.xl, bk.xr, &a, &z);
+                lfloat_band(l, bk.line_top, bk.band_h, bk.xl, bk.xr, &a, &z);
                 bk.avail = lmax(z - a, 0);
                 bk.lleft = a;
             }
@@ -1107,25 +1122,46 @@ lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
                 ln.end = (lpos){p.i + 1, 0};  // never stall
             }
             line_left = bk.lleft - bx;
-            if (!floats || bk.avail >= width || tries >= 64
-                || lu_from_hu_ceil(ln.width) + (first ? bk.indent : 0) <= bk.avail) {
-                break;
+            bool fits = !floats || bk.avail >= width || tries >= 64
+                        || lu_from_hu_ceil(ln.width) + (first ? bk.indent : 0) <= bk.avail;
+            lu next = fits ? LU_NONE : lfloat_next_bottom(l, bk.line_top);
+            if (next != LU_NONE && next > bk.line_top) {
+                retry_floats(&bk, p, ln.end);
+                y = next - by - top_edge;
+                bk.band_h = bk.strut;
+                continue;
             }
-            lu next = lfloat_next_bottom(l, bk.line_top);
-            if (next == LU_NONE || next <= bk.line_top) {
-                break;
-            }
-            for (uint32_t k = p.i; k < ln.end.i && k < bk.n; k++) {
-                if (bk.it[k].kind == IT_FLOAT && bk.it[k].state == 2) {
-                    bk.it[k].state = 0;  // tried again on the next line
+            lfrag* frags0 = b->frags;
+            lfrag* last0 = b->frags_last;
+            uint32_t nopen0 = nopen;
+            if (floats) {
+                for (uint32_t k = 0; k < nopen; k++) {
+                    open[MAX_OPEN + k] = open[k];
                 }
             }
-            y = next - by - top_edge;
+            h = emit_line(l, b, &bk, &ln, open, &nopen, &rf, ra, rd, top_edge + y, line_left, bk.avail, first,
+                          ln.end.i >= bk.n, &baseline);
+            if (!floats || tries >= 64 || h <= bk.band_h || l->oom) {
+                break;
+            }
+            lu a, z;
+            lfloat_band(l, bk.line_top, h, bk.xl, bk.xr, &a, &z);
+            if (a <= bk.lleft && z >= bk.lleft + bk.avail) {
+                break;
+            }
+            // Undo the line (floats placed on it stay where they are).
+            b->frags = frags0;
+            b->frags_last = last0;
+            if (last0) {
+                last0->next = NULL;
+            }
+            nopen = nopen0;
+            for (uint32_t k = 0; k < nopen; k++) {
+                open[k] = open[MAX_OPEN + k];
+            }
+            retry_floats(&bk, p, ln.end);
+            bk.band_h = h;
         }
-        bool last = ln.end.i >= bk.n;
-        lu baseline;
-        lu h = emit_line(l, b, &bk, &ln, open, &nopen, &rf, ra, rd, top_edge + y, line_left, bk.avail, first, last,
-                         &baseline);
         // Floats that didn't fit on the line go below it.
         if (bk.deferred) {
             for (uint32_t k = p.i; k < ln.end.i && k < bk.n; k++) {

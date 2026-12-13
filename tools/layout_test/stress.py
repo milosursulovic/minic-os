@@ -45,6 +45,8 @@ CASES = [
     ("pre with 100k lines", page("", "<pre>" + "line\n" * 100000 + "</pre>"), 30),
     ("10k cells in one row", page("td { border: 1px solid }", "<table><tr>" + "<td>c</td>" * 10000 + "</tr></table>"), 30),
     ("20k rows", page("", "<table>" + "<tr><td>a</td><td>b</td></tr>" * 20000 + "</table>"), 30),
+    ("20k percentage rows in a tall table, in 2k sections",
+     page("", "<table style='height: 2000000px'>" + ("<tbody>" + "<tr style='height: 3%'><td>a</td><td style='height: 7%'>b</td></tr><tr><td>c</td></tr>" * 5 + "</tbody>") * 2000 + "</table>"), 30),
     ("colspan 1000 x rowspan 65534",
      page("", "<table><tr><td colspan=1000 rowspan=65534>x</td><td>y</td></tr>" + "<tr><td>z</td></tr>" * 100
           + "</table>"), 20),
@@ -113,6 +115,17 @@ CASES = [
      page("i { float: left; display: block; width: 300px; height: 100000px } "
           "b { display: block; overflow: hidden; height: 1px } u { float: right; display: block; width: 2px; height: 3px }",
           "<i></i>" + "<b></b><u></u>" * 100000), 30),
+    ("a sidebar float beside 100k small floats, then text",
+     page("i { float: left; display: block; width: 300px; height: 100000px } u { float: right; display: block; width: 7px; height: 3px }",
+          "<i></i>" + "<u></u>" * 100000 + "<p>" + "beside the sidebar " * 1000 + "</p>"), 30),
+    ("100k empty floats beside one line, growing and shrinking",
+     page("u { float: left; display: block; width: 0 }",
+          "".join("<u style='height:%dpx'></u>" % (k if k < 50000 else 100000 - k) for k in range(100000))
+          + "<p>" + "beside them " * 1000 + "</p>"), 30),
+    ("100k boxes with opacity",
+     page("div { opacity: 0.5; width: 5px; height: 3px; background: red }", "<div></div>" * 100000), 30),
+    ("deep 100k nested opacity groups",
+     page("div { opacity: 0.9; padding-left: 1px; background: rgba(0,0,255,.1) }", "<div>" * 100000 + "x"), 30),
     ("100k flex items in one line",
      page("div { display: flex } i { display: block; flex: 1 1 %dpx; min-width: 0; height: 3px }" % 5,
           "<div>" + "<i>x</i>" * 100000 + "</div>"), 30),
