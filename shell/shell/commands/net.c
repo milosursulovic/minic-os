@@ -3,7 +3,7 @@
 #include "../../../kernel/drivers/keyboard/keyboard.h"
 #include "../../../kernel/lib/strings.h"
 #include "../../../kernel/isr/isr.h"
-#include "../../../kernel/net/e1000/e1000.h"
+#include "../../../kernel/net/netdev/netdev.h"
 #include "../../../kernel/net/arp/arp.h"
 #include "../../../kernel/net/ip/ip.h"
 #include "../../../kernel/net/icmp/icmp.h"
@@ -299,21 +299,21 @@ void cmd_ipconfig(void) {
     serial_print("  DNS: ");
     print_ip(g_dns_server_ip);
 
-    bool ok = e1000_init();
+    bool ok = netdev_eth_init();
     if (!ok) {
-        vga_print("  MAC: (e1000 not found)");
-        serial_print("  MAC: (e1000 not found)");
+        vga_print("  MAC: (no wired NIC found)");
+        serial_print("  MAC: (no wired NIC found)");
         return;
     }
     uint8_t mac[6];
-    e1000_get_mac(&mac[0]);
+    netdev_eth_get_mac(&mac[0]);
     vga_print("  MAC: ");
     serial_print("  MAC: ");
     print_mac(&mac[0]);
     vga_print("  LINK: ");
     serial_print("  LINK: ");
-    vga_print(e1000_link_up() ? "UP" : "DOWN");
-    serial_print(e1000_link_up() ? "UP" : "DOWN");
+    vga_print(netdev_eth_link_up() ? "UP" : "DOWN");
+    serial_print(netdev_eth_link_up() ? "UP" : "DOWN");
 }
 
 // Faza I point 10, networking-completion arc item 3: real IPv6. Link-local

@@ -19,7 +19,6 @@
 #include "../ip/ip.h"
 #include "../arp/arp.h"
 #include "../netdev/netdev.h"
-#include "../e1000/e1000.h"
 #include "../core/net_core.h"
 #include "../../isr/isr.h"
 #include "../../sched/task.h"
@@ -321,12 +320,12 @@ bool dhcp_client(void) {
     // A wired link comes up a few seconds after the NIC is set up (auto-
     // negotiation; VirtualBox delays it ~5 s): wait up to 10 s for it, or
     // every DISCOVER below goes nowhere.
-    if (e1000_present()) {
+    if (netdev_eth_present()) {
         uint64_t start = g_tick_count;
-        while (!e1000_link_up() && g_tick_count - start < DHCP_LINK_WAIT_TICKS) {
+        while (!netdev_eth_link_up() && g_tick_count - start < DHCP_LINK_WAIT_TICKS) {
             yield();
         }
-        if (!e1000_link_up()) {
+        if (!netdev_eth_link_up()) {
             serial_print("DHCP: link down\n");
         }
     }

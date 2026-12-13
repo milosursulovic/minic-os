@@ -37,6 +37,16 @@ uint16_t netdev_try_receive(uint8_t* buf, uint16_t max_len);
 // fallback rule as netdev_send/receive: e1000's real MAC otherwise.
 void netdev_get_mac(uint8_t* mac_out);
 
+// The wired NIC: the first e1000 (kernel/net/e1000) or else the first
+// PCnet (kernel/net/pcnet) a PCI scan finds, brought up by the first call
+// (later ones just return true). netdev_send/receive use it whenever WiFi
+// isn't connected.
+bool netdev_eth_init(void);
+bool netdev_eth_present(void);
+bool netdev_eth_link_up(void);
+void netdev_eth_get_mac(uint8_t* mac_out);
+const char* netdev_eth_name(void);  // "e1000", "pcnet" or "none"
+
 // Frames and bytes through netdev_send/netdev_receive since boot, either
 // link (syscall 148, System Monitor's network graph).
 typedef struct {

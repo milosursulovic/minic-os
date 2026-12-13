@@ -4,7 +4,8 @@
 #include "../../../kernel/lib/strings.h"
 #include "../../../kernel/drivers/pci/pci.h"
 #include "../../../kernel/drivers/device_manager/device_manager.h"
-#include "../../../kernel/net/e1000/e1000.h"
+#include "../../../kernel/net/netdev/netdev.h"
+#include "../../../kernel/net/pcnet/pcnet.h"
 #include "../../../kernel/drivers/usb/usb_hid.h"
 #include "../../../kernel/net/rtw89/rtw89.h"
 
@@ -111,21 +112,28 @@ void cmd_devices(void) {
 }
 
 void cmd_nic(void) {
-    bool ok = e1000_init();
+    bool ok = netdev_eth_init();
     if (!ok) {
-        vga_print("e1000 init failed - device not found at 0:3.0");
-        serial_print("e1000 init failed - device not found at 0:3.0");
+        vga_print("nic: no e1000 or PCnet found");
+        serial_print("nic: no e1000 or PCnet found");
         return;
     }
     uint8_t mac[6];
-    e1000_get_mac(&mac[0]);
-    vga_print("e1000 mac=");
-    serial_print("e1000 mac=");
+    netdev_eth_get_mac(&mac[0]);
+    vga_print(netdev_eth_name());
+    serial_print(netdev_eth_name());
+    vga_print(" mac=");
+    serial_print(" mac=");
     print_mac(&mac[0]);
-    bool link_up = e1000_link_up();
+    bool link_up = netdev_eth_link_up();
     vga_print(" link_up=0x");
     serial_print(" link_up=0x");
     print_hex((uint64_t) link_up);
+    if (pcnet_present()) {
+        vga_print(" csr0=0x");
+        serial_print(" csr0=0x");
+        print_hex(pcnet_csr0());
+    }
 }
 
 // Real, hand-checkable window into kernel/drivers/usb/usb_hid.c's own

@@ -79,13 +79,10 @@ bool netdev_send(const uint8_t* frame, uint32_t len) {
 void netdev_get_mac(uint8_t* mac) {
     memcpy(mac, OUR_MAC, 6);
 }
-void e1000_get_mac(uint8_t* mac) {
+void netdev_eth_get_mac(uint8_t* mac) {
     memcpy(mac, OUR_MAC, 6);
 }
-bool e1000_init(void) {
-    return true;
-}
-bool e1000_init_rings(void) {
+bool netdev_eth_init(void) {
     return true;
 }
 void yield(void) {

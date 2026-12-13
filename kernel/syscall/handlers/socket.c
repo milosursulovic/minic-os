@@ -5,7 +5,7 @@
 #include "../../../proc/ipc/socket/socket.h"
 #include "../../net/ip/ip.h"
 #include "../../net/netdev/netdev.h"
-#include "../../net/e1000/e1000.h"
+#include "../../net/netdev/netdev.h"
 #include "../../net/rtw89/wifi_manager.h"
 #include "../../../proc/process.h"
 #include "../../net/core/net_core.h"
@@ -156,8 +156,8 @@ bool syscall_socket(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
             return true;
         }
         bool wifi = g_wifi_state == WIFI_STATE_CONNECTED;
-        out->link = wifi ? NET_LINK_WIFI : (e1000_present() ? NET_LINK_ETHERNET : NET_LINK_NONE);
-        out->link_up = wifi || e1000_link_up();
+        out->link = wifi ? NET_LINK_WIFI : (netdev_eth_present() ? NET_LINK_ETHERNET : NET_LINK_NONE);
+        out->link_up = wifi || netdev_eth_link_up();
         for (int i = 0; i < 6; i++) {
             out->mac[i] = 0;
         }

@@ -2,7 +2,7 @@
 
 #include "ipv6.h"
 #include "../ip/ip.h"
-#include "../e1000/e1000.h"
+#include "../netdev/netdev.h"
 
 uint8_t g_my_ipv6_link_local[16];
 uint8_t g_my_ipv6_global[16];
@@ -41,7 +41,7 @@ void ipv6_init_link_local(void) {
         return;
     }
     uint8_t mac[6];
-    e1000_get_mac(&mac[0]);
+    netdev_eth_get_mac(&mac[0]);
     uint8_t eui64[8];
     mac_to_eui64(&mac[0], &eui64[0]);
 
@@ -66,7 +66,7 @@ void ipv6_init_link_local(void) {
 void ipv6_build_slaac_address(uint8_t* prefix, uint8_t prefix_len, uint8_t* out) {
     (void) prefix_len;  // this kernel only ever forms /64 SLAAC addresses - the only prefix length RFC 4862 SLAAC actually supports
     uint8_t mac[6];
-    e1000_get_mac(&mac[0]);
+    netdev_eth_get_mac(&mac[0]);
     uint8_t eui64[8];
     mac_to_eui64(&mac[0], &eui64[0]);
     int i = 0;
