@@ -1,6 +1,8 @@
-// Driver for the Intel e1000 (82540EM) gigabit NIC at PCI 0:3.0. Unlike
-// every earlier driver, its registers are memory-mapped (MMIO), not port
-// I/O: BAR0 gives a physical address that must be map_page()'d before use.
+// Driver for the Intel 8254x (e1000) gigabit NICs: 82540EM, 82545EM and
+// 82543GC - the three QEMU and VirtualBox emulate (and real boards had).
+// Unlike every earlier driver, its registers are memory-mapped (MMIO),
+// not port I/O: BAR0 gives a physical address that must be map_page()'d
+// before use.
 
 #include "e1000.h"
 #include "../../drivers/pci/pci.h"
@@ -8,11 +10,26 @@
 #include "../../mm/paging/paging.h"
 #include "../../mm/frames/frames.h"
 
-static const uint8_t E1000_BUS = 0;
-static const uint8_t E1000_DEVICE = 3;
-static const uint8_t E1000_FUNCTION = 0;
+// Where the card is: found by a PCI scan (QEMU and VirtualBox both put the
+// first NIC at 0:3.0, real machines anywhere).
+static uint8_t g_bus, g_dev, g_fn;
+static uint16_t g_device_id;
 
+static const uint32_t E1000_REG_CTRL = 0x0000;
 static const uint32_t E1000_REG_STATUS = 0x0008;
+static const uint32_t E1000_REG_EERD = 0x0014;
+static const uint32_t E1000_REG_IMC = 0x00D8;
+
+// CTRL: ASDE (speed detection), SLU (set link up - without it a real card,
+// and VirtualBox's, never brings the link up; QEMU doesn't care), and the
+// bits a firmware may have left set that keep the link or MAC down.
+static const uint32_t E1000_CTRL_LRST = 1u << 3;
+static const uint32_t E1000_CTRL_ASDE = 1u << 5;
+static const uint32_t E1000_CTRL_SLU = 1u << 6;
+static const uint32_t E1000_CTRL_ILOS = 1u << 7;
+static const uint32_t E1000_CTRL_VME = 1u << 30;
+static const uint32_t E1000_CTRL_PHY_RST = 1u << 31;
+static const uint32_t E1000_RAH_AV = 1u << 31;
 static const uint32_t E1000_REG_RAL0 = 0x5400;
 static const uint32_t E1000_REG_RAH0 = 0x5404;
 
@@ -38,19 +55,59 @@ static const uint8_t PCI_REG_COMMAND = 0x04;
 static const uint32_t PCI_COMMAND_MEMORY_SPACE = 0x2;
 static const uint32_t PCI_COMMAND_BUS_MASTER = 0x4;
 
-// Returns false rather than mapping garbage if the expected device isn't present.
+static bool supported(uint16_t vendor, uint16_t device) {
+    return vendor == 0x8086 && (device == 0x100E || device == 0x100F || device == 0x1004);
+}
+
+// The first supported card on any bus.
+static bool find_card(void) {
+    for (uint32_t bus = 0; bus < 256; bus++) {
+        for (uint8_t dev = 0; dev < 32; dev++) {
+            uint16_t v0 = pci_config_read_word((uint8_t) bus, dev, 0, 0x00);
+            if (v0 == 0xFFFF) {
+                continue;
+            }
+            bool multi = (pci_config_read_byte((uint8_t) bus, dev, 0, 0x0E) & 0x80) != 0;
+            for (uint8_t fn = 0; fn < (multi ? 8 : 1); fn++) {
+                uint16_t v = pci_config_read_word((uint8_t) bus, dev, fn, 0x00);
+                uint16_t d = pci_config_read_word((uint8_t) bus, dev, fn, 0x02);
+                if (supported(v, d)) {
+                    g_bus = (uint8_t) bus;
+                    g_dev = dev;
+                    g_fn = fn;
+                    g_device_id = d;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// One 16-bit EEPROM word through EERD (82540EM/82545EM; the 82543GC has no
+// EERD - its MAC is always in RAL/RAH after reset). 0xFFFF on timeout.
+static uint16_t eeprom_read(uint8_t addr) {
+    e1000_write_reg(E1000_REG_EERD, ((uint32_t) addr << 8) | 1u);
+    for (uint32_t spins = 0; spins < 100000; spins++) {
+        uint32_t v = e1000_read_reg(E1000_REG_EERD);
+        if (v & (1u << 4)) {
+            return (uint16_t) (v >> 16);
+        }
+    }
+    return 0xFFFF;
+}
+
+// Returns false rather than mapping garbage if no supported card is present.
 bool e1000_init(void) {
-    uint16_t vendor_id = pci_config_read_word(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, 0x00);
-    uint16_t device_id = pci_config_read_word(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, 0x02);
-    if (vendor_id != 0x8086 || device_id != 0x100e) {
+    if (!find_card()) {
         return false;
     }
 
-    uint32_t command = pci_config_read_dword(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, PCI_REG_COMMAND);
+    uint32_t command = pci_config_read_dword(g_bus, g_dev, g_fn, PCI_REG_COMMAND);
     command = command | PCI_COMMAND_MEMORY_SPACE | PCI_COMMAND_BUS_MASTER;
-    pci_config_write_dword(E1000_BUS, E1000_DEVICE, E1000_FUNCTION, PCI_REG_COMMAND, command);
+    pci_config_write_dword(g_bus, g_dev, g_fn, PCI_REG_COMMAND, command);
 
-    uint32_t mmio_phys = pci_read_bar0(E1000_BUS, E1000_DEVICE, E1000_FUNCTION);
+    uint32_t mmio_phys = pci_read_bar0(g_bus, g_dev, g_fn);
     if (mmio_phys == 0) {
         return false;
     }
@@ -65,9 +122,22 @@ bool e1000_init(void) {
         page = page + 1;
     }
     g_e1000_mmio_base = E1000_MMIO_VADDR;
+    // Polled: no interrupts. Then the link up (it comes up on its own a
+    // little later: auto-negotiation, or VirtualBox's link-up delay).
+    e1000_write_reg(E1000_REG_IMC, 0xFFFFFFFFu);
+    uint32_t ctrl = e1000_read_reg(E1000_REG_CTRL);
+    ctrl |= E1000_CTRL_SLU | E1000_CTRL_ASDE;
+    ctrl &= ~(E1000_CTRL_LRST | E1000_CTRL_ILOS | E1000_CTRL_VME | E1000_CTRL_PHY_RST);
+    e1000_write_reg(E1000_REG_CTRL, ctrl);
+    // The MAC: RAL0/RAH0 when the reset loaded them, else the EEPROM's.
+    if (!(e1000_read_reg(E1000_REG_RAH0) & E1000_RAH_AV) && g_device_id != 0x1004) {
+        uint16_t w0 = eeprom_read(0), w1 = eeprom_read(1), w2 = eeprom_read(2);
+        e1000_write_reg(E1000_REG_RAL0, (uint32_t) w0 | ((uint32_t) w1 << 16));
+        e1000_write_reg(E1000_REG_RAH0, (uint32_t) w2 | E1000_RAH_AV);
+    }
     // Claims the PCI function pci_enumerate() already registered,
     // rather than a second entry for the same card.
-    device_manager_bind(pci_node_of(E1000_BUS, E1000_DEVICE, E1000_FUNCTION), "Intel e1000 NIC");
+    device_manager_bind(pci_node_of(g_bus, g_dev, g_fn), "Intel e1000 NIC");
     return true;
 }
 
