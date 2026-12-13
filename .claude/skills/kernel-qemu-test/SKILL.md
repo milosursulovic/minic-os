@@ -152,22 +152,15 @@ treat a mismatch as a real bug, not a rounding/formatting difference.
   stale ring3-program build (its multi-step Makefile sub-pipeline appears
   less airtight against staleness than the main `C_OBJS` `.d`-tracked path)
   has also produced this exact symptom at least once.
-- **QEMU monitor `mouse_button` (pressing a virtual PS/2 mouse button)
-  permanently breaks `sendkey` keyboard delivery for the rest of that QEMU
-  session** - confirmed by reproducing it twice: after `mouse_button 1`,
-  every subsequent `sendkey` (even a single unrelated key) produces zero
-  effect and zero echo in `serial.log`, while the timer/idle heartbeat
-  keeps running (not a full VM hang - the CPU and other IRQs stay alive,
-  just keyboard IRQ1 delivery specifically). `mouse_move` alone does NOT
-  cause this. Root cause not found (candidate: mouse.c's IRQ handler not
-  correctly EOI'ing the slave PIC, wedging IRQ1 behind it on the shared
-  cascade) - real enough to be worth investigating as its own bug, but out
-  of scope for whatever feature you're testing when you hit it. Workaround
-  for testing a click: type the triggering command first, THEN fire
-  `mouse_button` - do not plan to type anything else in that QEMU session
-  afterward. **Instead of a follow-up shell command, use `screendump`
-  (below) to verify the result** - it needs no guest keyboard input at all,
-  so it sidesteps this bug entirely.
+- **After a `mouse_button` click on a window, `sendkey` goes to that
+  window, not the shell** - keyboard input follows focus
+  (`g_focused_window_id`, `kernel/isr/isr.c`'s IRQ1 routing), by design.
+  This used to be recorded here as "mouse_button permanently breaks
+  sendkey"; re-checked 2026-12-13: a click on the bare desktop leaves the
+  shell with the keyboard (a typed command after it runs normally), and
+  IRQ12's EOI (slave, then master) is correct. To test a click and keep
+  typing shell commands, click where no window is, or type the shell
+  command first. `screendump` (below) needs no keyboard either way.
 - **Command batching (many `sendkey`/monitor round trips issued too fast)
   can occasionally hang** - keep the `sleep 0.1` between keystrokes and a
   `sleep 1`+ pause after the final `ret` before reading `serial.log`.
@@ -189,12 +182,11 @@ treat a mismatch as a real bug, not a rounding/formatting difference.
 
 For GUI features (window/compositor/font/mouse work), a pixel-value
 readback via a shell command is the primary assertion (see §4), but a real
-screenshot is a strong secondary check - and the *only* way to verify
-anything after a `mouse_button` press, since that kills further keyboard
-input for the rest of the boot (§5). QEMU's monitor `screendump` captures
-the display straight from its internal framebuffer state, entirely
-independent of the guest's keyboard - it works even headless (`-display
-none`) and even after the mouse_button bug has fired:
+screenshot is a strong secondary check - and the simplest way to verify
+anything after a click that focused a window (the keyboard then goes to
+that window, §5). QEMU's monitor `screendump` captures the display
+straight from its internal framebuffer state, entirely independent of
+the guest's keyboard - it works even headless (`-display none`):
 
 ```bash
 echo "screendump /absolute/path/out.ppm" | socat - unix-connect:qemu-mon.sock

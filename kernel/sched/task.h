@@ -110,6 +110,8 @@ bool task_set_priority(int task_index, uint64_t priority);
 // dropped; an empty result is refused). Takes effect at its next
 // scheduling decision - for the calling task itself, right away.
 bool task_set_affinity(int task_index, uint32_t mask);
+// Creates CPU 0's idle task (an AP's is its boot context, below). Returns its index.
+int scheduler_start_idle(void);
 // An AP's boot context becomes that CPU's idle task. Returns its index.
 int task_adopt_current(int cpu, uint64_t kernel_stack_top);
 void thread_join(int target_task_index);

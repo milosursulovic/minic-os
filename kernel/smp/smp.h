@@ -39,7 +39,7 @@ typedef struct {
     bool holds_bkl;
     volatile bool sync_pending;
     uint64_t sync_cr3;  // which address space the pending sync is about
-    int idle_task;  // APs only: the task that halts when nothing else can run
+    int idle_task;  // the task that halts when nothing else can run here
     uint64_t timer_ticks;  // LAPIC timer interrupts taken (APs)
     volatile bool halted;  // inside cpu_idle_halt()'s hlt right now
     uint64_t idle_ticks;   // timer ticks that found this CPU halted

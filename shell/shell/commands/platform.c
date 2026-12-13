@@ -7,6 +7,7 @@
 #include "../../../kernel/lib/strings.h"
 #include "../../../kernel/smp/smp.h"
 #include "../../../kernel/sched/task.h"
+#include "../../../kernel/isr/isr.h"
 
 static void out(const char* s) {
     serial_print(s);
@@ -121,6 +122,50 @@ void cmd_smp(void) {
         }
         t = t + 1;
     }
+}
+
+// The shell (task 0) blocking while nothing else may run on CPU 0: every
+// other runnable task CPU 0 could pick is parked on a flag, the shell
+// sleeps IDLETEST_TICKS, then releases them. The sleep must last the full
+// time (before CPU 0 had an idle task, yield() handed the CPU straight
+// back to the blocked shell and the sleep ended at once) and CPU 0's idle
+// task must have taken the ticks in between.
+#define IDLETEST_TICKS 50
+static volatile bool g_idletest_release;
+
+void cmd_idletest(void) {
+    int idle = g_cpus[0].idle_task;
+    if (idle < 0) {
+        out("idletest: FAIL no idle task on cpu 0\n");
+        return;
+    }
+    uint64_t flags;
+    __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(flags) : : "memory");
+    g_idletest_release = false;
+    int parked = 0;
+    int t = 0;
+    while (t < g_task_count) {
+        task* k = &g_tasks[t];
+        if (t != g_current_task && k->used && !k->blocked && !k->is_idle && (k->affinity & 1) != 0 && k->on_cpu < 0) {
+            k->blocked = true;
+            k->waiting_on = (bool*) &g_idletest_release;
+            parked = parked + 1;
+        }
+        t = t + 1;
+    }
+    uint64_t idle_before = g_tasks[idle].ticks_run;
+    uint64_t start = g_tick_count;
+    __asm__ volatile("push %0\n\tpopfq" : : "r"(flags) : "memory", "cc");
+    sleep_ticks(IDLETEST_TICKS);
+    uint64_t slept = g_tick_count - start;
+    uint64_t idle_ran = g_tasks[idle].ticks_run - idle_before;
+    g_idletest_release = true;
+    yield();
+    out_hex("idletest: parked=", (uint64_t) parked);
+    out_hex(" slept=", slept);
+    out_hex(" want>=", IDLETEST_TICKS);
+    out_hex(" idle_ticks_run=", idle_ran);
+    out(slept >= IDLETEST_TICKS && idle_ran > 0 ? " ok\n" : " FAIL\n");
 }
 
 #include "../../../kernel/gfx/desktop_ipc/desktop_ipc.h"

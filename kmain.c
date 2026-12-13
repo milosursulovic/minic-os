@@ -169,6 +169,7 @@ void _start(void) {
     create_task(&tcp_worker_entry);
     create_task(&net_task_entry);  // TCP timers and ACKs for connections nobody is waiting on
     create_task(&service_manager_worker_entry);
+    scheduler_start_idle();  // last, so the kernel tasks keep their indices
     // Creation order fixes each channel's index (0, 1) - must stay in this order.
     g_channel_demo = create_channel();
     g_ring3_channel_demo = create_channel();

@@ -55,6 +55,26 @@ void scheduler_init(void) {
     g_current_task = 0;
 }
 
+// CPU 0's idle task: switched to only when no other task (the shell, task
+// 0, included) can run there - a blocked shell then really sleeps instead
+// of yield() handing CPU 0 straight back to it.
+static void cpu0_idle_entry(void) {
+    for (;;) {
+        yield();
+        cpu_idle_halt();
+    }
+}
+
+int scheduler_start_idle(void) {
+    int index = create_task_with_cr3(&cpu0_idle_entry, g_pml4_phys);
+    if (index < 0) {
+        return -1;
+    }
+    g_tasks[index].is_idle = true;
+    g_cpus[0].idle_task = index;
+    return index;
+}
+
 int task_adopt_current(int cpu, uint64_t kernel_stack_top) {
     int index = create_task_with_cr3(NULL, g_pml4_phys);
     if (index < 0) {
@@ -167,8 +187,7 @@ void yield(void) {
     int next = -1;
     int i = prev;
     int scanned = 0;
-    // Task 0 never blocks itself, so CPU 0 always has something runnable;
-    // an AP falls back to its idle task.
+    // Nothing runnable: every CPU falls back to its idle task.
     while (scanned < g_task_count) {
         i = (i + 1) % g_task_count;
         scanned = scanned + 1;
@@ -203,8 +222,8 @@ void yield(void) {
             restore_interrupts(saved_flags);  // no switch happening - nothing else will re-enable IF
             return;  // nothing else runnable right now - keep running prev
         }
-        next = cpu->idle_task >= 0 ? cpu->idle_task : 0;
-        if (next == prev) {
+        next = cpu->idle_task;
+        if (next < 0 || next == prev) {  // no idle task yet (boot, before scheduler_start_idle())
             restore_interrupts(saved_flags);
             return;
         }
