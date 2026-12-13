@@ -113,6 +113,21 @@ CASES = [
      page("i { float: left; display: block; width: 300px; height: 100000px } "
           "b { display: block; overflow: hidden; height: 1px } u { float: right; display: block; width: 2px; height: 3px }",
           "<i></i>" + "<b></b><u></u>" * 100000), 30),
+    ("100k flex items in one line",
+     page("div { display: flex } i { display: block; flex: 1 1 %dpx; min-width: 0; height: 3px }" % 5,
+          "<div>" + "<i>x</i>" * 100000 + "</div>"), 30),
+    ("100k wrapping flex items with order",
+     page("div { display: flex; flex-wrap: wrap; align-content: space-between; height: 5000px } "
+          "i { display: block; width: 37px; height: 3px; flex-grow: 1 }",
+          "<div>" + "".join("<i style='order:%d'></i>" % (k * 7919 % 1000) for k in range(100000)) + "</div>"), 30),
+    ("deep nested stretched flex rows",
+     page("div { display: flex; padding: 1px } div > div { flex: 1 }", "<div>" * 100000 + "x"), 30),
+    ("deep nested growing flex columns",
+     page("div { display: flex; flex-direction: column; min-height: 10px } div > div { flex-grow: 1 }",
+          "<div>" * 100000 + "x"), 30),
+    ("deep nested flex with percentage heights",
+     page("div { display: flex; height: 100%; flex-wrap: wrap } i { display: block; height: 50% }",
+          "<div><i></i>" * 100000 + "x"), 30),
     ("every glyph of the BMP", page("", "<p>" + "".join(chr(c) + " " for c in range(0x20, 0x10000)
                                                         if not 0xD800 <= c < 0xE000) + "</p>"), 60),
     ("every glyph of the BMP, bold italic mono", page("p { font: italic bold 16px monospace }", "<p>" + "".join(

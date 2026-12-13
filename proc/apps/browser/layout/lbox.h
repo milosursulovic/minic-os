@@ -45,6 +45,8 @@ enum {
 #define LBF_POS_INSIDE 16384     // LBF_INLINE_CHILDREN: some content on its lines is positioned (painted apart)
 #define LBF_FLOAT 32768          // floated: out of flow, in its block formatting context's exclusion space
 #define LBF_FLOAT_INSIDE 65536   // LBF_INLINE_CHILDREN: floats among its inline content
+#define LBF_FLEX 131072          // display: flex / inline-flex: its children are flex items
+#define LBF_ZITEM 262144         // a flex item with an integer z-index: a stacking context, not positioned
 
 typedef struct {
     lu pos;  // the largest positive margin
@@ -71,6 +73,8 @@ struct lbox {
     lu base_last;
     lstrut mt, mb;         // the margins collapsing through the top / bottom border edges
     lu min_w, max_w;       // min-/max-content border-box widths (LBF_INTRINSIC)
+    lu cmin_w;             // LB_BLOCK: min_w from its content alone (width / min / max not applied)
+    lu auto_h;             // LB_BLOCK: its border-box height from its content (height / min / max not applied)
     lfrag* frags;          // LBF_INLINE_CHILDREN: the line fragments, in order
     lfrag* frags_last;
     uint32_t col, row, span, rspan;  // table cells
@@ -141,6 +145,7 @@ typedef struct {
     lu float_top;  // no float may start above an earlier one
     lu cur_x, cur_y;
     uint32_t relayouts;  // a budget: a hostile page can't make re-layout exponential
+    hbuf flex;           // flex.c: a stack of item and line arrays (nested containers above)
 } lctx;
 
 lbox* lbox_new(lctx* l, uint8_t kind, dom_node* node, const css_style* st);
@@ -169,6 +174,22 @@ void lintrinsic(lctx* l, lbox* b);                  // b->min_w / max_w (border 
 void lcontribution(lctx* l, lbox* b, lu* min, lu* max);
 lu lspec_height(const lbox* b, lu cb_h);            // the border-box height b's style gives, or LU_NONE
 lu lclamp_height(const lbox* b, lu h, lu cb_h);     // min-/max-height applied to a border-box height
+// A width property (P_WIDTH / P_MIN_WIDTH / P_MAX_WIDTH) as a border-box
+// width against cb_w, LU_NONE for auto / none.
+lu lwidth_value(lctx* l, lbox* b, int p, lu cb_w);
+lu lclamp_width(lctx* l, lbox* b, lu w, lu cb_w);   // min-/max-width applied to a border-box width
+lu lheight_limit(const lbox* b, int p, lu cb_h);    // P_MIN_HEIGHT / P_MAX_HEIGHT as a border-box height, or LU_NONE
+void lreplaced_box(lctx* l, lbox* b, lu cb_w, lu cb_h, lu* w, lu* h);  // a replaced box's border-box size
+bool lmay_relayout(lctx* l);                        // takes one from the re-layout budget
+
+// flex.c: b's items in its content box cw wide (cb_h: b's containing
+// block's height for b's own height, -1: indefinite); returns the content
+// height and sets b's baselines.
+lu lflex_layout(lctx* l, lbox* b, lu cw, lu cb_h);
+void lflex_intrinsic(lctx* l, lbox* b, lu* min, lu* max);  // content-box min-/max-content widths
+// The static position of absolutely positioned child c (margin box mw x mh)
+// of flex container f: its margin box's top left from f's border box.
+void lflex_static_position(const lbox* f, const lbox* c, lu mw, lu mh, lu* x, lu* y);
 
 // inline.c
 // The lines of b in a content box `width` wide (percentage heights of
@@ -229,6 +250,12 @@ static inline lstrut lstrut_merge(lstrut a, lstrut b) {
 }
 static inline lu lstrut_sum(lstrut s) {
     return s.pos + s.neg;
+}
+static inline lu lhbp(const lbox* b) {
+    return b->b[1] + b->b[3] + b->p[1] + b->p[3];
+}
+static inline lu lvbp(const lbox* b) {
+    return b->b[0] + b->b[2] + b->p[0] + b->p[2];
 }
 static inline lu lmax(lu a, lu b) {
     return a > b ? a : b;

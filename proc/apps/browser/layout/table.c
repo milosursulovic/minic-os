@@ -129,8 +129,62 @@ static bool grid_build(lctx* l, lbox* t, tgrid* g) {
 }
 
 // Collapsing borders: the used border of each cell side is half the
-// wider of the two borders meeting there (the table's at the edges).
-static void collapse_borders(lbox* t, tgrid* g) {
+// wider of the two borders meeting there - the neighbouring cell's, or the
+// table's at the edges. Neighbours are found row by row with the column
+// occupancy of the current and the previous row (O(columns) memory: a
+// table of huge spans has no grid to allocate).
+static bool collapse_borders(lctx* l, lbox* t, tgrid* g, uint32_t cells) {
+    lu* orig = (lu*) lctx_alloc(l, sizeof(lu) * 4 * (cells + 1));
+    lu* res = (lu*) lctx_alloc(l, sizeof(lu) * 4 * (cells + 1));
+    lbox** box = (lbox**) lctx_alloc(l, sizeof(lbox*) * (cells + 1));
+    uint32_t* occ = (uint32_t*) lctx_alloc(l, sizeof(uint32_t) * (g->ncols + 1) * 3);
+    if (!orig || !res || !box || !occ) {
+        return false;
+    }
+    uint32_t* until = occ + g->ncols + 1;  // the last row the cell in occ covers
+    uint32_t* prev = until + g->ncols + 1;
+    const uint32_t NONE = UINT32_MAX;
+    for (uint32_t x = 0; x < g->ncols; x++) {
+        occ[x] = NONE;
+        until[x] = 0;
+    }
+    uint32_t idx = 0;
+    for (uint32_t r = 0; r < g->nrows; r++) {
+        for (uint32_t x = 0; x < g->ncols; x++) {
+            prev[x] = occ[x];
+            if (occ[x] != NONE && until[x] < r) {
+                occ[x] = NONE;
+            }
+        }
+        for (lbox* c = g->rows[r]->first; c; c = c->next, idx++) {
+            box[idx] = c;
+            for (int s = 0; s < 4; s++) {
+                orig[idx * 4 + s] = res[idx * 4 + s] = c->b[s];
+            }
+            for (uint32_t x = c->col; x < c->col + c->span && x < g->ncols; x++) {
+                occ[x] = idx;
+                until[x] = r + (c->rspan > 0 ? c->rspan - 1 : 0);
+                // The cell above meets this one's top edge here.
+                uint32_t a = prev[x];
+                if (r > 0 && a != NONE && a != idx) {
+                    res[idx * 4 + 0] = lmax(res[idx * 4 + 0], orig[a * 4 + 2]);
+                    res[a * 4 + 2] = lmax(res[a * 4 + 2], orig[idx * 4 + 0]);
+                }
+            }
+        }
+        for (uint32_t x = 1; x < g->ncols; x++) {
+            uint32_t a = occ[x - 1], b = occ[x];
+            if (a != NONE && b != NONE && a != b) {
+                res[a * 4 + 1] = lmax(res[a * 4 + 1], orig[b * 4 + 3]);
+                res[b * 4 + 3] = lmax(res[b * 4 + 3], orig[a * 4 + 1]);
+            }
+        }
+    }
+    for (uint32_t i = 0; i < idx; i++) {
+        for (int s = 0; s < 4; s++) {
+            box[i]->b[s] = res[i * 4 + s];
+        }
+    }
     for (uint32_t r = 0; r < g->nrows; r++) {
         for (lbox* c = g->rows[r]->first; c; c = c->next) {
             for (int s = 0; s < 4; s++) {
@@ -164,6 +218,7 @@ static void collapse_borders(lbox* t, tgrid* g) {
     for (int s = 0; s < 4; s++) {
         t->p[s] = 0;
     }
+    return true;
 }
 
 static void cell_edges(lctx* l, lbox* c, lu cb_w) {
@@ -262,7 +317,9 @@ static bool table_setup(lctx* l, lbox* t, tgrid* g, lu cb_w) {
     }
     lu* hb = NULL;
     if (g->collapse) {
-        collapse_borders(t, g);
+        if (!collapse_borders(l, t, g, cells)) {
+            return false;
+        }
         hb = (lu*) lctx_alloc(l, sizeof(lu) * 4 * (cells + 1));
         if (hb == NULL) {
             return false;
@@ -332,6 +389,68 @@ static void shift_content(lbox* c, lu dy) {
     }
     if (c->base_last != LU_NONE) {
         c->base_last += dy;
+    }
+}
+
+// Whether row r has a height of its own (the row's or a cell's).
+static bool row_fixed(const tgrid* g, uint32_t r) {
+    if (lspec_height(g->rows[r], -1) != LU_NONE) {
+        return true;
+    }
+    for (const lbox* c = g->rows[r]->first; c; c = c->next) {
+        if (lspec_height(c, -1) != LU_NONE) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool in_body(const tgrid* g, uint32_t r) {
+    const lbox* grp = g->rows[r]->parent;
+    if (grp == NULL || (grp->flags & LBF_ANON)) {
+        return true;
+    }
+    uint16_t d = lkw(grp, P_DISPLAY);
+    return d != K_TABLE_HEADER_GROUP && d != K_TABLE_FOOTER_GROUP;
+}
+
+// Blink's distribution of a table's excess height: to the body rows (all
+// rows when there are none) - first the non-empty ones without a height
+// of their own, in proportion to their heights; else the empty ones
+// without one, equally; else all of them in proportion. The rounding goes
+// to the last row that gets some.
+static void distribute_excess(const tgrid* g, lu* rh, int64_t extra) {
+    bool any_body = false;
+    for (uint32_t r = 0; r < g->nrows; r++) {
+        any_body |= in_body(g, r);
+    }
+    for (int pass = 0; pass < 3; pass++) {
+        int64_t total = 0;
+        uint32_t count = 0, last = 0;
+        for (uint32_t r = 0; r < g->nrows; r++) {
+            bool ok = (!any_body || in_body(g, r))
+                      && (pass == 2 || (!row_fixed(g, r) && (pass == 0 ? rh[r] > 0 : rh[r] == 0)));
+            if (ok) {
+                total += rh[r];
+                count++;
+                last = r;
+            }
+        }
+        if (count == 0) {
+            continue;
+        }
+        int64_t given = 0;
+        for (uint32_t r = 0; r < g->nrows; r++) {
+            bool ok = (!any_body || in_body(g, r))
+                      && (pass == 2 || (!row_fixed(g, r) && (pass == 0 ? rh[r] > 0 : rh[r] == 0)));
+            if (!ok) {
+                continue;
+            }
+            int64_t d = r == last ? extra - given : total > 0 ? extra * rh[r] / total : extra / count;
+            rh[r] += (lu) d;
+            given += d;
+        }
+        return;
     }
 }
 
@@ -479,6 +598,17 @@ void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, bool inline_level) {
             }
         }
     }
+    // A specified height taller than the rows: the excess goes to the rows.
+    lu tspec = lspec_height(t, cb_h);
+    if (tspec != LU_NONE && g.nrows > 0) {
+        int64_t need = (int64_t) lvbp(t) + (int64_t) g.vs * (g.nrows + 1);
+        for (uint32_t r = 0; r < g.nrows; r++) {
+            need += rh[r];
+        }
+        if ((int64_t) tspec > need) {
+            distribute_excess(&g, rh, (int64_t) tspec - need);
+        }
+    }
     // Captions above (caption-side: top) and below.
     lu y = 0;
     lu table_top = 0;
@@ -521,7 +651,8 @@ void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, bool inline_level) {
                     last = g.nrows - 1;
                 }
                 lu h = ry[last] + rh[last] - ry[r];
-                lu content_h = c->h;
+                // Aligned is its content, not a height it was given.
+                lu content_h = lmin(c->auto_h, c->h);
                 lu dy = 0;
                 uint16_t va = lkw(c, P_VERTICAL_ALIGN);
                 if (va == K_MIDDLE) {

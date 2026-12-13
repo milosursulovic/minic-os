@@ -433,6 +433,26 @@ static bool may_relayout(lctx* l) {
     return true;
 }
 
+bool lmay_relayout(lctx* l) {
+    return may_relayout(l);
+}
+
+lu lwidth_value(lctx* l, lbox* b, int p, lu cb_w) {
+    return width_value(l, b, p, cb_w);
+}
+
+lu lclamp_width(lctx* l, lbox* b, lu w, lu cb_w) {
+    return clamp_width(l, b, w, cb_w);
+}
+
+lu lheight_limit(const lbox* b, int p, lu cb_h) {
+    return height_limit(b, p, cb_h);
+}
+
+void lreplaced_box(lctx* l, lbox* b, lu cb_w, lu cb_h, lu* w, lu* h) {
+    replaced_box(l, b, cb_w, cb_h, w, h);
+}
+
 static bool avoids_floats(const lbox* c) {
     return (c->flags & LBF_BFC) || c->kind == LB_TABLE || c->kind == LB_REPLACED;
 }
@@ -500,7 +520,11 @@ void lblock_content(lctx* l, lbox* b, lu cb_h) {
     bool through = false;  // nothing separates the top and bottom margins
     b->base_first = LU_NONE;
     b->base_last = LU_NONE;
-    if (b->flags & LBF_INLINE_CHILDREN) {
+    if (b->flags & LBF_FLEX) {
+        content_h = lflex_layout(l, b, cw, cb_h);
+        b->mt = lstrut_of(own_mt);
+        b->mb = lstrut_of(own_mb);
+    } else if (b->flags & LBF_INLINE_CHILDREN) {
         l->cur_x = bx;
         l->cur_y = by;
         content_h = linline_layout(l, b, cw, child_cb_h);
@@ -679,6 +703,7 @@ void lblock_content(lctx* l, lbox* b, lu cb_h) {
         }
         lbfc_leave(l, &outer);
     }
+    b->auto_h = content_h + vertical_bp(b);
     lu h = spec != LU_NONE ? spec : content_h + vertical_bp(b);
     // Quirks mode: the root and the body stretch to the viewport.
     if (l->t->quirks && spec == LU_NONE && (b->flags & LBF_ROOT)) {
@@ -732,6 +757,9 @@ void lintrinsic(lctx* l, lbox* b) {
         lu w, h;
         replaced_box(l, b, -1, -1, &w, &h);  // percentages: indefinite
         mn = mx = lmax(w - bp, 0);
+    } else if (b->flags & LBF_FLEX) {
+        lflex_intrinsic(l, b, &mn, &mx);
+        ledges(b, 0, NULL, NULL);  // the items' contributions don't touch b, but be safe
     } else if (b->flags & LBF_INLINE_CHILDREN) {
         linline_intrinsic(l, b, &mn, &mx);
     } else {
@@ -764,6 +792,7 @@ void lintrinsic(lctx* l, lbox* b) {
         }
         ledges(b, 0, NULL, NULL);  // the children's contributions reused the scratch fields of b? no: restore anyway
     }
+    b->cmin_w = mn + bp;
     if (fixed_width(b)) {
         lu w = lu_from_px(b->st->v[P_WIDTH].num);
         if (!border_box_sizing(b)) {
@@ -924,6 +953,19 @@ void lposition_oof(lctx* l, lbox* b, lu cbx, lu cby, lu cbw, lu cbh) {
     }
     b->m[0] = mt;
     b->m[2] = mb;
+    // A flex container's child: its static position is aligned in the
+    // container's content box as if it were the only item (Flexbox 4.1).
+    const lbox* f = b->parent;
+    if (f && (f->flags & LBF_FLEX) && ((la && ra) || (ta && ba))) {
+        lu fx, fy;
+        lflex_static_position(f, b, ml + w + mr, mt + h + mb, &fx, &fy);
+        if (la && ra) {
+            left = f->x + fx - cbx;
+        }
+        if (ta && ba) {
+            top = f->y + fy - cby;
+        }
+    }
     b->x = cbx + left + ml;
     b->y = cby + top + mt;
 }

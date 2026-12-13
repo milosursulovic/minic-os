@@ -1346,7 +1346,7 @@ static void paint_lines(layout_painter* p, canvas* c, const lbox* blk, uint32_t 
 }
 
 static bool layered(const lbox* b) {
-    return (b->flags & LBF_POSITIONED) && !(b->flags & LBF_ROOT);
+    return (b->flags & (LBF_POSITIONED | LBF_ZITEM)) && !(b->flags & LBF_ROOT);
 }
 
 // A box's own foreground: its image and outside marker.
@@ -1389,6 +1389,54 @@ static void paint_stack(layout_painter* p, canvas* c, const lbox* s, uint32_t de
 // descendants are left to the stacking context's layers.
 enum { PH_BG, PH_FLOAT, PH_FG };
 
+typedef struct {
+    const lbox* box;
+    int32_t z;  // a layer: z-index; a flex item: order
+} layer_ref;
+
+static void sort_layers(layer_ref* a, layer_ref* tmp, uint32_t n);
+
+// A flex container's items paint atomically, like inline-blocks, in
+// order-modified document order (CSS Flexbox 5.4).
+static void paint_flex_items(layout_painter* p, canvas* c, const lbox* b, uint32_t depth) {
+    bool ordered = true;
+    int32_t prev = INT32_MIN;
+    for (const lbox* k = b->first; k && ordered; k = k->next) {
+        if (!layered(k) && !(k->flags & LBF_ANON)) {
+            int32_t o = (int32_t) k->st->v[P_ORDER].num;
+            ordered = o >= prev;
+            prev = o;
+        }
+    }
+    if (ordered) {
+        for (const lbox* k = b->first; k; k = k->next) {
+            if (!layered(k)) {
+                paint_box(p, c, k, depth + 1);
+            }
+        }
+        return;
+    }
+    uint32_t base = p->layers.len, n = 0;
+    for (const lbox* k = b->first; k; k = k->next) {
+        if (!layered(k)) {
+            layer_ref r = {k, (k->flags & LBF_ANON) ? 0 : (int32_t) k->st->v[P_ORDER].num};
+            if (!hbuf_push(&p->layers, &r, sizeof r)) {
+                p->layers.len = base;
+                return;
+            }
+            n++;
+        }
+    }
+    if (n > 1 && hbuf_reserve(&p->layers, n * (uint32_t) sizeof(layer_ref))) {
+        layer_ref* a = (layer_ref*) (p->layers.p + base);
+        sort_layers(a, a + n, n);
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        paint_box(p, c, ((layer_ref*) (p->layers.p + base))[k].box, depth + 1);
+    }
+    p->layers.len = base;
+}
+
 static void paint_phase(layout_painter* p, canvas* c, const lbox* b, int phase, uint32_t depth) {
     if (depth > LAYOUT_MAX_DEPTH + 8) {
         return;
@@ -1407,6 +1455,10 @@ static void paint_phase(layout_painter* p, canvas* c, const lbox* b, int phase, 
                         paint_box(p, c, f->box, depth + 1);
                     }
                 }
+            }
+        } else if (b->flags & LBF_FLEX) {
+            if (phase == PH_FG) {
+                paint_flex_items(p, c, b, depth);
             }
         } else {
             for (const lbox* k = b->first; k; k = k->next) {
@@ -1452,11 +1504,6 @@ static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t dept
 }
 
 // ---- stacking contexts (CSS 2 Appendix E) ----
-
-typedef struct {
-    const lbox* box;
-    int32_t z;
-} layer_ref;
 
 // The positioned descendants of s that its stacking context paints, in
 // tree order: through boxes of z-index auto, not into stacking contexts.

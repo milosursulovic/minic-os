@@ -327,10 +327,12 @@ static bool inline_run(const lbox* b) {
 
 // A block container's children: stray table parts get an anonymous table,
 // inline runs next to blocks an anonymous block; all-inline children make
-// it an inline formatting context.
+// it an inline formatting context. A flex container's inline runs are
+// always wrapped: each is an anonymous flex item.
 static void fix_container(lctx* l, lbox* b) {
     bool parts = false;
-    bool blocks = false;
+    bool flex = (b->flags & LBF_FLEX) != 0;
+    bool blocks = flex;
     for (lbox* c = b->first; c; c = c->next) {
         parts |= is_table_part(c);
     }
@@ -347,7 +349,7 @@ static void fix_container(lctx* l, lbox* b) {
         }
         return;
     }
-    wrap_runs(l, b, inline_run, LB_BLOCK, LBF_ANON | LBF_INLINE_CHILDREN, false, NULL);
+    wrap_runs(l, b, inline_run, LB_BLOCK, LBF_ANON | LBF_INLINE_CHILDREN | (flex ? LBF_BFC : 0), false, NULL);
     // Inline runs that are only collapsible white space make no boxes; out-
     // of-flow boxes in such a run stay children of b themselves (Blink
     // wraps a run only when it holds something inline).
@@ -433,10 +435,13 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         kind = LB_INLINE;
         break;
     case K_INLINE_BLOCK:
-    case K_INLINE_FLEX:
     case K_INLINE_GRID:
         kind = LB_BLOCK;
         flags = LBF_INLINE_LEVEL | LBF_BFC;
+        break;
+    case K_INLINE_FLEX:
+        kind = LB_BLOCK;
+        flags = LBF_INLINE_LEVEL | LBF_BFC | LBF_FLEX;
         break;
     case K_TABLE:
         kind = LB_TABLE;
@@ -470,10 +475,13 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         flags = LBF_LIST_ITEM;
         break;
     case K_FLOW_ROOT:
-    case K_FLEX:
     case K_GRID:
         kind = LB_BLOCK;
         flags = LBF_BFC;
+        break;
+    case K_FLEX:
+        kind = LB_BLOCK;
+        flags = LBF_BFC | LBF_FLEX;
         break;
     default:
         kind = LB_BLOCK;
@@ -490,6 +498,9 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
     }
     if (kind == LB_TCAPTION && (parent->kind != LB_TABLE || (parent->flags & LBF_ANON))) {
         kind = LB_BLOCK;
+    }
+    if (kind == LB_BLOCK && st->item) {
+        flags |= LBF_BFC;  // a flex item: a formatting context of its own
     }
     if (kind == LB_BLOCK || kind == LB_TCELL || kind == LB_TCAPTION) {
         if (st->v[P_OVERFLOW_X].kw != K_VISIBLE || st->v[P_OVERFLOW_Y].kw != K_VISIBLE) {
@@ -510,6 +521,11 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
             flags |= LBF_STACK;
             z = zi->num > 2.0e9f ? 2000000000 : zi->num < -2.0e9f ? -2000000000 : (int32_t) zi->num;
         }
+    } else if (st->item && st->v[P_Z_INDEX].type != CV_KW) {
+        // A flex item's z-index applies without position (Flexbox 4.3).
+        const css_value* zi = &st->v[P_Z_INDEX];
+        flags |= LBF_ZITEM | LBF_STACK;
+        z = zi->num > 2.0e9f ? 2000000000 : zi->num < -2.0e9f ? -2000000000 : (int32_t) zi->num;
     }
     // A float (not when absolutely positioned - the cascade dropped it -
     // nor as a flex or grid item).
