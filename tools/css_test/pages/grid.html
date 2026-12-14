@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html><head><style>
+.t1 { grid-template-columns: 100px 1fr auto; grid-template-rows: 2em minmax(10px, 30%) fit-content(5em); }
+.t2 { grid-template-columns: [a] 10px [b c] repeat(3, [x] 1fr [y]) [d]; }
+.t3 { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); grid-template-rows: repeat(auto-fit, 20px [n]); }
+.t4 { grid-template-columns: 10px repeat(auto-fill, 5em) minmax(min-content, 20px) 30%; }
+.t5 { grid-template-columns: min-content max-content auto 0 0.5fr calc(10px + 2em) calc(50% - 10px); }
+.t6 { grid-template-columns: repeat(2, 10px) repeat(auto-fit, 3px) fit-content(10px); } /* invalid: fit-content beside auto repeat */
+.t7 { grid-template-columns: [a] [b] 10px; } /* invalid */
+.t8 { grid-template-columns: repeat(0, 10px); } /* invalid */
+.t9 { grid-template-columns: repeat(2, repeat(2, 10px)); } /* invalid */
+.t10 { grid-template-columns: -10px; } /* invalid */
+.t11 { grid-template-columns: minmax(1fr, 10px); } /* invalid */
+.t12 { grid-template-columns: [span] 10px; } /* invalid */
+.t14 { grid-template-rows: repeat(auto-fill, 20px [n]) [z] 10px; grid-template-columns: repeat(auto-fit, [a] 20px [n]); }
+.t15 { grid-template-rows: [] 10px [ ] 20px; grid-template-columns: repeat(1, 10px [q]); }
+.t13 { grid-template-columns: repeat(3, 1fr) [end]; grid-template-rows: none; }
+.a1 { grid-template-areas: "head head" "nav main" "foot foot"; }
+.a2 { grid-template-areas: "a . b" ". .. c" 'd ... c'; }
+.a3 { grid-template-areas: "a b" "b a"; } /* invalid: not rectangles */
+.a4 { grid-template-areas: "a" "a b"; } /* invalid: rows differ */
+.a5 { grid-template-areas: "a #" ; } /* invalid: trash */
+.a6 { grid-template-areas: "  x  y\9z  "; }
+.f1 { grid-auto-flow: column; } .f2 { grid-auto-flow: dense; } .f3 { grid-auto-flow: column dense; } .f4 { grid-auto-flow: dense row; }
+.f5 { grid-auto-flow: row row; }
+.u1 { grid-auto-rows: 10px; grid-auto-columns: minmax(10px, auto) 1fr 2em; } .u2 { grid-auto-rows: [a] 10px; }
+.l1 { grid-row-start: 2; grid-row-end: span 3; grid-column-start: foo; grid-column-end: -1 bar; }
+.l2 { grid-row-start: span foo; grid-row-end: 3 foo; grid-column-start: span 2 x; grid-column-end: x span 4; }
+.l3 { grid-row-start: 0; } .l4 { grid-row-start: span -2; } .l5 { grid-row-start: span; } .l6 { grid-row-start: 2 span 3; }
+.l7 { grid-row-start: span auto; } .l8 { grid-column-start: 99999999; } .l9 { grid-row-start: 2 3; }
+.s1 { grid-row: 1 / 3; grid-column: span 2; }
+.s2 { grid-row: foo; grid-column: 2 foo / bar; }
+.s3 { grid-area: a; } .s4 { grid-area: 1 / 2 / 3; } .s5 { grid-area: x / y; } .s6 { grid-area: 1 / 2 / 3 / 4 / 5; }
+.g1 { grid-template: 10px 1fr / 20% auto; }
+.g2 { grid-template: [top] "a a" 10px [mid] [mid2] "b c" [bot] / 1fr 2fr; }
+.g3 { grid-template: "a" "b" 20px; }
+.g4 { grid-template: none; }
+.g5 { grid-template: "a" repeat(2, 10px); } /* invalid */
+.g6 { grid-template: [x] [y] "a"; } /* invalid */
+.h1 { grid: 100px / auto-flow 20px; }
+.h2 { grid: auto-flow dense 30px 40px / 1fr 2fr; }
+.h3 { grid: "a b" 1fr / 50px; }
+.h4 { grid: repeat(2, 10px) / dense auto-flow; }
+.h5 { grid-auto-flow: column; grid-auto-rows: 5px; grid: 10px / 20px; }
+.p1 { place-items: center end; place-self: start stretch; }
+.p2 { place-items: baseline; place-self: auto; justify-items: legacy; }
+.p3 { justify-items: left; justify-self: self-end; }
+.c1 { display: grid; grid-template-columns: 50px 50px; grid-template-rows: 10px; }
+.v1 { --cols: 1fr [m] 2fr; grid-template-columns: var(--cols); grid-area: var(--nope, 2 / 3); }
+</style></head><body>
+<div class="t1"></div><div class="t2"></div><div class="t3"></div><div class="t4"></div><div class="t5"></div><div class="t6"></div>
+<div class="t7"></div><div class="t8"></div><div class="t9"></div><div class="t10"></div><div class="t11"></div><div class="t12"></div><div class="t13"></div><div class="t14"></div><div class="t15"></div>
+<div class="a1"></div><div class="a2"></div><div class="a3"></div><div class="a4"></div><div class="a5"></div><div class="a6"></div>
+<div class="f1"></div><div class="f2"></div><div class="f3"></div><div class="f4"></div><div class="f5"></div>
+<div class="u1"></div><div class="u2"></div>
+<div class="l1"></div><div class="l2"></div><div class="l3"></div><div class="l4"></div><div class="l5"></div><div class="l6"></div><div class="l7"></div><div class="l8"></div><div class="l9"></div>
+<div class="s1"></div><div class="s2"></div><div class="s3"></div><div class="s4"></div><div class="s5"></div><div class="s6"></div>
+<div class="g1"></div><div class="g2"></div><div class="g3"></div><div class="g4"></div><div class="g5"></div><div class="g6"></div>
+<div class="h1"></div><div class="h2"></div><div class="h3"></div><div class="h4"></div><div class="h5"></div>
+<div class="p1"></div><div class="p2"></div><div class="p3"></div>
+<div class="c1"><span></span></div><div class="v1"></div>
+</body></html>

@@ -69,7 +69,7 @@
     X(ACCENTCOLOR, "accentcolor") X(ACCENTCOLORTEXT, "accentcolortext") X(SELECTEDITEM, "selecteditem")         \
     X(SELECTEDITEMTEXT, "selecteditemtext") X(MATH, "math") X(EMOJI, "emoji") X(FANGSONG, "fangsong")           \
     X(UI_ROUNDED, "ui-rounded") X(BORDER_AREA, "border-area") X(INTERNAL_CENTER, "-internal-center")       \
-    X(LOCAL, "local")
+    X(LOCAL, "local") X(AUTO_FILL, "auto-fill") X(AUTO_FIT, "auto-fit") X(DENSE, "dense")
 
 enum {
     K_INVALID = 0,
@@ -99,6 +99,9 @@ typedef enum {
     CV_GRADIENT,  // u.p = css_gradient (a background-image layer)
     CV_TRANSFORM, // u.p = css_tfn array, n functions (transform.h)
     CV_FILTER,    // u.p = css_ffn array, n functions (transform.h)
+    CV_GRID_TRACKS, // u.p = css_gitem array, n items (grid.h)
+    CV_GRID_AREAS,  // u.p = css_gareas (grid.h)
+    CV_GRID_LINE,   // a grid line placement (grid.h)
 } css_value_type;
 
 typedef enum {

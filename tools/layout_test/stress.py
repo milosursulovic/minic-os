@@ -164,6 +164,41 @@ CASES = [
     ("deep nested flex with percentage heights",
      page("div { display: flex; height: 100%; flex-wrap: wrap } i { display: block; height: 50% }",
           "<div><i></i>" * 100000 + "x"), 30),
+    ("100k auto-placed grid items",
+     page("div { display: grid; grid-template-columns: repeat(auto-fill, minmax(30px, 1fr)) } i { display: block }",
+          "<div>" + "<i>x</i>" * 100000 + "</div>"), 30),
+    ("100k grid items spanning to the end",
+     page("div { display: grid; grid-template-columns: repeat(1000, auto) }",
+          "<div>" + "".join("<i style='grid-column: %d / -1'>x</i>" % (k % 1000 + 1) for k in range(100000))
+          + "</div>"), 30),
+    ("100k dense-packed grid items",
+     page("div { display: grid; grid-template-columns: repeat(50, 10px); grid-auto-flow: dense } i { display: block }",
+          "<div>" + "".join("<i style='grid-column: span %d'></i>" % (k * 7 % 13 + 1) for k in range(100000))
+          + "</div>"), 30),
+    ("100k grid items locked to one row",
+     page("div { display: grid } i { grid-row: 3 }", "<div>" + "<i>x</i>" * 100000 + "</div>"), 30),
+    ("grid with a million tracks and huge lines",
+     page("div { display: grid; grid-template-columns: repeat(1000000, 1px 2px); "
+          "grid-template-rows: repeat(auto-fill, 1px); height: 1e9px }",
+          "<div><i style='grid-column: 9999999'>a</i><i style='grid-row: -9999999 / span 9999999'>b</i>"
+          "<i style='grid-column: 1 / span 5000000'>c</i><i style='grid-area: 500000 / 3 / 600000 / 1999999'>d</i>"
+          + "<i>x</i>" * 1000 + "</div>"), 30),
+    ("grid with 100k named lines and 1000 areas",
+     page("div { display: grid; grid-template-columns: " + " ".join("[n%d] 2px" % k for k in range(100000)) + "; "
+          "grid-template-areas: " + " ".join("'" + " ".join("a%d" % (r * 40 + c) for c in range(40)) + "'"
+                                              for r in range(25)) + " }",
+          "<div>" + "".join("<i style='grid-column: n%d / n%d 3'></i><i style='grid-area: a%d'></i>"
+                            % (k * 31 % 100000, k * 17 % 100000, k % 1000) for k in range(10000)) + "</div>"), 30),
+    ("deep nested grids",
+     page("div { display: grid; grid-template-columns: 1fr minmax(0, auto); padding: 1px }", "<div>" * 100000 + "x"),
+     30),
+    ("deep nested intrinsic grids",
+     page("span { display: inline-grid; grid-template-columns: auto 1fr; padding: 1px }",
+          deep(2000, "span", "a b c")), 20),
+    ("absurd grid sizes",
+     page("div { display: grid; grid-template-columns: repeat(auto-fit, minmax(1e9px, 1fr)) 1e9fr 0.000001fr; "
+          "grid-template-rows: 1e30px fit-content(1e12px); gap: 1e9px 1e9% }",
+          "<div><i>a</i><i style='grid-column: span 1000'>b</i><i style='margin: -1e9px'>c</i></div>"), 30),
     ("every glyph of the BMP", page("", "<p>" + "".join(chr(c) + " " for c in range(0x20, 0x10000)
                                                         if not 0xD800 <= c < 0xE000) + "</p>"), 60),
     ("every glyph of the BMP, bold italic mono", page("p { font: italic bold 16px monospace }", "<p>" + "".join(

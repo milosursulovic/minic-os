@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body { margin: 8px; font: 16px sans-serif; }
+.g { display: grid; margin: 4px 0; border: 1px solid #888; }
+i { display: block; background: #9cf; font-style: normal; }
+b { display: block; background: #fc9; font-weight: normal; }
+</style>
+</head>
+<body>
+<!-- fixed, percentage and fr tracks -->
+<div class="g" style="grid-template-columns: 100px 50px 30%"><i>a</i><i>b</i><i>c</i><i>d</i></div>
+<div class="g" style="grid-template-columns: 1fr 2fr 1fr; gap: 5px 10px"><i>a</i><i>b</i><i>c</i><i>d</i><i>e</i></div>
+<div class="g" style="grid-template-columns: 100px 1fr; grid-template-rows: 30px 1fr; height: 120px"><i>a</i><i>b</i><i>c</i><i>d</i></div>
+<div class="g" style="grid-template-columns: repeat(7, 1fr); width: 333px"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i></div>
+<div class="g" style="grid-template-columns: 0.5fr 0.25fr; width: 400px"><i>a</i><i>b</i></div>
+
+<!-- intrinsic tracks -->
+<div class="g" style="grid-template-columns: auto auto; width: 400px"><i>short</i><i>a longer piece of text</i></div>
+<div class="g" style="grid-template-columns: min-content max-content auto"><i>one two three</i><i>four five</i><i>six</i></div>
+<div class="g" style="grid-template-columns: minmax(50px, 100px) minmax(0, 1fr) fit-content(80px)"><i>a</i><i>b</i><i>some words that wrap</i></div>
+<div class="g" style="grid-template-columns: fit-content(200px) 1fr"><i>tiny</i><i>x</i></div>
+<div class="g" style="grid-template-columns: 1fr 1fr; width: 200px"><i>averyveryverylongword</i><i>b</i></div>
+<div class="g" style="grid-template-columns: minmax(0, 1fr) 1fr; width: 200px"><i>averyveryverylongword</i><i>b</i></div>
+<div class="g" style="grid-template-columns: auto 1fr auto"><i>left</i><i>middle</i><i>right</i></div>
+
+<!-- spanning items -->
+<div class="g" style="grid-template-columns: auto auto auto"><i style="grid-column: span 2">spanning two columns here</i><i>c</i><i>d</i><i>e</i><i>f</i></div>
+<div class="g" style="grid-template-columns: 50px auto 1fr; width: 300px"><i style="grid-column: 1 / 3">a wide one spanning</i><i>c</i><i>d</i><i>e</i></div>
+<div class="g" style="grid-template-columns: min-content auto"><i style="grid-column: span 2">x x x x x x x x x x</i><i>yy</i><i>z</i></div>
+
+<!-- explicit placement, negative lines, implicit tracks -->
+<div class="g" style="grid-template-columns: repeat(3, 60px); grid-auto-rows: 20px"><i style="grid-column: 3; grid-row: 2">a</i><i style="grid-column: -2 / -1">b</i><i>c</i><i style="grid-row: 4">d</i><i style="grid-column: 5">e</i></div>
+<div class="g" style="grid-template-columns: 40px 40px; grid-auto-columns: 25px 15px"><i style="grid-column: -5">a</i><i style="grid-column: 6">b</i><i>c</i></div>
+<div class="g" style="grid-auto-flow: column; grid-template-rows: 20px 20px"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i></div>
+<div class="g" style="grid-template-columns: repeat(4, 50px); grid-auto-flow: row dense"><i style="grid-column: span 3">a</i><i style="grid-column: span 2">b</i><i>c</i><i>d</i></div>
+<div class="g" style="grid-template-columns: repeat(4, 50px)"><i style="grid-column: span 3">a</i><i style="grid-column: span 2">b</i><i>c</i><i>d</i></div>
+<div class="g" style="grid-template-columns: repeat(3, 50px)"><i style="grid-row: 2">a</i><i style="grid-row: 2">b</i><i>c</i><i style="grid-column: 2">d</i><i style="grid-column: 1">e</i></div>
+
+<!-- named lines and areas -->
+<div class="g" style="grid-template-columns: [a] 30px [b c] 40px [d] repeat(2, [e] 20px) [f]"><i style="grid-column: c / e 2">x</i><i style="grid-column: e / f">y</i><i style="grid-column: b / span d">z</i><i style="grid-column: zz">w</i></div>
+<div class="g" style="grid-template: 'h h h' 20px 'n m s' 40px 'f f f' auto / 50px 1fr 60px"><i style="grid-area: f">footer</i><i style="grid-area: h">header</i><i style="grid-area: m">main</i><i style="grid-area: n">nav</i><i style="grid-area: s">side</i></div>
+<div class="g" style="grid-template-areas: 'a b' 'a c'; grid-template-columns: 70px 30px"><i style="grid-row: a; grid-column: a">a</i><i style="grid-column: c-start">c</i><i style="grid-area: b">b</i></div>
+
+<!-- auto-fill / auto-fit -->
+<div class="g" style="grid-template-columns: repeat(auto-fill, 70px); width: 300px; gap: 4px"><i>a</i><i>b</i><i>c</i><i>d</i><i>e</i></div>
+<div class="g" style="grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); width: 300px"><i>a</i><i>b</i></div>
+<div class="g" style="grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); width: 300px"><i>a</i><i>b</i></div>
+<div class="g" style="grid-template-columns: 20px repeat(auto-fill, 30px) 20px; width: 200px; column-gap: 3px"><i>a</i><i>b</i><i>c</i><i>d</i><i>e</i><i>f</i><i>g</i></div>
+
+<!-- alignment -->
+<div class="g" style="grid-template-columns: 100px 100px; grid-auto-rows: 50px; justify-items: center; align-items: end"><i>a</i><i>b</i><i style="justify-self: end; align-self: start">c</i><i style="justify-self: stretch; align-self: center">d</i></div>
+<div class="g" style="grid-template-columns: 60px 60px; width: 300px; height: 100px; justify-content: space-between; align-content: center"><i>a</i><i>b</i><i>c</i></div>
+<div class="g" style="grid-template-columns: 60px 60px 60px; width: 300px; justify-content: space-evenly"><i>a</i><i>b</i><i>c</i></div>
+<div class="g" style="grid-template-columns: 60px 60px; width: 300px; justify-content: space-around; justify-content: center"><i>a</i><i>b</i></div>
+<div class="g" style="grid-template-columns: 100px; grid-auto-rows: 60px"><i style="margin: auto">auto</i><i style="margin-left: auto">ml</i><i style="width: 40px; height: 20px">sized</i></div>
+<div class="g" style="height: 100px"><i>a</i><i>b</i></div>
+<div class="g" style="height: 100px; align-content: start"><i>a</i><i>b</i></div>
+
+<!-- sizes, margins, padding, nesting -->
+<div class="g" style="grid-template-columns: 1fr 1fr; padding: 10px; border-width: 3px"><i style="margin: 5px 10px; padding: 4px">a</i><i style="border: 2px solid #000">b</i></div>
+<div class="g" style="grid-template-columns: auto 1fr; width: 300px"><i style="width: 80px">w</i><i style="min-width: 150px">mw</i></div>
+<div class="g" style="grid-template-columns: 1fr 2fr"><div class="g" style="grid-template-columns: 1fr 1fr; margin: 0"><i>n1</i><i>n2</i></div><i>outer</i></div>
+<div class="g" style="grid-template-columns: 100px 100px"><i>one line</i><i>several lines of text in a narrow column</i></div>
+<div class="g" style="grid-template-columns: 1fr; grid-template-rows: 1fr 2fr; height: 90px"><i>a</i><i>b</i></div>
+<div class="g" style="grid-template-rows: 20% 30px"><i>a</i><i>b</i></div>
+<div class="g" style="grid-template-columns: 100px 100px; row-gap: 7%; height: 100px"><i>a</i><i>b</i><i>c</i></div>
+
+<!-- intrinsic sizes of grid containers -->
+<div style="float: left; clear: left"><div class="g" style="grid-template-columns: auto auto"><i>abc def</i><i>ghi</i></div></div>
+<div style="float: left; clear: left"><div class="g" style="grid-template-columns: 1fr 1fr"><i>abc</i><i>longer word</i></div></div>
+<div style="float: left; clear: left"><div class="g" style="grid-template-columns: 50px minmax(20px, 1fr) 2fr"><i>x</i><i>y</i><i>zz zz</i></div></div>
+<div style="float: left; clear: left"><div class="g" style="grid-template-columns: repeat(3, auto); column-gap: 10px"><i>a</i><i style="grid-column: span 2">spans two</i><i>c</i></div></div>
+<div style="clear: both"></div>
+<span style="display: inline-grid; grid-template-columns: 30px 30px; border: 1px solid #000">x<i>y</i></span> text after <span style="display: inline-grid">a<br>b</span> end
+
+<!-- order, anonymous items, text, positioned -->
+<div class="g" style="grid-template-columns: 50px 50px 50px"><i style="order: 2">a</i><i>b</i><i style="order: -1">c</i></div>
+<div class="g" style="grid-template-columns: 80px 80px">text run<i>item</i>another run</div>
+<div class="g" style="grid-template-columns: 80px 80px; position: relative"><i>a</i><i style="position: absolute; top: 5px; right: 5px">abs</i><i>b</i></div>
+<div class="g" style="grid-template-columns: 120px 120px; align-items: baseline"><i style="font-size: 30px">big</i><i>small</i></div>
+<div class="g" style="grid-template-columns: 100px 100px; align-items: start"><img src="img/alpha.png"><img src="img/s420.jpg" style="width: 100%"></div>
+<div class="g" style="grid-template-columns: 100px 100px; grid-auto-rows: 80px"><img src="img/alpha.png"><img src="img/s420.jpg" style="justify-self: stretch; align-self: stretch"></div>
+</body>
+</html>

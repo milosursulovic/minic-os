@@ -123,7 +123,7 @@ static void layout_at_width(lctx* l, lbox* c, lu w, lu cw, lu cb_h) {
         return;
     }
     if (c->kind == LB_TABLE) {
-        ltable_layout(l, c, w + c->m[1] + c->m[3], cb_h, true);
+        ltable_layout(l, c, w + c->m[1] + c->m[3], cb_h, LTABLE_INLINE);
         ledges(c, cw, NULL, NULL);
         return;  // a table is at least as wide as its columns
     }
@@ -141,7 +141,7 @@ static void set_height(lctx* l, lbox* c, lu h, lu cw, lu cb_h) {
         c->flags |= LBF_FIXED_H;
         c->forced_h = h;
         if (c->kind == LB_TABLE) {
-            ltable_layout(l, c, c->w + c->m[1] + c->m[3], cb_h, true);
+            ltable_layout(l, c, c->w + c->m[1] + c->m[3], cb_h, LTABLE_INLINE);
             ledges(c, cw, NULL, NULL);
         } else {
             lblock_content(l, c, cb_h);

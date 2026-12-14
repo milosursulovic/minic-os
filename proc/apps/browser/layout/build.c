@@ -331,7 +331,7 @@ static bool inline_run(const lbox* b) {
 // always wrapped: each is an anonymous flex item.
 static void fix_container(lctx* l, lbox* b) {
     bool parts = false;
-    bool flex = (b->flags & LBF_FLEX) != 0;
+    bool flex = (b->flags & (LBF_FLEX | LBF_GRID)) != 0;
     bool blocks = flex;
     for (lbox* c = b->first; c; c = c->next) {
         parts |= is_table_part(c);
@@ -435,9 +435,12 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         kind = LB_INLINE;
         break;
     case K_INLINE_BLOCK:
-    case K_INLINE_GRID:
         kind = LB_BLOCK;
         flags = LBF_INLINE_LEVEL | LBF_BFC;
+        break;
+    case K_INLINE_GRID:
+        kind = LB_BLOCK;
+        flags = LBF_INLINE_LEVEL | LBF_BFC | LBF_GRID;
         break;
     case K_INLINE_FLEX:
         kind = LB_BLOCK;
@@ -475,9 +478,12 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         flags = LBF_LIST_ITEM;
         break;
     case K_FLOW_ROOT:
-    case K_GRID:
         kind = LB_BLOCK;
         flags = LBF_BFC;
+        break;
+    case K_GRID:
+        kind = LB_BLOCK;
+        flags = LBF_BFC | LBF_GRID;
         break;
     case K_FLEX:
         kind = LB_BLOCK;
@@ -487,8 +493,12 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         kind = LB_BLOCK;
         break;
     }
-    if (n->ns == DOM_NS_HTML && n->tag == TAG_BR && kind == LB_INLINE) {
+    if (n->ns == DOM_NS_HTML && n->tag == TAG_BR
+        && (kind == LB_INLINE || (kind == LB_BLOCK && st->item && st->orig_inline))) {
+        // A <br> stays a line break in a flex or grid container too (Blink's
+        // LayoutBR): part of the anonymous item around its inline run.
         kind = LB_BR;
+        flags = 0;
     } else if (replaced(n)) {
         kind = LB_REPLACED;
         flags = (d == K_INLINE || d == K_INLINE_BLOCK || d == K_INLINE_FLEX || d == K_INLINE_GRID

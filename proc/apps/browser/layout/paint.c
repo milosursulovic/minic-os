@@ -1837,7 +1837,7 @@ static void paint_phase(layout_painter* p, canvas* c, const lbox* b, int phase, 
                     }
                 }
             }
-        } else if (b->flags & LBF_FLEX) {
+        } else if (b->flags & (LBF_FLEX | LBF_GRID)) {
             if (phase == PH_FG) {
                 paint_flex_items(p, c, b, depth);
             }

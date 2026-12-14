@@ -16,7 +16,8 @@ css_host_test then styles each page with Chrome's viewport, and every
 (element, property) pair is compared: numbers within 0.01 (px values are
 floats both sides). Pairs whose value depends on layout in Chrome (our
 value holds a percentage or calc(), or is an auto margin - Chrome gives
-the used value) are counted as skipped, not compared. Two rates: all
+the used value; a grid container's grid-template-rows/-columns are its
+track sizes) are counted as skipped, not compared. Two rates: all
 pairs, and the "set" ones - where Chrome's value differs from the root
 element's, so properties nobody touched can't pad the number. Exits 1 if
 either is below 95%. Chrome runs with a light color scheme (this browser's).
@@ -126,7 +127,9 @@ def main():
         for key, value in theirs.items():
             mine = ours.get(key)
             if mine is not None and ("%" in mine or "calc(" in mine
-                                     or (key[1].startswith("margin-") and mine == "auto")):
+                                     or (key[1].startswith("margin-") and mine == "auto")
+                                     or (key[1] in ("grid-template-rows", "grid-template-columns")
+                                         and ours.get((key[0], "display")) in ("grid", "inline-grid"))):
                 s += 1
                 continue
             t += 1

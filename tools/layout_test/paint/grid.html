@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+html { background: white; }
+body { margin: 8px; font-size: 0; line-height: 0; }
+.g { display: grid; grid-template-columns: repeat(5, 60px); grid-auto-rows: 50px; gap: 6px; margin-bottom: 10px; width: 500px; background: #eee; }
+</style>
+</head>
+<body>
+<!-- items sharing cells overlap: later ones paint over earlier ones, each atomically -->
+<div class="g"><div style="grid-area: 1 / 1 / 3 / 3; background: #e33"><div style="margin: 10px; height: 20px; background: #fc0"></div></div><div style="grid-area: 2 / 2 / 3 / 4; background: #3a3"><span style="display: inline-block; width: 20px; height: 20px; background: #000"></span></div><div style="grid-area: 1 / 2; margin: 10px; background: #36e"></div></div>
+<!-- order changes the painting order; z-index on items without position -->
+<div class="g"><div style="order: 2; grid-area: 1 / 1 / 3 / 3; background: #e33"></div><div style="grid-area: 1 / 2 / 3 / 4; background: #3a3"></div><div style="grid-area: 2 / 3 / 3 / 5; z-index: -1; background: #a0a"></div><div style="grid-area: 1 / 4 / 2 / 6; z-index: 1; background: #fa0"></div><div style="grid-area: 1 / 5 / 3 / 6; background: #0aa"></div></div>
+<!-- a positioned item, alignment, a grid over a float outside -->
+<div style="float: left; width: 40px; height: 100px; background: #c99"></div>
+<div class="g" style="justify-items: center; align-items: end"><div style="width: 30px; height: 20px; background: #9c9"></div><div style="grid-column: 2 / 5; height: 30px; background: #99c; position: relative; top: 30px"></div><div style="justify-self: stretch; align-self: stretch; background: #cc9; grid-row: 2"></div></div>
+<!-- an abspos child of a grid, collapsed auto-fit tracks, a nested grid -->
+<div class="g" style="grid-template-columns: repeat(auto-fit, 40px); justify-content: center; position: relative"><div style="background: #e93"></div><div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: #333"><div style="background: #9ce"></div><div style="background: #ce9"></div></div><div style="position: absolute; right: 10px; top: 10px; width: 50px; height: 20px; background: #39e"></div></div>
+</body>
+</html>

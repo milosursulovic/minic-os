@@ -37,6 +37,11 @@ enum {
     PK_TRANSFORM, // transform (transform.c)
     PK_TORIGIN,  // transform-origin
     PK_FILTER,   // filter
+    PK_GTRACKS,  // grid-template-rows/-columns (grid.c)
+    PK_GAUTO,    // grid-auto-rows/-columns
+    PK_GAREAS,   // grid-template-areas
+    PK_GFLOW,    // grid-auto-flow
+    PK_GLINE,    // grid-row-start etc.
 };
 
 #define PF_D (PF_DUMP)
@@ -143,6 +148,20 @@ enum {
     X(ORDER, "order", PF_D, PK_INT, "0", "")                                                                           \
     X(ROW_GAP, "row-gap", PF_D | PF_PCT, PK_LEN, "normal", "normal")                                                   \
     X(COLUMN_GAP, "column-gap", PF_D | PF_PCT, PK_LEN, "normal", "normal")                                             \
+    X(GRID_TEMPLATE_ROWS, "grid-template-rows", PF_D, PK_GTRACKS, "none", "")                                          \
+    X(GRID_TEMPLATE_COLUMNS, "grid-template-columns", PF_D, PK_GTRACKS, "none", "")                                    \
+    X(GRID_TEMPLATE_AREAS, "grid-template-areas", PF_D, PK_GAREAS, "none", "")                                         \
+    X(GRID_AUTO_ROWS, "grid-auto-rows", PF_D, PK_GAUTO, "auto", "")                                                    \
+    X(GRID_AUTO_COLUMNS, "grid-auto-columns", PF_D, PK_GAUTO, "auto", "")                                              \
+    X(GRID_AUTO_FLOW, "grid-auto-flow", PF_D, PK_GFLOW, "row", "")                                                     \
+    X(GRID_ROW_START, "grid-row-start", PF_D, PK_GLINE, "auto", "")                                                    \
+    X(GRID_COLUMN_START, "grid-column-start", PF_D, PK_GLINE, "auto", "")                                              \
+    X(GRID_ROW_END, "grid-row-end", PF_D, PK_GLINE, "auto", "")                                                        \
+    X(GRID_COLUMN_END, "grid-column-end", PF_D, PK_GLINE, "auto", "")                                                  \
+    X(JUSTIFY_ITEMS, "justify-items", PF_D, PK_KW, "normal",                                                           \
+      "normal stretch start end center self-start self-end flex-start flex-end left right baseline legacy")         \
+    X(JUSTIFY_SELF, "justify-self", PF_D, PK_KW, "auto",                                                               \
+      "auto normal stretch start end center self-start self-end flex-start flex-end left right baseline")          \
     X(WIDTH, "width", PF_PCT | PF_QUIRKY, PK_LEN, "auto", SIZES)                                                    \
     X(HEIGHT, "height", PF_PCT | PF_QUIRKY, PK_LEN, "auto", SIZES)                                                  \
     X(MIN_WIDTH, "min-width", PF_D | PF_PCT | PF_QUIRKY, PK_LEN, "auto", SIZES)                                        \

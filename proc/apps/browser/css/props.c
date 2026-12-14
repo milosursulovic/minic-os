@@ -2,6 +2,7 @@
 // expansion, computed values and getComputedStyle serialization.
 
 #include "transform.h"
+#include "grid.h"
 #include "props.h"
 
 const char g_css_prop_names[P_COUNT][24] = {
@@ -1150,6 +1151,16 @@ static bool parse_longhand(arena* mem, int p, const css_tokens* ts, uint32_t i, 
         return css_parse_transform_origin(mem, ts, i, end, out);
     case PK_FILTER:
         return css_parse_filter(mem, ts, i, end, out);
+    case PK_GTRACKS:
+        return css_parse_grid_tracks(mem, ts, i, end, out);
+    case PK_GAUTO:
+        return css_parse_grid_auto_tracks(mem, ts, i, end, out);
+    case PK_GAREAS:
+        return css_parse_grid_areas(mem, ts, i, end, out);
+    case PK_GFLOW:
+        return css_parse_grid_flow(ts, i, end, out);
+    case PK_GLINE:
+        return css_parse_grid_line(ts, i, end, out);
     case PK_OPACITY: {
         const css_token* t = &ts->t[i];
         if (end == i + 1 && t->type == CT_PERCENT) {
@@ -1199,6 +1210,11 @@ enum {
     SH_PLACE_ITEMS,
     SH_PLACE_SELF,
     SH_BG_POSITION,
+    SH_GRID_ROW,
+    SH_GRID_COLUMN,
+    SH_GRID_AREA,
+    SH_GRID_TEMPLATE,
+    SH_GRID,
     // Logical shorthands: the two physical longhands of a "block"/"inline" pair.
     SH_PAIR,          // generic two-value pair (margin-block, padding-inline, inset-block, border-block-width...)
     SH_BORDER_PAIR,   // border-block / border-inline (width style color, both sides)
@@ -1272,9 +1288,10 @@ static bool resolve_name(const char* s, uint32_t len, prop_name* r) {
     static const char g_simple[] =
         "margin\0padding\0inset\0border-width\0border-style\0border-color\0border\0border-top\0border-right\0"
         "border-bottom\0border-left\0outline\0font\0background\0list-style\0flex\0flex-flow\0overflow\0"
-        "text-decoration\0gap\0place-content\0place-items\0place-self\0background-position\0";
+        "text-decoration\0gap\0place-content\0place-items\0place-self\0background-position\0grid-row\0"
+        "grid-column\0grid-area\0grid-template\0grid\0";
     uint32_t off = 0;
-    for (int sh = SH_MARGIN; sh <= SH_BG_POSITION; sh++) {
+    for (int sh = SH_MARGIN; sh <= SH_GRID; sh++) {
         uint32_t n = slen(g_simple + off);
         if (css_ieq(s, len, g_simple + off)) {
             r->sh = (uint8_t) sh;
@@ -1376,9 +1393,38 @@ static bool resolve_name(const char* s, uint32_t len, prop_name* r) {
         return true;
     case SH_PLACE_ITEMS:
         add_l(r, P_ALIGN_ITEMS);
+        add_l(r, P_JUSTIFY_ITEMS);
         return true;
     case SH_PLACE_SELF:
         add_l(r, P_ALIGN_SELF);
+        add_l(r, P_JUSTIFY_SELF);
+        return true;
+    case SH_GRID_ROW:
+        add_l(r, P_GRID_ROW_START);
+        add_l(r, P_GRID_ROW_END);
+        return true;
+    case SH_GRID_COLUMN:
+        add_l(r, P_GRID_COLUMN_START);
+        add_l(r, P_GRID_COLUMN_END);
+        return true;
+    case SH_GRID_AREA:
+        add_l(r, P_GRID_ROW_START);
+        add_l(r, P_GRID_COLUMN_START);
+        add_l(r, P_GRID_ROW_END);
+        add_l(r, P_GRID_COLUMN_END);
+        return true;
+    case SH_GRID_TEMPLATE:
+        add_l(r, P_GRID_TEMPLATE_ROWS);
+        add_l(r, P_GRID_TEMPLATE_COLUMNS);
+        add_l(r, P_GRID_TEMPLATE_AREAS);
+        return true;
+    case SH_GRID:
+        add_l(r, P_GRID_TEMPLATE_ROWS);
+        add_l(r, P_GRID_TEMPLATE_COLUMNS);
+        add_l(r, P_GRID_TEMPLATE_AREAS);
+        add_l(r, P_GRID_AUTO_ROWS);
+        add_l(r, P_GRID_AUTO_COLUMNS);
+        add_l(r, P_GRID_AUTO_FLOW);
         return true;
     }
     // Logical names.
@@ -1597,6 +1643,18 @@ static bool parse_bg_shorthand(const sh_ctx* c, uint32_t i, uint32_t end, css_va
 // leaves out get their initial value.
 static bool parse_shorthand(const sh_ctx* c, const prop_name* r, uint32_t i, uint32_t end, css_value* vals) {
     const css_tokens* ts = c->ts;
+    // The grid shorthands may hold any number of components.
+    switch (r->sh) {
+    case SH_GRID_ROW:
+    case SH_GRID_COLUMN:
+        return css_parse_grid_line_pair(ts, i, end, vals);
+    case SH_GRID_AREA:
+        return css_parse_grid_area(ts, i, end, vals);
+    case SH_GRID_TEMPLATE:
+        return css_parse_grid_template(c->mem, ts, i, end, vals);
+    case SH_GRID:
+        return css_parse_grid(c->mem, ts, i, end, vals);
+    }
     uint32_t cs[MAX_COMPS + 1];
     uint32_t n = components(ts, i, end, cs);
     if (n == 0 || n > MAX_COMPS) {
@@ -1651,8 +1709,9 @@ static bool parse_shorthand(const sh_ctx* c, const prop_name* r, uint32_t i, uin
     }
     case SH_PLACE_ITEMS:
     case SH_PLACE_SELF:
-        // The justify part is not supported: accept and drop it.
-        return n <= 2 && comp_longhand(c, r->l[0], cs[0], end, &vals[0]);
+        // One value sets both.
+        return n <= 2 && comp_longhand(c, r->l[0], cs[0], end, &vals[0])
+               && comp_longhand(c, r->l[1], cs[n - 1], end, &vals[1]);
     case SH_BORDER:
     case SH_BORDER_TOP:
     case SH_BORDER_RIGHT:
@@ -2372,6 +2431,12 @@ bool css_compute_style(arena* mem, const css_value* spec, const bool* inherited,
                 return false;
             }
             break;
+        case PK_GTRACKS:
+        case PK_GAUTO:
+            if (!css_compute_grid_tracks(mem, v, &lc, &o)) {
+                return false;
+            }
+            break;
         case PK_FWEIGHT:
             if (v->type == CV_KW) {
                 float pw = par != NULL ? par->v[P_FONT_WEIGHT].num : 400;
@@ -2390,6 +2455,8 @@ bool css_compute_style(arena* mem, const css_value* spec, const bool* inherited,
                 // Chromium's th default: center, unless an alignment was inherited (tr align=right).
                 bool start = par == NULL || par->v[P_TEXT_ALIGN].kw == K_START;
                 o = start ? kw_value(K_CENTER) : par->v[P_TEXT_ALIGN];
+            } else if (p == P_JUSTIFY_ITEMS && v->kw == K_LEGACY) {
+                o.kw = K_NORMAL;  // legacy alone: normal (no parent has "legacy <position>" here)
             }
             break;
         case PK_OPACITY:
@@ -2629,6 +2696,19 @@ void css_serialize(const css_style* s, uint16_t p, hbuf* out) {
         return;
     case PK_FILTER:
         css_put_filter(out, v, s->v[P_COLOR].u.rgb, s->v[P_COLOR].num);
+        return;
+    case PK_GTRACKS:
+    case PK_GAUTO:
+        css_put_grid_tracks(out, v);
+        return;
+    case PK_GAREAS:
+        css_put_grid_areas(out, v);
+        return;
+    case PK_GFLOW:
+        css_put_grid_flow(out, v);
+        return;
+    case PK_GLINE:
+        css_put_grid_line(out, v);
         return;
     case PK_LEN:
         if ((p == P_MIN_WIDTH || p == P_MIN_HEIGHT) && v->type == CV_KW && v->kw == K_AUTO && !s->item) {

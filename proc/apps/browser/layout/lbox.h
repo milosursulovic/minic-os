@@ -51,6 +51,7 @@ enum {
 #define LBF_OPACITY 524288       // opacity below 1: a stacking context painted as a group, z-index 0 unless positioned
 #define LBF_TRANSFORM 1048576    // a transform: a stacking context and containing block, tm its matrix
 #define LBF_FILTER 2097152       // a filter: a stacking context and containing block, painted through it
+#define LBF_GRID 4194304         // display: grid / inline-grid: its children are grid items
 
 typedef struct {
     lu pos;  // the largest positive margin
@@ -221,6 +222,10 @@ lu lflex_layout(lctx* l, lbox* b, lu cw, lu cb_h);
 void lflex_intrinsic(lctx* l, lbox* b, lu* min, lu* max);  // content-box min-/max-content widths
 // The static position of absolutely positioned child c (margin box mw x mh)
 // of flex container f: its margin box's top left from f's border box.
+// grid.c: a grid container's content (b->w set), its content height; and
+// its content-box min-/max-content widths.
+lu lgrid_layout(lctx* l, lbox* b, lu cw, lu cb_h);
+void lgrid_intrinsic(lctx* l, lbox* b, lu* min, lu* max);
 void lflex_static_position(const lbox* f, const lbox* c, lu mw, lu mh, lu* x, lu* y);
 
 // inline.c
@@ -276,7 +281,10 @@ lu lfloat_bottom(const lctx* l);                // of every float, or LU_NONE
 void lfloat_place(lctx* l, const lbox* b, lu mw, lu mh, lu y, lu xl, lu xr, lu* ox, lu* oy);
 
 // table.c
-void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, bool inline_level);
+// mode: LTABLE_BLOCK in normal flow (auto margins), LTABLE_INLINE shrink-to-
+// fit in cb_w, LTABLE_FILL an auto width filling cb_w (a stretched grid item).
+enum { LTABLE_BLOCK, LTABLE_INLINE, LTABLE_FILL };
+void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, int mode);
 void ltable_intrinsic(lctx* l, lbox* t);
 
 static inline lstrut lstrut_of(lu m) {

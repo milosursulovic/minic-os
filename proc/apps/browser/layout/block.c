@@ -326,7 +326,7 @@ void llayout_atomic(lctx* l, lbox* b, lu cb_w, lu cb_h) {
         return;
     }
     if (b->kind == LB_TABLE) {
-        ltable_layout(l, b, cb_w, cb_h, true);
+        ltable_layout(l, b, cb_w, cb_h, LTABLE_INLINE);
         return;
     }
     ledges(b, cb_w, &aml, &amr);
@@ -409,7 +409,7 @@ static bool quirk_container(const lctx* l, const lbox* b) {
 static void layout_child(lctx* l, lbox* c, lu cw, lu cb_h, lu cx, lu cy) {
     bool aml, amr;
     if (c->kind == LB_TABLE) {
-        ltable_layout(l, c, cw, cb_h, false);
+        ltable_layout(l, c, cw, cb_h, LTABLE_BLOCK);
     } else if (c->kind == LB_REPLACED) {
         replaced_size(l, c, cw, cb_h, &aml, &amr);
         horizontal_margins(c, cw, c->w, aml, amr);
@@ -535,8 +535,8 @@ void lblock_content(lctx* l, lbox* b, lu cb_h) {
     bool through = false;  // nothing separates the top and bottom margins
     b->base_first = LU_NONE;
     b->base_last = LU_NONE;
-    if (b->flags & LBF_FLEX) {
-        content_h = lflex_layout(l, b, cw, cb_h);
+    if (b->flags & (LBF_FLEX | LBF_GRID)) {
+        content_h = (b->flags & LBF_GRID) ? lgrid_layout(l, b, cw, cb_h) : lflex_layout(l, b, cw, cb_h);
         b->mt = lstrut_of(own_mt);
         b->mb = lstrut_of(own_mb);
     } else if (b->flags & LBF_INLINE_CHILDREN) {
@@ -772,8 +772,12 @@ void lintrinsic(lctx* l, lbox* b) {
         lu w, h;
         replaced_box(l, b, -1, -1, &w, &h);  // percentages: indefinite
         mn = mx = lmax(w - bp, 0);
-    } else if (b->flags & LBF_FLEX) {
-        lflex_intrinsic(l, b, &mn, &mx);
+    } else if (b->flags & (LBF_FLEX | LBF_GRID)) {
+        if (b->flags & LBF_GRID) {
+            lgrid_intrinsic(l, b, &mn, &mx);
+        } else {
+            lflex_intrinsic(l, b, &mn, &mx);
+        }
         ledges(b, 0, NULL, NULL);  // the items' contributions don't touch b, but be safe
     } else if (b->flags & LBF_INLINE_CHILDREN) {
         linline_intrinsic(l, b, &mn, &mx);
@@ -885,7 +889,7 @@ void lposition_oof(lctx* l, lbox* b, lu cbx, lu cby, lu cbw, lu cbh) {
         laid = true;
     } else if (b->kind == LB_TABLE) {
         lu avail = cbw - (la ? (ra ? sx : right) : left) - ml - mr;
-        ltable_layout(l, b, lmax(avail, 0), cbh, true);
+        ltable_layout(l, b, lmax(avail, 0), cbh, LTABLE_INLINE);
         ledges(b, cbw, NULL, NULL);  // the table may have reused them
         w = b->w;
         h = b->h;

@@ -602,7 +602,7 @@ static void distribute_excess(const tgrid* g, lu* rh, int64_t extra) {
     }
 }
 
-void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, bool inline_level) {
+void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, int mode) {
     bool aml, amr;
     ledges(t, cb_w, &aml, &amr);
     tgrid g;
@@ -626,7 +626,8 @@ void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, bool inline_level) {
         }
         content = lmax(w - bp, smin);
     } else {
-        content = lmin(lmax(smin, avail - bp), smax);
+        content = lmax(smin, avail - bp);
+        content = mode == LTABLE_FILL ? content : lmin(content, smax);
     }
     for (lbox* c = t->first; c; c = c->next) {
         if (c->kind == LB_TCAPTION) {
@@ -664,7 +665,7 @@ void ltable_layout(lctx* l, lbox* t, lu cb_w, lu cb_h, bool inline_level) {
         }
     }
     t->w = content + bp;
-    if (!inline_level) {
+    if (mode == LTABLE_BLOCK) {
         lu free = cb_w - t->w - (aml ? 0 : t->m[3]) - (amr ? 0 : t->m[1]);
         if (aml && amr) {
             free = lmax(free, 0);
