@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body { margin: 8px; font: 16px sans-serif; }
+.m { display: grid-lanes; width: 600px; gap: 10px; margin: 4px 0; border: 1px solid #888; }
+.f { grid-template-columns: repeat(4, 100px); }
+i { display: block; height: 20px; background: #39c; } i:nth-child(2n) { background: #c93; }
+b { display: block; background: #fc9; font-weight: normal; }
+</style>
+</head>
+<!-- lanes sized by every auto item as if it were in each of them -->
+<div class="m" style="grid-template-columns: auto auto 1fr"><i style="width: 50px"></i><i style="width: 100px"></i><i style="width: 150px"></i><i style="width: 30px; height: 5px"></i></div>
+<div class="m" style="grid-template-columns: auto auto auto"><i style="width: 50px"></i><i style="width: 100px; grid-column: 2"></i><i style="width: 150px; grid-column: 3"></i></div>
+<div class="m" style="grid-template-columns: auto auto auto auto"><i style="width: 50px"></i><i style="width: 250px; grid-column: span 2"></i></div>
+<div class="m" style="grid-template-columns: repeat(auto-fill, 120px)"><i></i><i></i><i></i></div>
+<div class="m" style="grid-template-columns: auto 2fr 1fr; gap: 5px 20px"><i style="width: 80px"></i><i style="width: 10px; height: 40px"></i><i style="width: 300px"></i></div>
+<!-- placement: the lowest lane within the tolerance, the first from the cursor -->
+<div class="m f"><i style="height: 50px"></i><i style="height: 10px"></i><i style="height: 30px; grid-column: span 2"></i><i></i><i></i><i style="height: 15px"></i></div>
+<div class="m f"><i style="height: 50px"></i><i style="height: 10px; grid-column: 3"></i><i style="height: 30px"></i><i></i><i style="grid-column: 1"></i><i></i></div>
+<div class="m f" style="fit-tolerance: 0"><i style="height: 21px"></i><i></i><i style="height: 22px"></i><i style="height: 20.5px"></i><i></i></div>
+<div class="m f" style="fit-tolerance: infinite"><i style="height: 50px"></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="m f" style="fit-tolerance: 2em"><i style="height: 50px"></i><i style="height: 25px"></i><i></i><i style="height: 45px"></i><i></i><i></i></div>
+<div class="m f"><i style="grid-column: 2 / 4"></i><i></i><i></i><i style="grid-column: span 3"></i><i></i></div>
+<div class="m" style="grid-template-columns: repeat(2, 100px)"><i style="grid-column: 4"></i><i></i><i></i><i></i><i style="grid-column: span 5"></i></div>
+<div class="m f"><i style="height: 20px; grid-column: span 2"></i><i style="height: 20px"></i><i></i><i></i><i></i></div>
+<!-- dense: holes are filled -->
+<div class="m f" style="grid-lanes-pack: dense"><i style="height: 50px; grid-column: span 2"></i><i style="height: 10px"></i><i style="height: 10px"></i><i style="height: 100px; grid-column: span 4"></i><i style="height: 5px"></i><i style="height: 5px"></i></div>
+<div class="m f" style="grid-lanes-pack: dense"><i style="height: 80px"></i><i style="height: 10px"></i><i style="height: 90px; grid-column: 2 / 5"></i><i style="height: 30px; grid-column: span 2"></i><i style="height: 12px; grid-column: 3"></i><i style="height: 12px"></i><i style="height: 40px"></i></div>
+<div class="m f" style="grid-lanes-pack: dense; fit-tolerance: 0"><i style="height: 30px; grid-column: span 3"></i><i style="height: 5px"></i><i style="height: 60px; grid-column: span 4"></i><i style="height: 8px"></i><i style="height: 8px"></i><i style="height: 8px"></i></div>
+<!-- reversed fill and track order, alignment in the stacking axis -->
+<div class="m f" style="grid-lanes-direction: column fill-reverse; height: 200px"><i style="height: 50px"></i><i></i><i></i><i></i><i></i></div>
+<div class="m f" style="grid-lanes-direction: column fill-reverse"><i style="height: 50px"></i><i></i><i></i><i></i><i></i></div>
+<div class="m f" style="grid-lanes-direction: column track-reverse"><i style="height: 50px"></i><i></i><i style="grid-column: 1"></i><i></i><i></i></div>
+<div class="m f" style="grid-lanes-direction: column track-reverse fill-reverse"><i style="height: 50px"></i><i></i><i style="grid-column: span 2"></i><i></i><i></i></div>
+<div class="m f" style="align-items: end; height: 100px"><i style="height: 50px"></i><i></i><i style="align-self: center"></i><i></i><i style="align-self: start"></i><i style="align-self: center"></i></div>
+<div class="m f" style="align-content: end; height: 100px; justify-content: center"><i></i><i style="height: 40px"></i></div>
+<div class="m f" style="align-content: center; height: 100px; justify-content: space-between"><i></i><i style="height: 40px"></i></div>
+<!-- row lanes -->
+<div class="m" style="grid-template-rows: 50px 60px; height: 200px"><i style="width: 50px"></i><i style="width: 70px"></i><i style="width: 30px"></i></div>
+<div class="m" style="grid-lanes-direction: row fill-reverse; grid-template-rows: 30px 40px; width: 300px"><i style="width: 50px"></i><i style="width: 80px"></i><i style="width: 20px"></i></div>
+<div class="m" style="grid-lanes-direction: row; grid-template-rows: 20px 30px; width: 200px; justify-content: end"><i style="width: 50px"></i><i style="width: 70px"></i><i style="width: 30px"></i></div>
+<!-- grid-template-rows are ignored for column lanes -->
+<div class="m" style="grid-template-columns: 100px 100px; grid-template-rows: 30px"><i></i><i style="height: 50px"></i><i></i></div>
+<div class="m" style="grid-template-columns: 100px 100px; padding: 5px 7px"><i></i><i style="position: absolute; width: 10px"></i><i></i></div>
+</body>
+</html>

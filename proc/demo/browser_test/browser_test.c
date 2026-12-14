@@ -234,7 +234,9 @@ static const char suite_http[] =
     "/paintpages/opacity_blend.html /paintpages/table_opacity.html /paintpages/table_borders.html /csspages/transforms.html "
     "/layoutpages/transforms.html /paintpages/transforms.html /paintpages/filters.html /paintpages/filter_colors.html "
     "/paintpages/root_effects.html /csspages/grid.html /layoutpages/grid.html /layoutpages/gridsizing.html "
-    "/paintpages/grid.html /html/links.html ";
+    "/paintpages/grid.html /layoutpages/gridabs.html /csspages/align.html /layoutpages/subgrid.html "
+    "/paintpages/subgrid.html /layoutpages/gridstretch.html /csspages/lanes.html /layoutpages/lanes.html "
+    "/paintpages/lanes.html /html/links.html ";
 static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http /html/doc.html /csspages/linked.html ";
 
 static void run_list(const char* base, const char* list) {

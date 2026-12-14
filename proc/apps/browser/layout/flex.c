@@ -20,16 +20,18 @@ typedef struct {
     lu extra;                        // main axis: borders, paddings and margins
     lu cross;                        // the border-box cross size
     lu ascent;                       // the baseline below the cross-start margin edge
+    lu ldesc;                        // last baseline: the cross-end margin edge below it
     lu viol;                         // resolving: clamped minus unclamped size
     uint16_t align;                  // align-self, resolved
     bool frozen, stretch;
     bool ratio_w;                    // a column's replaced item: its auto width follows its height
     bool am_s, am_e, ac_s, ac_e;     // auto margins, main / cross axis (start: left or top)
+    bool last;                       // align-self: last baseline
 } fitem;
 
 typedef struct {
     uint32_t a, z;  // items [a, z)
-    lu cross, pos, max_ascent;
+    lu cross, pos, max_ascent, max_ldesc, max_lasc;
     uint32_t pad;   // a multiple of 8 bytes: nested containers' items follow
 } fline;
 
@@ -75,6 +77,15 @@ static uint16_t align_of(const lbox* b, const lbox* c) {
         return align_items(b);
     }
     return a == K_NORMAL ? K_STRETCH : a;
+}
+
+// Whether align_of's alignment is last baseline.
+static bool align_last(const lbox* b, const lbox* c) {
+    const css_value* v = (c->flags & LBF_ANON) ? NULL : &c->st->v[P_ALIGN_SELF];
+    if (v == NULL || v->type != CV_KW || v->kw == K_AUTO) {
+        v = &b->st->v[P_ALIGN_ITEMS];
+    }
+    return v->type == CV_KW && v->kw == K_BASELINE && (v->n & CSS_ALIGN_LAST);
 }
 
 static bool pct_height(const lbox* c) {
@@ -287,6 +298,7 @@ static void setup_item(lctx* l, lbox* b, uint32_t base, uint32_t k, lu cw, lu de
     it->grow = anon ? 0.0f : c->st->v[P_FLEX_GROW].num;
     it->shrink = anon ? 1.0f : c->st->v[P_FLEX_SHRINK].num;
     it->align = align;
+    it->last = align == K_BASELINE && align_last(b, c);
     it->stretch = stretch;
     it->ratio_w = !row && c->kind == LB_REPLACED && !anon && lwidth_value(l, c, P_WIDTH, cw) == LU_NONE
                   && !(align == K_STRETCH && !aml && !amr);
@@ -557,26 +569,32 @@ lu lflex_layout(lctx* l, lbox* b, lu cw, lu cb_h) {
         f = &items_of(l, base)[k];
         f->cross = row ? c->h : c->w;
         f->ascent = c->m[0] + (c->base_first != LU_NONE ? c->base_first : c->h);
+        f->ldesc = c->m[2] + (c->base_last != LU_NONE ? c->h - c->base_last : 0);
     }
 
     // Line cross sizes (9.4).
     int64_t lines_sum = 0;
     for (uint32_t i = 0; i < nl; i++) {
         fline* ln = &lines_of(l, lbase)[i];
-        lu mx = 0, asc = 0, desc = 0;
+        lu mx = 0, asc = 0, desc = 0, lasc = 0, ldesc = 0;
         for (uint32_t k = ln->a; k < ln->z; k++) {
             const fitem* f = &items_of(l, base)[k];
             const lbox* c = f->box;
             lu outer = f->cross + (row ? c->m[0] + c->m[2] : c->m[1] + c->m[3]);
-            if (row && f->align == K_BASELINE && !f->ac_s && !f->ac_e) {
+            if (row && f->align == K_BASELINE && !f->ac_s && !f->ac_e && f->last) {
+                ldesc = lmax(ldesc, f->ldesc);
+                lasc = lmax(lasc, outer - f->ldesc);
+            } else if (row && f->align == K_BASELINE && !f->ac_s && !f->ac_e) {
                 asc = lmax(asc, f->ascent);
                 desc = lmax(desc, outer - f->ascent);
             } else {
                 mx = lmax(mx, outer);
             }
         }
-        ln->cross = lmax(mx, asc + desc);
+        ln->cross = lmax(lmax(mx, asc + desc), lasc + ldesc);
         ln->max_ascent = asc;
+        ln->max_ldesc = ldesc;
+        ln->max_lasc = lasc;
         lines_sum += ln->cross;
     }
     lu cross_size;
@@ -734,7 +752,13 @@ lu lflex_layout(lctx* l, lbox* b, lu cw, lu cb_h) {
                     off = cfree / 2;
                     break;
                 case K_BASELINE:
-                    off = ln.max_ascent - f->ascent;
+                    if (f->last && wrap_rev) {
+                        // Aligned at the cross end (the top), by the last baselines.
+                        lu outer = f->cross + c->m[0] + c->m[2];
+                        off = cfree - (ln.max_lasc - (outer - f->ldesc));
+                    } else {
+                        off = f->last ? cfree - (ln.max_ldesc - f->ldesc) : ln.max_ascent - f->ascent;
+                    }
                     break;
                 default:
                     off = 0;

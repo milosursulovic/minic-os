@@ -77,7 +77,7 @@ def make_ref(chrome, page, ref, work):
     # Headless Chrome now and then ends a run before the page's fonts and
     # images are in: try again.
     for _ in range(3):
-        r = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--window-size=800,600",
+        r = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--enable-blink-features=CSSGridLanesLayout", "--hide-scrollbars", "--window-size=800,600",
                             "--virtual-time-budget=10000", "--blink-settings=preferredColorScheme=1", "--dump-dom",
                             url], capture_output=True, timeout=120)
         m = re.search(rb'<pre id="__layoutdump">(.*?)</pre>', r.stdout, re.S)

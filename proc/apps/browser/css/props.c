@@ -1071,6 +1071,63 @@ static bool parse_bg(arena* mem, int p, const css_tokens* ts, uint32_t i, uint32
     return layer_list(mem, items, nl, out);
 }
 
+// Box Alignment 3's values: one keyword from the property's list, or
+// [first | last] baseline, [safe | unsafe] <position> (self or content
+// positions: not normal/stretch/auto/baseline/space-*), and for
+// justify-items legacy [left | right | center] in either order.
+static bool parse_align(int p, const css_tokens* ts, uint32_t i, uint32_t end, css_value* out) {
+    const css_token* w[3];
+    uint32_t n = 0;
+    for (uint32_t k = css_skip_ws(ts, i, end); k < end; k = css_skip_ws(ts, k + 1, end)) {
+        if (n == 2 || ts->t[k].type != CT_IDENT) {
+            return false;
+        }
+        w[n++] = &ts->t[k];
+    }
+    const char* list = prop_keywords(p);
+    if (n == 1) {
+        if (!in_list(list, w[0]->s, w[0]->len)) {
+            return false;
+        }
+        *out = kw_value(kw_find(w[0]->s, w[0]->len));
+        return true;
+    }
+    if (n != 2) {
+        return false;
+    }
+    uint16_t a = kw_find(w[0]->s, w[0]->len), b = kw_find(w[1]->s, w[1]->len);
+    if (!in_list(list, w[1]->s, w[1]->len) && !(a == K_LEGACY || b == K_LEGACY)) {
+        return false;
+    }
+    if ((a == K_FIRST || a == K_LAST) && b == K_BASELINE) {
+        if (a == K_LAST && p == P_ALIGN_CONTENT) {
+            return false; // Chrome takes no last baseline for content
+        }
+        *out = kw_value(K_BASELINE);
+        out->n = a == K_LAST ? CSS_ALIGN_LAST : 0;
+        return true;
+    }
+    if (a == K_SAFE || a == K_UNSAFE) {
+        if (b == K_NORMAL || b == K_STRETCH || b == K_AUTO || b == K_BASELINE || b == K_LEGACY
+            || b == K_SPACE_BETWEEN || b == K_SPACE_AROUND || b == K_SPACE_EVENLY) {
+            return false;
+        }
+        *out = kw_value(b);
+        out->n = a == K_SAFE ? CSS_ALIGN_SAFE : CSS_ALIGN_UNSAFE;
+        return true;
+    }
+    if (p == P_JUSTIFY_ITEMS && (a == K_LEGACY) != (b == K_LEGACY)) {
+        uint16_t pos = a == K_LEGACY ? b : a;
+        if (pos != K_LEFT && pos != K_RIGHT && pos != K_CENTER) {
+            return false;
+        }
+        *out = kw_value(pos);
+        out->n = CSS_ALIGN_LEGACY;
+        return true;
+    }
+    return false;
+}
+
 static bool parse_longhand(arena* mem, int p, const css_tokens* ts, uint32_t i, uint32_t end, bool quirks,
                            css_value* out) {
     i = css_skip_ws(ts, i, end);
@@ -1159,8 +1216,39 @@ static bool parse_longhand(arena* mem, int p, const css_tokens* ts, uint32_t i, 
         return css_parse_grid_areas(mem, ts, i, end, out);
     case PK_GFLOW:
         return css_parse_grid_flow(ts, i, end, out);
+    case PK_LDIR: {
+        // normal | [row | column] [fill-reverse || track-reverse]
+        uint16_t kw[3];
+        uint32_t n = 0;
+        for (uint32_t k = css_skip_ws(ts, i, end); k < end; k = css_skip_ws(ts, k + 1, end)) {
+            if (n == 3 || ts->t[k].type != CT_IDENT) {
+                return false;
+            }
+            kw[n++] = kw_find(ts->t[k].s, ts->t[k].len);
+        }
+        if (n == 0 || (n > 1 && kw[0] != K_ROW && kw[0] != K_COLUMN)) {
+            return false;
+        }
+        if (kw[0] != K_NORMAL && kw[0] != K_ROW && kw[0] != K_COLUMN) {
+            return false;
+        }
+        uint32_t flags = 0;
+        for (uint32_t k = 1; k < n; k++) {
+            uint32_t f = kw[k] == K_FILL_REVERSE ? CSS_LANES_FILL_REVERSE
+                         : kw[k] == K_TRACK_REVERSE ? CSS_LANES_TRACK_REVERSE : 0;
+            if (f == 0 || (flags & f)) {
+                return false;
+            }
+            flags |= f;
+        }
+        *out = kw_value(kw[0]);
+        out->n = flags;
+        return true;
+    }
     case PK_GLINE:
         return css_parse_grid_line(ts, i, end, out);
+    case PK_ALIGN:
+        return parse_align(p, ts, i, end, out);
     case PK_OPACITY: {
         const css_token* t = &ts->t[i];
         if (end == i + 1 && t->type == CT_PERCENT) {
@@ -1685,10 +1773,33 @@ static bool parse_shorthand(const sh_ctx* c, const prop_name* r, uint32_t i, uin
         vals[3] = n > 3 ? v[3] : vals[1];
         return true;
     }
+    case SH_PLACE_CONTENT:
+    case SH_PLACE_ITEMS:
+    case SH_PLACE_SELF: {
+        // Values may be two words (last baseline, safe center): the first
+        // longhand takes the shortest prefix it parses, the second the rest.
+        for (uint32_t k = 1; k < n; k++) {
+            if (parse_longhand(c->mem, r->l[0], c->ts, cs[0], cs[k], c->quirks, &vals[0])
+                && parse_longhand(c->mem, r->l[1], c->ts, cs[k], end, c->quirks, &vals[1])) {
+                return true;
+            }
+        }
+        if (!parse_longhand(c->mem, r->l[0], c->ts, cs[0], end, c->quirks, &vals[0])) {
+            return false;
+        }
+        // One value: both. Where the justify part can't take it (baseline in
+        // place-content, legacy), the fallback.
+        if (!parse_longhand(c->mem, r->l[1], c->ts, cs[0], end, c->quirks, &vals[1])) {
+            if (r->sh != SH_PLACE_CONTENT) {
+                return false;
+            }
+            vals[1] = kw_value(vals[0].kw == K_BASELINE ? K_START : K_NORMAL);
+        }
+        return true;
+    }
     case SH_PAIR:
     case SH_GAP:
-    case SH_OVERFLOW:
-    case SH_PLACE_CONTENT: {
+    case SH_OVERFLOW: {
         if (n > 2) {
             return false;
         }
@@ -1698,20 +1809,9 @@ static bool parse_shorthand(const sh_ctx* c, const prop_name* r, uint32_t i, uin
         if (n == 2) {
             return comp_longhand(c, r->l[1], cs[1], end, &vals[1]);
         }
-        // One value: both. place-content's justify part takes it only if valid there.
-        if (!comp_longhand(c, r->l[1], cs[0], end, &vals[1])) {
-            if (r->sh != SH_PLACE_CONTENT) {
-                return false;
-            }
-            vals[1] = kw_value(K_NORMAL);
-        }
-        return true;
+        // One value: both.
+        return comp_longhand(c, r->l[1], cs[0], end, &vals[1]);
     }
-    case SH_PLACE_ITEMS:
-    case SH_PLACE_SELF:
-        // One value sets both.
-        return n <= 2 && comp_longhand(c, r->l[0], cs[0], end, &vals[0])
-               && comp_longhand(c, r->l[1], cs[n - 1], end, &vals[1]);
     case SH_BORDER:
     case SH_BORDER_TOP:
     case SH_BORDER_RIGHT:
@@ -2455,8 +2555,13 @@ bool css_compute_style(arena* mem, const css_value* spec, const bool* inherited,
                 // Chromium's th default: center, unless an alignment was inherited (tr align=right).
                 bool start = par == NULL || par->v[P_TEXT_ALIGN].kw == K_START;
                 o = start ? kw_value(K_CENTER) : par->v[P_TEXT_ALIGN];
-            } else if (p == P_JUSTIFY_ITEMS && v->kw == K_LEGACY) {
-                o.kw = K_NORMAL;  // legacy alone: normal (no parent has "legacy <position>" here)
+            }
+            break;
+        case PK_ALIGN:
+            if (p == P_JUSTIFY_ITEMS && v->kw == K_LEGACY) {
+                // legacy alone: the parent's legacy <position>, else normal.
+                bool inh = par != NULL && (par->v[P_JUSTIFY_ITEMS].n & CSS_ALIGN_LEGACY);
+                o = inh ? par->v[P_JUSTIFY_ITEMS] : kw_value(K_NORMAL);
             }
             break;
         case PK_OPACITY:
@@ -2519,6 +2624,8 @@ static uint16_t blockified(uint16_t d) {
         return K_FLEX;
     case K_INLINE_GRID:
         return K_GRID;
+    case K_INLINE_GRID_LANES:
+        return K_GRID_LANES;
     case K_MATH:
         return K_BLOCK;
     }
@@ -2528,7 +2635,8 @@ static uint16_t blockified(uint16_t d) {
 void css_blockify(css_style* s, bool root, const css_style* parent) {
     uint16_t d = s->v[P_DISPLAY].kw;
     uint16_t pd = parent != NULL ? parent->v[P_DISPLAY].kw : K_BLOCK;
-    s->item = (uint8_t) ((pd == K_FLEX || pd == K_INLINE_FLEX || pd == K_GRID || pd == K_INLINE_GRID)
+    s->item = (uint8_t) ((pd == K_FLEX || pd == K_INLINE_FLEX || pd == K_GRID || pd == K_INLINE_GRID
+                          || pd == K_GRID_LANES || pd == K_INLINE_GRID_LANES)
                          && d != K_CONTENTS && d != K_NONE);
     uint16_t pos = s->v[P_POSITION].kw;
     bool b = root || s->v[P_FLOAT].kw != K_NONE || pos == K_ABSOLUTE || pos == K_FIXED || s->item;
@@ -2536,7 +2644,7 @@ void css_blockify(css_style* s, bool root, const css_style* parent) {
         d = K_BLOCK;
     }
     s->orig_inline = (uint8_t) (d == K_INLINE || d == K_INLINE_BLOCK || d == K_INLINE_TABLE || d == K_INLINE_FLEX
-                                || d == K_INLINE_GRID || d == K_RUBY || d == K_MATH);
+                                || d == K_INLINE_GRID || d == K_INLINE_GRID_LANES || d == K_RUBY || d == K_MATH);
     if (b && d != K_NONE && d != K_CONTENTS) {
         d = blockified(d);
     }
@@ -2707,8 +2815,27 @@ void css_serialize(const css_style* s, uint16_t p, hbuf* out) {
     case PK_GFLOW:
         css_put_grid_flow(out, v);
         return;
+    case PK_LDIR:
+        put_s(out, g_css_keywords[v->kw]);
+        put_s(out, v->n & CSS_LANES_FILL_REVERSE ? " fill-reverse" : "");
+        put_s(out, v->n & CSS_LANES_TRACK_REVERSE ? " track-reverse" : "");
+        return;
     case PK_GLINE:
         css_put_grid_line(out, v);
+        return;
+    case PK_ALIGN:
+        put_s(out, v->n & CSS_ALIGN_LAST     ? "last "
+                   : v->n & CSS_ALIGN_SAFE   ? "safe "
+                   : v->n & CSS_ALIGN_UNSAFE ? "unsafe "
+                   : v->n & CSS_ALIGN_LEGACY ? "legacy "
+                                             : "");
+        // Chrome computes flex-start/-end with an overflow position as
+        // flow-start/-end.
+        if ((v->n & (CSS_ALIGN_SAFE | CSS_ALIGN_UNSAFE)) && (v->kw == K_FLEX_START || v->kw == K_FLEX_END)) {
+            put_s(out, v->kw == K_FLEX_START ? "flow-start" : "flow-end");
+            return;
+        }
+        put_s(out, g_css_keywords[v->kw]);
         return;
     case PK_LEN:
         if ((p == P_MIN_WIDTH || p == P_MIN_HEIGHT) && v->type == CV_KW && v->kw == K_AUTO && !s->item) {

@@ -319,13 +319,79 @@ static bool parse_list(arena* mem, const css_tokens* ts, uint32_t i, uint32_t en
     return true;
 }
 
+// subgrid <line-name-list>?: names blocks and repeat(<integer> | auto-fill,
+// <line-names>+), one auto-fill at most.
+static bool parse_subgrid(arena* mem, const css_tokens* ts, uint32_t i, uint32_t end, css_value* out) {
+    uint32_t cap = end - i + 1;
+    css_gitem* items = (css_gitem*) arena_alloc(mem, sizeof(css_gitem) * cap);
+    if (items == NULL) {
+        return false;
+    }
+    uint32_t n = 0;
+    bool fill = false;
+    for (i = css_skip_ws(ts, i, end); i < end;) {
+        const css_token* t = &ts->t[i];
+        if (t->type == CT_LBRACKET) {
+            if (n >= cap || !parse_names(mem, ts, i, &items[n++])) {
+                return false;
+            }
+        } else if (t->type == CT_FUNCTION && css_ieq(t->s, t->len, "repeat")) {
+            uint32_t a[2], e[2];
+            if (fn_args(ts, i, a, e, 2) != 2 || n >= cap) {
+                return false;
+            }
+            uint32_t head = n++;
+            items[head] = (css_gitem){0};
+            items[head].kind = CSS_GI_REPEAT;
+            uint32_t k = css_skip_ws(ts, a[0], e[0]);
+            if (k >= e[0] || !empty_range(ts, k + 1, e[0])) {
+                return false;
+            }
+            const css_token* ct = &ts->t[k];
+            if (ct->type == CT_NUMBER && (ct->flags & CTF_INTEGER) && ct->num >= 1) {
+                items[head].count = ct->num > CSS_GRID_MAX_LINES ? CSS_GRID_MAX_LINES : (uint32_t) ct->num;
+            } else if (css_is_ident(ct, "auto-fill") && !fill) {
+                fill = true;
+                items[head].rep = CSS_GR_FILL;
+            } else {
+                return false;
+            }
+            for (uint32_t b = css_skip_ws(ts, a[1], e[1]); b < e[1];) {
+                if (ts->t[b].type != CT_LBRACKET || n >= cap || !parse_names(mem, ts, b, &items[n++])) {
+                    return false;
+                }
+                uint32_t nx = css_next(ts, b);
+                b = css_skip_ws(ts, nx > e[1] ? e[1] : nx, e[1]);
+            }
+            if (n == head + 1) {
+                return false;
+            }
+            items[head].n = n - head - 1;
+        } else {
+            return false;
+        }
+        uint32_t nx = css_next(ts, i);
+        i = css_skip_ws(ts, nx > end ? end : nx, end);
+    }
+    *out = (css_value){0};
+    out->type = CV_GRID_TRACKS;
+    out->unit = 1;
+    out->u.p = items;
+    out->n = n;
+    return true;
+}
+
 bool css_parse_grid_tracks(arena* mem, const css_tokens* ts, uint32_t i, uint32_t end, css_value* out) {
     uint32_t c[2];
-    if (comps(ts, i, end, c, 1) == 1 && css_is_ident(&ts->t[c[0]], "none")) {
+    uint32_t nc = comps(ts, i, end, c, 1);
+    if (nc == 1 && css_is_ident(&ts->t[c[0]], "none")) {
         *out = (css_value){0};
         out->type = CV_KW;
         out->kw = K_NONE;
         return true;
+    }
+    if (nc >= 1 && css_is_ident(&ts->t[c[0]], "subgrid")) {
+        return parse_subgrid(mem, ts, css_next(ts, c[0]), end, out);
     }
     return parse_list(mem, ts, i, end, TL_TEMPLATE, out);
 }
@@ -922,11 +988,11 @@ static void put_names(hbuf* out, const css_gitem* it) {
     hbuf_putc(out, ']');
 }
 
-static void put_items(hbuf* out, const css_gitem* it, uint32_t n) {
+static void put_items(hbuf* out, const css_gitem* it, uint32_t n, bool subgrid) {
     bool first = true;
     for (uint32_t k = 0; k < n; k++) {
-        if (it[k].kind == CSS_GI_NAMES && it[k].n == 0) {
-            continue;  // [] serializes to nothing
+        if (it[k].kind == CSS_GI_NAMES && it[k].n == 0 && !subgrid) {
+            continue;  // [] serializes to nothing (a subgrid's line-name list keeps it)
         }
         if (!first) {
             hbuf_putc(out, ' ');
@@ -944,7 +1010,7 @@ static void put_items(hbuf* out, const css_gitem* it, uint32_t n) {
                 put_s(out, it[k].rep == CSS_GR_FILL ? "auto-fill" : "auto-fit");
             }
             put_s(out, ", ");
-            put_items(out, &it[k + 1], it[k].n);
+            put_items(out, &it[k + 1], it[k].n, subgrid);
             hbuf_putc(out, ')');
             k += it[k].n;
         }
@@ -956,7 +1022,10 @@ void css_put_grid_tracks(hbuf* out, const css_value* v) {
         put_s(out, "none");
         return;
     }
-    put_items(out, (const css_gitem*) v->u.p, v->n);
+    if (v->unit) {
+        put_s(out, v->n ? "subgrid " : "subgrid");
+    }
+    put_items(out, (const css_gitem*) v->u.p, v->n, v->unit != 0);
 }
 
 void css_put_grid_areas(hbuf* out, const css_value* v) {

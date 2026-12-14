@@ -162,8 +162,15 @@ static void place_oof(lctx* l, lbox* b, uint32_t depth, bool in_fixed) {
                 w = lmax(a->w - a->b[1] - a->b[3], 0);
                 h = lmax(a->h - a->b[0] - a->b[2], 0);
             }
+            bool grid = a && (a->flags & LBF_GRID_CB);
+            if (grid) {
+                lgrid_oof_area(l, a, c, &x, &y, &w, &h);
+            }
             lu dw = t->doc_w, dh = t->doc_h;
             lposition_oof(l, c, x, y, w, h);
+            if (grid) {
+                lgrid_oof_align(a, c, x, y, w, h);
+            }
             finalize(t, c, c->x, c->y);
             if (fixed) {
                 t->doc_w = dw;  // fixed boxes don't make the document scroll
@@ -409,6 +416,7 @@ bool layout_document(layout_tree* t, dom_document* doc, const layout_fonts* font
     hbuf_free(&l.items);
     hbuf_free(&l.floats);
     hbuf_free(&l.flex);
+    hbuf_free(&l.gvirt);
     hbuf_free(&l.lines);
     t->out_of_memory = !ok || l.oom;
     return !t->out_of_memory;

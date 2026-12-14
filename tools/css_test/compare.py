@@ -83,7 +83,7 @@ def make_ref(chrome, page, ref, props, work):
     with open(tmp, "wb") as f:
         f.write(data + (SCRIPT % repr(props).replace("'", '"')).encode())
     url = "file:///" + win_path(tmp)
-    r = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--window-size=800,600",
+    r = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--enable-blink-features=CSSGridLanesLayout", "--window-size=800,600",
                         "--blink-settings=preferredColorScheme=1", "--dump-dom", url],
                        capture_output=True, timeout=120)
     os.remove(tmp)
@@ -129,7 +129,7 @@ def main():
             if mine is not None and ("%" in mine or "calc(" in mine
                                      or (key[1].startswith("margin-") and mine == "auto")
                                      or (key[1] in ("grid-template-rows", "grid-template-columns")
-                                         and ours.get((key[0], "display")) in ("grid", "inline-grid"))):
+                                         and ours.get((key[0], "display")) in ("grid", "inline-grid", "grid-lanes", "inline-grid-lanes"))):
                 s += 1
                 continue
             t += 1

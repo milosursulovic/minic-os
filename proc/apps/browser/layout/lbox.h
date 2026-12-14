@@ -52,6 +52,8 @@ enum {
 #define LBF_TRANSFORM 1048576    // a transform: a stacking context and containing block, tm its matrix
 #define LBF_FILTER 2097152       // a filter: a stacking context and containing block, painted through it
 #define LBF_GRID 4194304         // display: grid / inline-grid: its children are grid items
+#define LBF_GRID_CB 8388608      // LBF_GRID, the containing block of out-of-flow boxes: keeps its grid (lbox.grid)
+#define LBF_LANES 16777216       // LBF_GRID with display: grid-lanes / inline-grid-lanes: items stacked in lanes
 
 typedef struct {
     lu pos;  // the largest positive margin
@@ -106,6 +108,7 @@ struct lbox {
     lcborder* cb;             // LB_TCELL in a table with collapsing borders, else NULL
     const double* tm;         // LBF_TRANSFORM: document px -> document px, 4x4 row-major (origin applied)
     const int32_t* ink;       // LBF_TRANSFORM / LBF_FILTER: x0, y0, x1, y1 of what its subtree paints, document px, before its own transform
+    void* grid;               // LBF_GRID_CB: its last layout's grid (grid.c), for the out-of-flow boxes it holds
 };
 
 // What makes a box the containing block of absolute / fixed descendants
@@ -175,6 +178,8 @@ typedef struct {
     lu cur_x, cur_y;
     uint32_t relayouts;  // a budget: a hostile page can't make re-layout exponential
     hbuf flex;           // flex.c: a stack of item and line arrays (nested containers above)
+    hbuf gvirt;          // grid.c: a subgrid's items gathered for the grid it is in
+    const void* gsub;    // grid.c: the subgrid being laid out by its parent grid, and where it is there
 } lctx;
 
 lbox* lbox_new(lctx* l, uint8_t kind, dom_node* node, const css_style* st);
@@ -225,6 +230,14 @@ void lflex_intrinsic(lctx* l, lbox* b, lu* min, lu* max);  // content-box min-/m
 // grid.c: a grid container's content (b->w set), its content height; and
 // its content-box min-/max-content widths.
 lu lgrid_layout(lctx* l, lbox* b, lu cw, lu cb_h);
+// An out-of-flow box c whose containing block is grid g (LBF_GRID_CB, laid
+// out, document coordinates): narrows the containing block (x, y, w, h: g's
+// padding box) to the grid area c's grid-placement properties give (CSS
+// Grid 9.1) and, for g's own children, puts c's static position at its
+// start. lgrid_oof_align aligns c (laid out there) by justify-/align-self
+// in the axes where both insets are auto.
+void lgrid_oof_area(lctx* l, const lbox* g, lbox* c, lu* x, lu* y, lu* w, lu* h);
+void lgrid_oof_align(const lbox* g, lbox* c, lu x, lu y, lu w, lu h);
 void lgrid_intrinsic(lctx* l, lbox* b, lu* min, lu* max);
 void lflex_static_position(const lbox* f, const lbox* c, lu mw, lu mh, lu* x, lu* y);
 

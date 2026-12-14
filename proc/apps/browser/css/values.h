@@ -69,7 +69,9 @@
     X(ACCENTCOLOR, "accentcolor") X(ACCENTCOLORTEXT, "accentcolortext") X(SELECTEDITEM, "selecteditem")         \
     X(SELECTEDITEMTEXT, "selecteditemtext") X(MATH, "math") X(EMOJI, "emoji") X(FANGSONG, "fangsong")           \
     X(UI_ROUNDED, "ui-rounded") X(BORDER_AREA, "border-area") X(INTERNAL_CENTER, "-internal-center")       \
-    X(LOCAL, "local") X(AUTO_FILL, "auto-fill") X(AUTO_FIT, "auto-fit") X(DENSE, "dense")
+    X(LOCAL, "local") X(AUTO_FILL, "auto-fill") X(AUTO_FIT, "auto-fit") X(DENSE, "dense")           \
+    X(GRID_LANES, "grid-lanes") X(INLINE_GRID_LANES, "inline-grid-lanes") X(FILL_REVERSE, "fill-reverse")       \
+    X(TRACK_REVERSE, "track-reverse") X(INFINITE, "infinite")
 
 enum {
     K_INVALID = 0,

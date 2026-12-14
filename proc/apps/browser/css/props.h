@@ -41,15 +41,26 @@ enum {
     PK_GAUTO,    // grid-auto-rows/-columns
     PK_GAREAS,   // grid-template-areas
     PK_GFLOW,    // grid-auto-flow
+    PK_LDIR,     // grid-lanes-direction: kw normal / row / column, n CSS_LANES_*
     PK_GLINE,    // grid-row-start etc.
+    PK_ALIGN,    // align-/justify-items, -self, -content: a keyword from the list, CSS_ALIGN_* flags in n
 };
+
+// PK_ALIGN: what accompanies the keyword (css_value.n).
+#define CSS_ALIGN_LAST 1    // last baseline
+#define CSS_ALIGN_SAFE 2    // safe <position>
+#define CSS_ALIGN_UNSAFE 4  // unsafe <position>
+#define CSS_ALIGN_LEGACY 8  // justify-items: legacy <left | right | center>
+#define CSS_LANES_FILL_REVERSE 1   // grid-lanes-direction: fill-reverse
+#define CSS_LANES_TRACK_REVERSE 2  // ... track-reverse
 
 #define PF_D (PF_DUMP)
 #define PF_DI (PF_DUMP | PF_INH)
 // X(id, name, flags, grammar, initial, keywords)
 #define CSS_PROPERTIES(X)                                                                                            \
     X(DISPLAY, "display", PF_D, PK_KW, "inline",                                                                        \
-      "none block inline inline-block flex inline-flex grid inline-grid table inline-table table-row-group "         \
+      "none block inline inline-block flex inline-flex grid inline-grid grid-lanes inline-grid-lanes table "      \
+      "inline-table table-row-group "         \
       "table-header-group table-footer-group table-row table-cell table-column-group table-column table-caption "    \
       "list-item contents flow-root ruby ruby-text math")                                                            \
     X(POSITION, "position", PF_D, PK_KW, "static", "static relative absolute fixed sticky")                           \
@@ -134,13 +145,13 @@ enum {
     X(OUTLINE_COLOR, "outline-color", PF_D, PK_COLOR, "currentcolor", "")                                              \
     X(FLEX_DIRECTION, "flex-direction", PF_D, PK_KW, "row", "row row-reverse column column-reverse")                   \
     X(FLEX_WRAP, "flex-wrap", PF_D, PK_KW, "nowrap", "nowrap wrap wrap-reverse")                                       \
-    X(JUSTIFY_CONTENT, "justify-content", PF_D, PK_KW, "normal",                                                       \
+    X(JUSTIFY_CONTENT, "justify-content", PF_D, PK_ALIGN, "normal",                                                       \
       "normal flex-start flex-end center space-between space-around space-evenly start end left right stretch")    \
-    X(ALIGN_ITEMS, "align-items", PF_D, PK_KW, "normal",                                                               \
+    X(ALIGN_ITEMS, "align-items", PF_D, PK_ALIGN, "normal",                                                               \
       "normal stretch flex-start flex-end center baseline start end self-start self-end")                           \
-    X(ALIGN_SELF, "align-self", PF_D, PK_KW, "auto",                                                                   \
+    X(ALIGN_SELF, "align-self", PF_D, PK_ALIGN, "auto",                                                                   \
       "auto normal stretch flex-start flex-end center baseline start end self-start self-end")                      \
-    X(ALIGN_CONTENT, "align-content", PF_D, PK_KW, "normal",                                                           \
+    X(ALIGN_CONTENT, "align-content", PF_D, PK_ALIGN, "normal",                                                           \
       "normal flex-start flex-end center space-between space-around space-evenly stretch start end baseline")       \
     X(FLEX_GROW, "flex-grow", PF_D, PK_NUM, "0", "")                                                                   \
     X(FLEX_SHRINK, "flex-shrink", PF_D, PK_NUM, "1", "")                                                               \
@@ -154,13 +165,16 @@ enum {
     X(GRID_AUTO_ROWS, "grid-auto-rows", PF_D, PK_GAUTO, "auto", "")                                                    \
     X(GRID_AUTO_COLUMNS, "grid-auto-columns", PF_D, PK_GAUTO, "auto", "")                                              \
     X(GRID_AUTO_FLOW, "grid-auto-flow", PF_D, PK_GFLOW, "row", "")                                                     \
+    X(GRID_LANES_DIRECTION, "grid-lanes-direction", PF_D, PK_LDIR, "normal", "normal row column")                      \
+    X(GRID_LANES_PACK, "grid-lanes-pack", PF_D, PK_KW, "normal", "normal dense")                                      \
+    X(FIT_TOLERANCE, "fit-tolerance", PF_D | PF_PCT, PK_LEN, "normal", "normal infinite")                             \
     X(GRID_ROW_START, "grid-row-start", PF_D, PK_GLINE, "auto", "")                                                    \
     X(GRID_COLUMN_START, "grid-column-start", PF_D, PK_GLINE, "auto", "")                                              \
     X(GRID_ROW_END, "grid-row-end", PF_D, PK_GLINE, "auto", "")                                                        \
     X(GRID_COLUMN_END, "grid-column-end", PF_D, PK_GLINE, "auto", "")                                                  \
-    X(JUSTIFY_ITEMS, "justify-items", PF_D, PK_KW, "normal",                                                           \
+    X(JUSTIFY_ITEMS, "justify-items", PF_D, PK_ALIGN, "normal",                                                           \
       "normal stretch start end center self-start self-end flex-start flex-end left right baseline legacy")         \
-    X(JUSTIFY_SELF, "justify-self", PF_D, PK_KW, "auto",                                                               \
+    X(JUSTIFY_SELF, "justify-self", PF_D, PK_ALIGN, "auto",                                                               \
       "auto normal stretch start end center self-start self-end flex-start flex-end left right baseline")          \
     X(WIDTH, "width", PF_PCT | PF_QUIRKY, PK_LEN, "auto", SIZES)                                                    \
     X(HEIGHT, "height", PF_PCT | PF_QUIRKY, PK_LEN, "auto", SIZES)                                                  \

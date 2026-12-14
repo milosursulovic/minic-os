@@ -442,6 +442,10 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         kind = LB_BLOCK;
         flags = LBF_INLINE_LEVEL | LBF_BFC | LBF_GRID;
         break;
+    case K_INLINE_GRID_LANES:
+        kind = LB_BLOCK;
+        flags = LBF_INLINE_LEVEL | LBF_BFC | LBF_GRID | LBF_LANES;
+        break;
     case K_INLINE_FLEX:
         kind = LB_BLOCK;
         flags = LBF_INLINE_LEVEL | LBF_BFC | LBF_FLEX;
@@ -485,6 +489,10 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         kind = LB_BLOCK;
         flags = LBF_BFC | LBF_GRID;
         break;
+    case K_GRID_LANES:
+        kind = LB_BLOCK;
+        flags = LBF_BFC | LBF_GRID | LBF_LANES;
+        break;
     case K_FLEX:
         kind = LB_BLOCK;
         flags = LBF_BFC | LBF_FLEX;
@@ -502,7 +510,7 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
     } else if (replaced(n)) {
         kind = LB_REPLACED;
         flags = (d == K_INLINE || d == K_INLINE_BLOCK || d == K_INLINE_FLEX || d == K_INLINE_GRID
-                 || d == K_INLINE_TABLE)
+                 || d == K_INLINE_GRID_LANES || d == K_INLINE_TABLE)
                     ? LBF_INLINE_LEVEL
                     : 0;
     }
@@ -579,6 +587,17 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
     }
     n->box = b;
     append(parent, b);
+    if (flags & LBF_OOF) {
+        // Its containing block, if a grid, keeps its grid for it.
+        uint32_t holds = st->v[P_POSITION].kw == K_FIXED ? LBF_EFFECTS : LBF_POSITIONED | LBF_EFFECTS;
+        lbox* a = parent;
+        while (a && !(a->flags & holds)) {
+            a = a->parent;
+        }
+        if (a && (a->flags & LBF_GRID)) {
+            a->flags |= LBF_GRID_CB;
+        }
+    }
     if ((flags & LBF_LIST_ITEM) && st->v[P_LIST_STYLE_POSITION].kw == K_INSIDE
         && !(st->v[P_LIST_STYLE_TYPE].type == CV_KW && st->v[P_LIST_STYLE_TYPE].kw == K_NONE)) {
         lbox* m = lbox_new(l, LB_MARKER, NULL, st);

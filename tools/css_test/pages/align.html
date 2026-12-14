@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html><head><style>
+.a1 { align-items: last baseline; align-self: first baseline; justify-items: last baseline; justify-self: last baseline; }
+.a2 { align-items: safe center; align-self: unsafe end; justify-items: unsafe self-start; justify-self: safe left; }
+.a3 { align-content: last baseline; justify-content: safe right; }
+.a4 { align-content: unsafe flex-end; justify-content: unsafe space-between; } /* the second: invalid */
+.a5 { justify-items: legacy left; } .a5 > div { justify-items: legacy; }
+.a6 { justify-items: center legacy; } .a6 > div { justify-items: legacy; justify-self: auto; }
+.a7 { justify-items: legacy; } .a7 > div { justify-items: legacy; }
+.a8 { align-items: baseline last; } /* invalid */
+.a9 { align-self: safe last baseline; } /* invalid */
+.a10 { align-items: safe stretch; } /* invalid */
+.a11 { justify-items: legacy start; } /* invalid */
+.a12 { justify-content: baseline; } /* invalid */
+.a13 { align-self: safe self-end; justify-self: unsafe right; }
+.a14 { align-content: safe space-around; } /* invalid */
+.p1 { place-items: last baseline center; }
+.p2 { place-items: safe center unsafe end; }
+.p3 { place-self: last baseline; }
+.p4 { place-content: last baseline; }
+.p5 { place-content: safe center space-between; }
+.p6 { place-content: first baseline safe end; }
+.p7 { place-items: last baseline last baseline; }
+.p8 { place-self: safe center last; } /* invalid */
+.p9 { place-content: baseline; }
+.s1 { grid-template-columns: subgrid; grid-template-rows: subgrid [a] [b c] []; }
+.s2 { grid-template-columns: subgrid repeat(2, [a] [b]); grid-template-rows: subgrid [x] repeat(auto-fill, [y]) [z]; }
+.s3 { grid-template-columns: subgrid repeat(auto-fill, [a]) repeat(auto-fill, [b]); } /* invalid */
+.s4 { grid-template-columns: subgrid 10px; } /* invalid */
+.s5 { grid-template-columns: subgrid repeat(0, [a]); } /* invalid */
+.s6 { grid-template-columns: subgrid repeat(2, 10px); } /* invalid */
+.s7 { grid-template: subgrid / subgrid [q]; }
+.s8 { grid-template: none / subgrid; }
+.s9 { grid-template: subgrid / 'a'; } /* invalid */
+.s10 { grid: subgrid / subgrid; }
+.s11 { grid: subgrid [a] / auto-flow 10px; }
+.s12 { grid-template-rows: subgrid repeat(auto-fit, [a]); } /* invalid */
+.s13 { grid-template-columns: subgrid repeat(3, [a] [b] []) [c]; }
+</style></head><body>
+<div class="a1"></div><div class="a2"></div><div class="a3"></div><div class="a4"></div>
+<div class="a5"><div></div></div><div class="a6"><div></div></div><div class="a7"><div></div></div>
+<div class="a8"></div><div class="a9"></div><div class="a10"></div><div class="a11"></div><div class="a12"></div><div class="a13"></div><div class="a14"></div>
+<div class="p1"></div><div class="p2"></div><div class="p3"></div><div class="p4"></div><div class="p5"></div><div class="p6"></div><div class="p7"></div><div class="p8"></div><div class="p9"></div>
+<div class="s1"></div><div class="s2"></div><div class="s3"></div><div class="s4"></div><div class="s5"></div><div class="s6"></div>
+<div class="s7"></div><div class="s8"></div><div class="s9"></div><div class="s10"></div><div class="s11"></div><div class="s12"></div><div class="s13"></div>
+</body></html>

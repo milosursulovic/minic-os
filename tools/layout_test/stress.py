@@ -199,6 +199,38 @@ CASES = [
      page("div { display: grid; grid-template-columns: repeat(auto-fit, minmax(1e9px, 1fr)) 1e9fr 0.000001fr; "
           "grid-template-rows: 1e30px fit-content(1e12px); gap: 1e9px 1e9% }",
           "<div><i>a</i><i style='grid-column: span 1000'>b</i><i style='margin: -1e9px'>c</i></div>"), 30),
+    ("100k items in a subgrid of both axes",
+     page(".g { display: grid; grid-template-columns: repeat(100, auto); grid-auto-rows: auto } "
+          ".s { display: grid; grid-column: 1 / -1; grid-row: span 1000; grid-template-columns: subgrid; "
+          "grid-template-rows: subgrid; column-gap: 3px }",
+          "<div class=g><div class=s>" + "<i>x</i>" * 100000 + "</div></div>"), 30),
+    ("1000 subgrids of 100 items",
+     page(".g { display: grid; grid-template-columns: repeat(100, auto) } "
+          ".s { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 1px }",
+          "<div class=g>" + ("<div class=s>" + "<i>x</i>" * 100 + "</div>") * 1000 + "</div>"), 30),
+    ("deep nested subgrids",
+     page("div { display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; "
+          "grid-column: 1 / -1; grid-row: 1 / -1; padding: 1px }",
+          "<p style='display: grid; grid-template-columns: repeat(5, auto); grid-template-rows: repeat(5, auto)'>"
+          + "<div>" * 100000 + "x"), 30),
+    ("subgrids with 100k named lines",
+     page(".g { display: grid; grid-template-columns: " + " ".join("[n%d] 2px" % k for k in range(100000)) + " } "
+          ".s { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid repeat(auto-fill, [m] [n]) }",
+          "<div class=g>" + "".join("<div class=s><i style='grid-column: n%d / m 9999'></i><i style='grid-column: n 50000'></i></div>"
+                                    % (k * 97) for k in range(20)) + "</div>"), 30),
+    ("100k items in 6 lanes",
+     page("div { display: grid-lanes; grid-template-columns: repeat(6, auto); gap: 2px } i { display: block }",
+          "<div>" + "".join("<i style='height: %dpx'>x</i>" % (k * 7 % 40) for k in range(100000)) + "</div>"), 30),
+    ("100k dense items with spans in lanes",
+     page("div { display: grid-lanes; grid-template-columns: repeat(20, 10px); grid-lanes-pack: dense } i { display: block }",
+          "<div>" + "".join("<i style='grid-column: span %d; height: %dpx'></i>" % (k % 5 + 1, k * 13 % 30)
+                            for k in range(100000)) + "</div>"), 30),
+    ("1000 auto items in a million lanes",
+     page("div { display: grid-lanes; grid-template-columns: repeat(1000000, 1px) } i { display: block; height: 1px }",
+          "<div>" + "<i style='grid-column: span 3'>x</i>" * 1000 + "<i style='grid-column: 999999'></i></div>"), 30),
+    ("100k row lanes items, intrinsic",
+     page("span { display: inline-grid-lanes; grid-template-rows: repeat(7, auto); grid-lanes-direction: row "
+          "fill-reverse track-reverse }", "<span>" + "<i>word</i>" * 100000 + "</span>"), 30),
     ("every glyph of the BMP", page("", "<p>" + "".join(chr(c) + " " for c in range(0x20, 0x10000)
                                                         if not 0xD800 <= c < 0xE000) + "</p>"), 60),
     ("every glyph of the BMP, bold italic mono", page("p { font: italic bold 16px monospace }", "<p>" + "".join(

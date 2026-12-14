@@ -94,7 +94,7 @@ def main():
         page = os.path.join(pages_dir, p)
         ref = os.path.join(ref_dir, p[:-5] + ".png")
         if chrome:
-            subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-color-profile=srgb",
+            subprocess.run([chrome, "--headless=new", "--disable-gpu", "--enable-blink-features=CSSGridLanesLayout", "--hide-scrollbars", "--force-color-profile=srgb",
                             "--window-size=%d,%d" % (W, H), "--virtual-time-budget=10000",
                             "--screenshot=" + win_path(ref), "file:///" + win_path(page)],
                            capture_output=True, timeout=120)
