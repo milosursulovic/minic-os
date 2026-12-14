@@ -125,7 +125,7 @@ void* arena_alloc(arena* a, uint64_t size) {
         // Each chunk at least half of what the arena holds: the number of
         // chunks (one mapping each in the browser, of 256 per process)
         // grows with the log of the size, at most a third left unused.
-        uint64_t chunk = ARENA_CHUNK_MIN;
+        uint64_t chunk = a->min_chunk ? a->min_chunk : ARENA_CHUNK_MIN;
         while (chunk < a->total / 2) {
             chunk *= 2;
         }

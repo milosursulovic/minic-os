@@ -130,6 +130,9 @@ static void run(const char* url, bool stop_early) {
         send("dom", reply, sizeof(reply));
         join(g_line, sizeof(g_line), "browser: ", url, " dom=", reply);
         print_line();
+        send("js", reply, sizeof(reply));
+        join(g_line, sizeof(g_line), "browser: ", url, " js=", reply);
+        print_line();
         send("style", reply, sizeof(reply));
         join(g_line, sizeof(g_line), "browser: ", url, " style=", reply);
         print_line();
@@ -236,7 +239,7 @@ static const char suite_http[] =
     "/paintpages/root_effects.html /csspages/grid.html /layoutpages/grid.html /layoutpages/gridsizing.html "
     "/paintpages/grid.html /layoutpages/gridabs.html /csspages/align.html /layoutpages/subgrid.html "
     "/paintpages/subgrid.html /layoutpages/gridstretch.html /csspages/lanes.html /layoutpages/lanes.html "
-    "/paintpages/lanes.html /html/links.html ";
+    "/paintpages/lanes.html /html/links.html /html/scripts.html ";
 static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http /html/doc.html /csspages/linked.html ";
 
 static void run_list(const char* base, const char* list) {

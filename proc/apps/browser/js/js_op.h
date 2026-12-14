@@ -1,0 +1,106 @@
+#pragma once
+// Bytecode: a byte opcode, then its operands (little-endian u8/u16/u32).
+// Stack effects in the comments; jump targets are absolute.
+
+enum js_op {
+    OP_NOP,
+    OP_UNDEF, OP_NULL, OP_TRUE, OP_FALSE, OP_HOLE,   // -> v
+    OP_CONST,        // u32 const -> v
+    OP_INT,          // i32 -> number
+    OP_THIS,         // -> this
+    OP_CALLEE,       // -> the running function
+    OP_NEW_TARGET,   // -> new.target
+    OP_POP,          // v ->
+    OP_DUP,          // a -> a a
+    OP_DUP2,         // a b -> a b a b
+    OP_SWAP,         // a b -> b a
+    OP_ROT3,         // a b c -> c a b
+    OP_ROT4,         // a b c d -> d a b c
+    OP_OVER,         // a b -> a b a
+    // locals
+    OP_GET_LOC,      // u32 slot -> v
+    OP_PUT_LOC,      // u32 slot: v ->
+    OP_SET_LOC,      // u32 slot: v -> v
+    OP_GET_LOC_CHK,  // u32 slot, u32 name: -> v (ReferenceError before initialization)
+    OP_SET_LOC_CHK,  // u32 slot, u32 name: v -> v
+    // environments
+    OP_GET_ENV,      // u16 hops, u32 slot -> v
+    OP_PUT_ENV,      // u16 hops, u32 slot: v ->
+    OP_SET_ENV,      // u16 hops, u32 slot: v -> v
+    OP_GET_ENV_CHK,  // u16 hops, u32 slot, u32 name -> v
+    OP_SET_ENV_CHK,  // u16 hops, u32 slot, u32 name: v -> v
+    // names (dynamic: with, eval, globals)
+    OP_GET_NAME,     // u32 name -> v
+    OP_GET_NAME_CALL,// u32 name -> f this
+    OP_SET_NAME,     // u32 name: v -> v
+    OP_INIT_NAME,    // u32 name: v -> (initializes a lexical binding found by name)
+    OP_TYPEOF_NAME,  // u32 name -> string
+    OP_DELETE_NAME,  // u32 name -> bool
+    OP_DECL_VAR,     // u32 name (global / eval var: created if missing)
+    OP_DECL_FUNC,    // u32 name: f -> (global / eval function declaration)
+    OP_DECL_LEX,     // u32 name, u8 const: (global / eval lexical binding, uninitialized)
+    OP_DECL_ANNEXB,  // u32 name -> bool (B.3.2.2 / B.3.2.3: a var for a block function, if it may have one)
+    OP_SET_VAR,      // u32 name: v -> (the variable environment's binding, past any block binding)
+    // properties
+    OP_GET_FIELD,    // u32 name: o -> v
+    OP_GET_FIELD_KEEP, // u32 name: o -> o v
+    OP_SET_FIELD,    // u32 name: o v -> v
+    OP_GET_ELEM,     // o k -> v
+    OP_GET_ELEM_KEEP,// o k -> o v
+    OP_SET_ELEM,     // o k v -> v
+    OP_DELETE_FIELD, // u32 name: o -> bool
+    OP_DELETE_ELEM,  // o k -> bool
+    OP_TO_KEY,       // o k -> o key (RequireObjectCoercible(o), ToPropertyKey(k))
+    OP_TO_NUMERIC,   // v -> n
+    OP_TO_STRING,    // v -> string
+    // operators
+    OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_EXP,
+    OP_SHL, OP_SAR, OP_SHR, OP_BAND, OP_BOR, OP_BXOR,
+    OP_EQ, OP_NE, OP_SEQ, OP_SNE, OP_LT, OP_GT, OP_LE, OP_GE, OP_IN, OP_INSTANCEOF,
+    OP_NEG, OP_PLUS, OP_NOT, OP_BNOT, OP_TYPEOF, OP_INC, OP_DEC,
+    // control
+    OP_JMP,          // u32 target
+    OP_JF,           // u32: v ->
+    OP_JT,           // u32: v ->
+    OP_JF_KEEP,      // u32: v -> v (jumps keeping v) | -> (falls through)
+    OP_JT_KEEP,      // u32
+    OP_JNN_KEEP,     // u32: jumps keeping v when v is not null/undefined
+    OP_JNULLISH,     // u32: v -> v (jumps keeping v when nullish)
+    OP_CALL,         // u16 argc: f this args... -> r
+    OP_CALL_EVAL,    // u16 argc: f this args... -> r (direct eval if f is %eval%)
+    OP_NEW,          // u16 argc: f args... -> r
+    OP_RET,          // v ->
+    OP_RET_UNDEF,
+    OP_THROW,        // v ->
+    OP_THROW_REF,    // u32 name (ReferenceError: not defined)
+    OP_THROW_CONST,  // u32 name (TypeError: assignment to constant)
+    OP_THROW_TYPE,   // u32 message const
+    // creating things
+    OP_CLOSURE,      // u32 code const -> f
+    OP_OBJECT,       // -> o
+    OP_ARRAY,        // -> a
+    OP_DEF_FIELD,    // u32 name: o v -> o
+    OP_DEF_ELEM,     // o k v -> o
+    OP_DEF_GETTER,   // o k f -> o
+    OP_DEF_SETTER,   // o k f -> o
+    OP_SET_PROTO,    // o v -> o (__proto__: v in an object literal)
+    OP_APPEND,       // a v -> a
+    OP_APPEND_HOLE,  // a -> a
+    OP_SET_NAME_FN,  // u32 name: f -> f (SetFunctionName for anonymous functions)
+    OP_SET_NAME_FN_KEY, // k f -> k f
+    OP_REGEXP,       // u32 pattern, u32 flags -> r
+    OP_ARGUMENTS,    // u32 n, then n x u32 (env slot + 1 each parameter index aliases, 0 none);
+                     // n = 0xFFFFFFFF: unmapped, no list -> the arguments object
+    // scopes
+    OP_PUSH_ENV,     // u32 names const, u32 size
+    OP_POP_ENV,
+    OP_COPY_ENV,     // per-iteration copy of the innermost environment
+    OP_WITH,         // o -> (pushes an object environment)
+    OP_TRY,          // u32 handler
+    OP_TRY_END,
+    OP_END_FINALLY,  // value kind -> (0 normal, 1 throw value, 2 jump to value)
+    OP_FOR_IN,       // o -> iterator
+    OP_FOR_IN_NEXT,  // u32 local (the iterator), u32 exit: -> key | (jumps when done)
+    OP_DEBUGGER,
+    OP_COUNT
+};

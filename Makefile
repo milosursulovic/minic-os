@@ -282,8 +282,9 @@ HTTP_LIB_OBJS := $(BUILD_DIR)/user/proc/lib/http/http.o $(BUILD_DIR)/user/proc/l
 BROWSER_HTML_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/html/*.c))
 BROWSER_CSS_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/css/*.c))
 BROWSER_LAYOUT_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/layout/*.c))
+BROWSER_JS_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/js/*.c))
 browser_EXTRA_OBJS := $(HTTP_LIB_OBJS) $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS) $(BROWSER_HTML_OBJS) \
-    $(BROWSER_CSS_OBJS) $(BROWSER_LAYOUT_OBJS) $(TTF_LIB_OBJS) $(IMAGE_LIB_OBJS)
+    $(BROWSER_CSS_OBJS) $(BROWSER_LAYOUT_OBJS) $(BROWSER_JS_OBJS) $(TTF_LIB_OBJS) $(IMAGE_LIB_OBJS)
 APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software media_player browser
 
 define APP_RULES
@@ -748,6 +749,52 @@ cssdata:
 	curl -sSfL -o build/css_test/css-color-4.html https://www.w3.org/TR/css-color-4/
 	python3 tools/css_test/mkcssdata.py build/css_test/rendering.html build/css_test/css-color-4.html \
 	    proc/apps/browser/css
+
+# The browser's JavaScript front end (proc/apps/browser/js/: lexer, parser
+# with every early error, RegExp pattern checker) on the host under
+# ASan/UBSan: js_host_test selfcheck (parse trees of chosen snippets), every
+# test262 test at e4a5a93 through run_test262.py (must parse in each mode it
+# runs in; `phase: parse` negatives must not; proposals not implemented -
+# decorators, source phase imports, import defer - skipped), fails below
+# 99.9%, and stress.py's hostile scripts - under ASan with an 8MB stack, then
+# built like the browser (-O2) on the browser thread's 1MB. TEST262=<dir>
+# uses another checkout.
+JS_HOST_SRCS := tools/js_test/js_host_test.c $(wildcard proc/apps/browser/js/*.c) $(wildcard proc/apps/browser/html/*.c)
+TEST262_URL := https://github.com/tc39/test262.git
+TEST262_COMMIT := e4a5a93b463b02653ce963c58c9fabbfaec528d3
+TEST262 ?= build/js_test/test262
+build/tools/js_host_test: $(JS_HOST_SRCS) $(wildcard proc/apps/browser/js/*.h) $(wildcard proc/apps/browser/html/*.h)
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(JS_HOST_SRCS)
+
+build/tools/js_host_test_o2: $(JS_HOST_SRCS) $(wildcard proc/apps/browser/js/*.h) $(wildcard proc/apps/browser/html/*.h)
+	@mkdir -p build/tools
+	gcc -O2 -fno-tree-slp-vectorize -Wall -Wextra -I. -o $@ $(JS_HOST_SRCS)
+
+build/js_test/test262/test:
+	@mkdir -p build/js_test
+	git init -q build/js_test/test262
+	git -C build/js_test/test262 fetch -q --depth 1 $(TEST262_URL) $(TEST262_COMMIT)
+	git -C build/js_test/test262 checkout -q FETCH_HEAD
+
+.PHONY: jstest-host
+jstest-host: build/tools/js_host_test build/tools/js_host_test_o2 | $(TEST262)/test
+	build/tools/js_host_test selfcheck
+	python3 tools/js_test/run_test262.py build/tools/js_host_test $(TEST262) --min 99.9
+	python3 tools/js_test/run_test262_rt.py build/tools/js_host_test $(TEST262) --min 54 --fails build/js_test/rt_fails.txt
+	JS_STACK_KB=8192 python3 tools/js_test/stress.py build/tools/js_host_test build/js_test/stress
+	JS_STACK_KB=1024 python3 tools/js_test/stress.py build/tools/js_host_test_o2 build/js_test/stress
+
+# Regenerates proc/apps/browser/js/js_unicode.h from the Unicode Character
+# Database (the version is pinned in mkunicode.py).
+UCD_URL := https://www.unicode.org/Public/17.0.0/ucd
+.PHONY: jsdata
+jsdata:
+	@mkdir -p build/js_test/ucd
+	curl -sSfL -o build/js_test/ucd/DerivedCoreProperties.txt $(UCD_URL)/DerivedCoreProperties.txt
+	curl -sSfL -o build/js_test/ucd/PropertyValueAliases.txt $(UCD_URL)/PropertyValueAliases.txt
+	curl -sSfL -o build/js_test/ucd/DerivedGeneralCategory.txt $(UCD_URL)/extracted/DerivedGeneralCategory.txt
+	python3 tools/js_test/mkunicode.py build/js_test/ucd proc/apps/browser/js/js_unicode.h
 
 .PHONY: tlstest-host
 tlstest-host: build/tools/cert_test build/tools/tls_client build/tls_test/roots.der

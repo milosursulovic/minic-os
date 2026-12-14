@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "css/cascade.h"
 #include "html/dom.h"
+#include "js/scripts.h"
 #include "layout/layout.h"
 #include "../../lib/http/url.h"
 
@@ -63,6 +64,13 @@ typedef struct {
     bool layout_ok;      // false: ran out of memory
     layout_tree layout;
     uint64_t layout_ticks;
+    // The scripts (page_scripts): parsed, not run yet.
+    bool have_js;
+    bool js_ok;          // false: ran out of memory
+    js_page_scripts js;
+    uint32_t js_dump_len;
+    uint8_t js_digest[32];  // SHA-256 of js_scripts_dump()
+    uint64_t js_ticks;
 } page_dom;
 
 void page_parse(const uint8_t* body, size_t len, page_dom* out);
@@ -84,6 +92,10 @@ void page_layout(page_dom* p, uint32_t vw, uint32_t vh);
 // units, percentages): a new cascade over the same sheets, from the cache.
 void page_restyle(page_dom* p, const char* url, uint32_t vw, uint32_t vh, volatile bool* cancel);
 void page_free(page_dom* p);
+// Parses the page's scripts (js/scripts.h: inline classic and module
+// scripts, as the HTML Standard picks them) and keeps the counts and the
+// SHA-256 of their AST dump.
+void page_scripts(page_dom* p);
 // DejaVu Sans and DejaVu Sans Mono from /ext2/fonts, read once (the first
 // layout, on the network thread; afterwards read-only).
 const layout_fonts* page_fonts(void);
@@ -105,6 +117,10 @@ void page_describe_style(const page_dom* p, char* out, size_t cap);
 // `layout` answer, or "none" / "error memory";
 // tools/layout_test/layout_host_test geom prints the same dump.
 void page_describe_layout(const page_dom* p, char* out, size_t cap);
+// "<scripts> <external> <ok> <dump bytes> <SHA-256 of js_scripts_dump()>",
+// the port's `js` answer, or "none" / "error memory"; tools/js_test/
+// js_host_test scripts prints the same dump and counts for the same page.
+void page_describe_js(const page_dom* p, char* out, size_t cap);
 // "<width> <height> <SHA-256>" of the whole document painted (RGB bytes,
 // row by row), the port's `render` answer; layout_host_test render prints
 // the same.

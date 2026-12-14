@@ -12,3 +12,6 @@ build/
 .VSCodeCounter/
 graphify-out/
 __pycache__/
+
+# Local planning docs (not tracked)
+docs/

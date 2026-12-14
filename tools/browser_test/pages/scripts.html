@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Scripts</title>
+<script>
+  // classic: a bit of everything the parser has to get right
+  "use strict";
+  const re = /[a-z]+\/(?<n>\d{2,})/giu, t = `x${1 + 2}y${`n${re}`}`;
+  let o = { a, b: [1, , ...c], get g() { return this.p; }, [k]: 2n, async *m() { yield* await f?.(x) ?? 0; } };
+  label: for (const [i, { j = 1 }] of pairs) { if (i) continue label; else break; }
+  class A extends B { static #p = 1; #q() {} static { super.x = new.target; } }
+  x = a / b / c; y = a
+  /re/g.exec(z)
+</script>
+<script type="module">
+  import def, { a as b, "s" as c } from "./m.js" with { type: "json" };
+  export const v = await import("./x.js");
+  export default class {}
+</script>
+<script type="text/javascript1.5">var legacy = 0x1F + 017 + 08;</script>
+<script type=" TEXT/JavaScript ">if (a) function f() {} </script>
+<script language="JavaScript">document.write("<p>" + "<\/script>")</script>
+<script type="text/javascript; charset=utf-8">this is a data block, never parsed</script>
+<script type="application/json">{"also": "data"}</script>
+<script type="importmap">{"imports": {}}</script>
+<script nomodule>not parsed either (</script>
+<script type="module" nomodule>export let m = 1;</script>
+<script src="/plain"></script>
+<script type="module" src="/plain"></script>
+<script></script>
+</head>
+<body>
+<p>Scripts are parsed, not run.</p>
+<script>
+  let x = 1;
+  let x = 2;
+</script>
+<script>
+  var a = 1;
+  function f(a, a) { "use strict"; }
+</script>
+<script type="module">
+  let await = 1;
+</script>
+<script>
+  // in an HTML comment-ish context: sloppy scripts allow these
+  <!-- this line is a comment
+  --> and so is this one
+  with (o) { delete x; }
+</script>
+<svg><script>this is SVG's script, not run here (</script></svg>
+<template><script>also not in the tree (</script></template>
+</body>
+</html>

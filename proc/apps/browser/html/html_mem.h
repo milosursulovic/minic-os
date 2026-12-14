@@ -51,6 +51,7 @@ typedef struct {
     void* last;        // the most recent allocation, which arena_grow() can extend in place
     uint64_t last_size;
     uint64_t total;    // bytes taken from the hooks
+    uint64_t min_chunk;  // the first chunk's size; 0: 256KB
 } arena;
 
 void* arena_alloc(arena* a, uint64_t size);  // 8-byte aligned, zeroed; NULL when out of memory

@@ -13,6 +13,10 @@
 # built for the host) parses curl's copy of it; node count, quirks mode,
 # dump size and the dump's SHA-256 must match.
 #
+# And a `js` line: the page's inline scripts parsed by the JavaScript
+# front end, against tools/js_test/js_host_test scripts on curl's copy -
+# script, external and ok counts, AST dump size and SHA-256 must match.
+#
 # And a `style` line: the browser styled the DOM (UA sheets, <style>,
 # <link> and @import fetched over HTTP) at its window's size, and
 # tools/css_test/css_host_test styles the same page at that size, its
@@ -26,6 +30,7 @@
 # /html/links.html must go where CLICKS says.
 #
 # usage: check.py <serial log> <build/tls_test dir> [html_host_test] [css_host_test] [layout_host_test]
+#                 [js_host_test]
 import hashlib
 import os
 import re
@@ -37,6 +42,7 @@ log, certs = sys.argv[1], sys.argv[2]
 HTML_HOST_TEST = sys.argv[3] if len(sys.argv) > 3 else "build/tools/html_host_test"
 CSS_HOST_TEST = sys.argv[4] if len(sys.argv) > 4 else "build/tools/css_host_test"
 LAYOUT_HOST_TEST = sys.argv[5] if len(sys.argv) > 5 else "build/tools/layout_host_test"
+JS_HOST_TEST = sys.argv[6] if len(sys.argv) > 6 else "build/tools/js_host_test"
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Where server.py serves each page from, so its relative sheets resolve.
 SERVED = {"/html/": os.path.join(HERE, "pages"), "/csspages/": os.path.join(HERE, "..", "css_test", "pages"),
@@ -97,6 +103,13 @@ def expected_dom(body_path):
     return "%s %s %d %s" % (m.group(1).decode(), m.group(2).decode(), len(dump), hashlib.sha256(dump).hexdigest())
 
 
+def expected_js(body_path):
+    r = subprocess.run([JS_HOST_TEST, "scripts", body_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    c = re.search(rb"scripts (\d+) external (\d+) ok (\d+)", r.stderr)
+    return "%s %s %s %d %s" % (c.group(1).decode(), c.group(2).decode(), c.group(3).decode(), len(r.stdout),
+                               hashlib.sha256(r.stdout).hexdigest())
+
+
 def served_file(url):
     path = re.sub(r"^https?://[^/]+", "", url)
     for prefix, root in SERVED.items():
@@ -142,7 +155,7 @@ def expected(url, got_style, got_layout):
         h, b, w = (os.path.join(tmp, n) for n in ("h", "b", "w"))
         code, final = curl(host_url, b, True, h)
         if code:
-            return None, code, "", None, None, None, None
+            return None, code, "", None, None, None, None, None
         curl(host_url, w, False)
         head, redirects = last_block(open(h, "rb").read())
         if not os.path.exists(b):
@@ -150,14 +163,15 @@ def expected(url, got_style, got_layout):
         body = open(b, "rb").read()
         wire = open(w, "rb").read() if os.path.exists(w) else b""
         dom = expected_dom(b)
+        js = expected_js(b)
         style = expected_style(url, b, got_style)
         layout, render = expected_layout(url, b, head, got_layout)
     line = "%d %d %d %d %d %s %s" % (int(head.split()[1]), redirects, len(head), len(body), len(wire),
                                      hashlib.sha256(head).hexdigest(), hashlib.sha256(body).hexdigest())
-    return line, 0, final.replace("127.0.0.1", "10.0.2.2"), dom, style, layout, render
+    return line, 0, final.replace("127.0.0.1", "10.0.2.2"), dom, js, style, layout, render
 
 
-got, finals, doms, styles, layouts, renders, clicks, click_finals = {}, {}, {}, {}, {}, {}, {}, {}
+got, finals, doms, jss, styles, layouts, renders, clicks, click_finals = {}, {}, {}, {}, {}, {}, {}, {}, {}
 resized = {}  # (tag, url) -> {"style": ..., "layout": ..., "render": ...}
 for raw in open(log, "rb").read().decode(errors="replace").splitlines():
     raw = re.sub(r" \[task=[^]]*\]", "", raw).strip()
@@ -170,6 +184,9 @@ for raw in open(log, "rb").read().decode(errors="replace").splitlines():
     m = re.search(r"browser: (\S+) dom=(.*) end=0x0$", raw)
     if m:
         doms[m.group(1)] = m.group(2).strip()
+    m = re.search(r"browser: (\S+) js=(.*) end=0x0$", raw)
+    if m:
+        jss[m.group(1)] = m.group(2).strip()
     m = re.search(r"browser: (\S+) style=(.*) end=0x0$", raw)
     if m:
         styles[m.group(1)] = m.group(2).strip()
@@ -198,17 +215,18 @@ for url, line in got.items():
         ok = line == want
         print("%-4s %-45s %s (curl exit %s)" % ("ok" if ok else "FAIL", url, line, code))
     else:
-        want, code, final, dom, style, layout, render = expected(url, styles.get(url), layouts.get(url))
-        ok = (line == want and finals.get(url) == final and doms.get(url) == dom
+        want, code, final, dom, js, style, layout, render = expected(url, styles.get(url), layouts.get(url))
+        ok = (line == want and finals.get(url) == final and doms.get(url) == dom and jss.get(url) == js
               and style is not None and styles.get(url) == style
               and layout is not None and layouts.get(url) == layout and renders.get(url) == render)
         print("%-4s %-45s %s  dom %s  style %s  layout %s  render %s" % (
             "ok" if ok else "FAIL", url, line[:30], (doms.get(url) or "-")[:20], (styles.get(url) or "-")[:30],
             (layouts.get(url) or "-")[:24], (renders.get(url) or "-")[:24]))
         if not ok:
-            print("     want %s final=%s dom=%s style=%s layout=%s render=%s" % (want, final, dom, style, layout, render))
-            print("     got  %s final=%s dom=%s style=%s layout=%s render=%s" % (
-                line, finals.get(url), doms.get(url), styles.get(url), layouts.get(url), renders.get(url)))
+            print("     want %s final=%s dom=%s js=%s style=%s layout=%s render=%s" % (
+                want, final, dom, js, style, layout, render))
+            print("     got  %s final=%s dom=%s js=%s style=%s layout=%s render=%s" % (
+                line, finals.get(url), doms.get(url), jss.get(url), styles.get(url), layouts.get(url), renders.get(url)))
     failures += not ok
 # After each resize the page was styled and laid out again for the new
 # viewport: the host does the same at that size.

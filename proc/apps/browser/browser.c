@@ -25,6 +25,10 @@
 //                <dump bytes> <SHA-256 of the computed-style dump>"
 //                (tools/css_test/css_host_test prints the same), or
 //                "none" / "error memory"
+//   js           "<inline scripts> <external> <parsed without error>
+//                <dump bytes> <SHA-256 of the scripts' AST dump>"
+//                (tools/js_test/js_host_test scripts), or "none" /
+//                "error memory"
 //   layout       "<viewport w> <h> <dump bytes> <SHA-256 of the geometry
 //                dump>" (tools/layout_test/layout_host_test geom), or
 //                "none" / "error memory"
@@ -410,6 +414,7 @@ static void worker_entry(void) {
     loader_run(g_job_url, &g_job, &g_cancel);
     if (g_job.error == LOAD_OK && !g_cancel) {
         page_parse(g_job.body.p, g_job.body.len, &g_job_page);
+        page_scripts(&g_job_page);
         page_style(&g_job_page, g_job.url, g_job_vw, g_job_vh, &g_cancel);
         if (!g_cancel && page_is_html(g_job.head.p, g_job.head.len)) {
             page_images(&g_job_page, g_job.url, &g_cancel);
@@ -1028,6 +1033,14 @@ static void on_message(gt_app* app, const uint8_t* msg, uint32_t len, int sender
             text_copy(out, sizeof(out), "none");
         } else {
             page_describe_style(&g_shown_page, out, sizeof(out));
+        }
+    } else if (starts_with(text, "js")) {
+        if (loading()) {
+            text_copy(out, sizeof(out), "busy");
+        } else if (!g_have_page || g_last_stopped) {
+            text_copy(out, sizeof(out), "none");
+        } else {
+            page_describe_js(&g_shown_page, out, sizeof(out));
         }
     } else if (starts_with(text, "layout")) {
         if (loading()) {

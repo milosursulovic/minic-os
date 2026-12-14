@@ -44,6 +44,21 @@ void page_parse(const uint8_t* body, size_t len, page_dom* out) {
     out->ticks = gt_get_ticks() - start;
 }
 
+void page_scripts(page_dom* p) {
+    p->have_js = false;
+    if (p->status != PAGE_OK) {
+        return;
+    }
+    uint64_t start = gt_get_ticks();
+    hbuf dump = {0};
+    p->js_ok = js_scripts_dump(p->doc.root, &dump, &p->js) && !dump.failed;
+    p->js_dump_len = dump.len;
+    hash_once(HASH_SHA256, dump.p ? dump.p : (const uint8_t*) "", dump.len, p->js_digest);
+    hbuf_free(&dump);
+    p->have_js = true;
+    p->js_ticks = gt_get_ticks() - start;
+}
+
 // ---- style sheets over the network ----
 
 typedef struct {
@@ -728,4 +743,25 @@ void page_describe(const page_dom* p, char* out, size_t cap) {
     append(out, cap, " ");
     append_sha256(out, cap, dump.p, dump.len);
     hbuf_free(&dump);
+}
+
+void page_describe_js(const page_dom* p, char* out, size_t cap) {
+    out[0] = 0;
+    if (!p->have_js) {
+        append(out, cap, "none");
+        return;
+    }
+    if (!p->js_ok) {
+        append(out, cap, "error memory");
+        return;
+    }
+    append_dec(out, cap, p->js.scripts);
+    append(out, cap, " ");
+    append_dec(out, cap, p->js.external);
+    append(out, cap, " ");
+    append_dec(out, cap, p->js.ok);
+    append(out, cap, " ");
+    append_dec(out, cap, p->js_dump_len);
+    append(out, cap, " ");
+    append_digest(out, cap, p->js_digest);
 }
