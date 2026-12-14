@@ -230,7 +230,10 @@ static const char suite_http[] =
     "/layoutpages/inlineblock.html /layoutpages/quirks.html /layoutpages/document.html /layoutpages/images.html "
     "/layoutpages/backgrounds.html /layoutpages/fonts.html /layoutpages/positioned.html /paintpages/gradients.html "
     "/paintpages/positioned.html /layoutpages/floats.html /paintpages/floats.html /layoutpages/floatband.html "
-    "/layoutpages/flex.html /paintpages/flex.html /paintpages/opacity.html /layoutpages/flexsizing.html /layoutpages/tablepct.html /html/links.html ";
+    "/layoutpages/flex.html /paintpages/flex.html /paintpages/opacity.html /layoutpages/flexsizing.html /layoutpages/tablepct.html "
+    "/paintpages/opacity_blend.html /paintpages/table_opacity.html /paintpages/table_borders.html /csspages/transforms.html "
+    "/layoutpages/transforms.html /paintpages/transforms.html /paintpages/filters.html /paintpages/filter_colors.html "
+    "/paintpages/root_effects.html /html/links.html ";
 static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http /html/doc.html /csspages/linked.html ";
 
 static void run_list(const char* base, const char* list) {

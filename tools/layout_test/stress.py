@@ -126,6 +126,29 @@ CASES = [
      page("div { opacity: 0.5; width: 5px; height: 3px; background: red }", "<div></div>" * 100000), 30),
     ("deep 100k nested opacity groups",
      page("div { opacity: 0.9; padding-left: 1px; background: rgba(0,0,255,.1) }", "<div>" * 100000 + "x"), 30),
+    ("500 nested opacity groups over the whole viewport",
+     page("div { opacity: 0.9; padding-left: 1px } b { display: block; height: 600px; background: #00f }",
+          "<div>" * 500 + "<b></b>"), 30),
+    ("100k rotated boxes",
+     page("div { transform: rotate(7deg); width: 5px; height: 3px; background: red }", "<div></div>" * 100000), 30),
+    ("deep 100k nested transforms",
+     page("div { transform: translateX(1px) rotate(1deg); padding-left: 1px; background: rgba(0,0,255,.1) }",
+          "<div>" * 100000 + "x"), 30),
+    ("deep 100k nested filters",
+     page("div { filter: brightness(0.99); padding-left: 1px }", "<div>" * 100000 + "x"), 30),
+    ("1000 blurred full-width boxes",
+     page("div { filter: blur(20px) drop-shadow(10px 10px 20px #000); height: 40px; background: #36c }",
+          "<div></div>" * 1000), 30),
+    ("absurd transforms and filters",
+     page("div { width: 100px; height: 100px; background: red }",
+          "<div style='transform: scale(1e9)'></div><div style='transform: scale(1e-9)'></div>"
+          "<div style='transform: perspective(1px) rotateY(89.9deg)'></div>"
+          "<div style='transform: perspective(0.01px) translateZ(100px)'></div>"
+          "<div style='transform: matrix(1e30, 0, 0, 1e30, 1e30, -1e30)'></div>"
+          "<div style='transform: rotate(90deg) scale(0, 1e9)'></div>"
+          "<div style='filter: blur(1e9px)'></div><div style='filter: drop-shadow(1e9px 1e9px 1e9px red)'></div>"
+          "<div style='width: 1e7px; height: 1e7px; transform: scale(1e-7); filter: blur(5px)'></div>"
+          "<div style='transform: translate(1e12px, -1e12px) rotate(30deg)'></div>"), 30),
     ("100k flex items in one line",
      page("div { display: flex } i { display: block; flex: 1 1 %dpx; min-width: 0; height: 3px }" % 5,
           "<div>" + "<i>x</i>" * 100000 + "</div>"), 30),

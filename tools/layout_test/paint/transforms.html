@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html><head><style>
+body { margin: 0; font-size: 0; background: #fff; }
+.b { position: absolute; width: 60px; height: 40px; background: #3366cc; border: 4px solid #cc3333; }
+.t1 { left: 20px; top: 20px; transform: translate(10px, 5px); }
+.t2 { left: 120px; top: 20px; transform: rotate(30deg); }
+.t3 { left: 220px; top: 20px; transform: scale(1.5, 0.5); }
+.t4 { left: 320px; top: 20px; transform: skewX(20deg); }
+.t5 { left: 420px; top: 20px; transform: rotate(45deg) scale(0.7); transform-origin: 0 0; }
+.t6 { left: 20px; top: 140px; transform: perspective(200px) rotateY(40deg); }
+.t7 { left: 120px; top: 140px; transform: matrix(1, 0.2, -0.3, 1, 5, 7); }
+.t8 { left: 220px; top: 140px; transform: rotate(90deg); }
+.t9 { left: 320px; top: 140px; transform: scale(0); }
+.t10 { left: 420px; top: 140px; transform: rotate(-20deg); opacity: 0.5; }
+.n { position: absolute; left: 20px; top: 260px; width: 200px; height: 100px; background: #eee; transform: rotate(10deg); }
+.n div { margin: 20px; width: 80px; height: 40px; background: #0a0; transform: rotate(-30deg); }
+.z1 { position: absolute; left: 300px; top: 260px; width: 100px; height: 100px; background: #f80; transform: translateX(20px); }
+.z2 { position: relative; left: 0; top: 0; margin: 280px 0 0 340px; width: 100px; height: 60px; background: #08f; }
+.c { position: absolute; left: 500px; top: 260px; width: 100px; height: 100px; overflow: hidden; background: #ddd; }
+.c div { width: 80px; height: 80px; margin: 30px; background: #a0a; transform: rotate(30deg); }
+</style></head><body>
+<div class="b t1"></div><div class="b t2"></div><div class="b t3"></div><div class="b t4"></div><div class="b t5"></div>
+<div class="b t6"></div><div class="b t7"></div><div class="b t8"></div><div class="b t9"></div><div class="b t10"></div>
+<div class="n"><div></div></div>
+<div class="z2"></div><div class="z1"></div>
+<div class="c"><div></div></div>
+</body></html>

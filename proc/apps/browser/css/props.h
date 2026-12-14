@@ -34,6 +34,9 @@ enum {
     PK_CURSOR,   // cursor
     PK_OPACITY,  // <number> | <percentage>, clamped to 0..1
     PK_BG,       // a background longhand: a list of layers (see props.c)
+    PK_TRANSFORM, // transform (transform.c)
+    PK_TORIGIN,  // transform-origin
+    PK_FILTER,   // filter
 };
 
 #define PF_D (PF_DUMP)
@@ -110,6 +113,9 @@ enum {
     X(LETTER_SPACING, "letter-spacing", PF_DI | PF_NEG | PF_QUIRKY, PK_LEN, "normal", "normal")                        \
     X(WORD_SPACING, "word-spacing", PF_DI | PF_NEG | PF_QUIRKY, PK_LEN, "normal", "normal")                            \
     X(OPACITY, "opacity", PF_D, PK_OPACITY, "1", "")                                                                   \
+    X(TRANSFORM, "transform", PF_D, PK_TRANSFORM, "none", "")                                                          \
+    X(TRANSFORM_ORIGIN, "transform-origin", PF_D, PK_TORIGIN, "50% 50%", "")                                           \
+    X(FILTER, "filter", PF_D, PK_FILTER, "none", "")                                                                   \
     X(CONTENT, "content", PF_D, PK_CONTENT, "normal", "")                                                              \
     X(LIST_STYLE_TYPE, "list-style-type", PF_DI, PK_LSTYPE, "disc", "")                                                \
     X(LIST_STYLE_POSITION, "list-style-position", PF_DI, PK_KW, "outside", "outside inside")                           \

@@ -4,6 +4,7 @@
 
 #include "layout.h"
 #include "../css/props.h"
+#include "../css/transform.h"
 
 #pragma GCC visibility push(hidden)
 
@@ -48,11 +49,26 @@ enum {
 #define LBF_FLEX 131072          // display: flex / inline-flex: its children are flex items
 #define LBF_ZITEM 262144         // a flex item with an integer z-index: a stacking context, not positioned
 #define LBF_OPACITY 524288       // opacity below 1: a stacking context painted as a group, z-index 0 unless positioned
+#define LBF_TRANSFORM 1048576    // a transform: a stacking context and containing block, tm its matrix
+#define LBF_FILTER 2097152       // a filter: a stacking context and containing block, painted through it
 
 typedef struct {
     lu pos;  // the largest positive margin
     lu neg;  // the most negative margin
 } lstrut;
+
+// A table cell's collapsed borders (border-collapse: collapse), resolved
+// against its neighbours' and the table's (CSS 2 17.6.2.1): for each side
+// the winning border's full width and whose border it is - the style and
+// side to take its style and color from.
+#define LCB_RIGHT_EDGE 1   // the cell ends at the table's right edge
+#define LCB_BOTTOM_EDGE 2  // ... its bottom edge
+typedef struct {
+    lu w[4];
+    const css_style* st[4];
+    uint8_t side[4];
+    uint8_t edges;
+} lcborder;
 
 struct lbox {
     uint8_t kind;
@@ -86,7 +102,18 @@ struct lbox {
     lu slice_w;               // LB_INLINE: the widths of all its fragments, end to end
     lu forced_h;              // LBF_FIXED_H: the border-box height
     int32_t z;                // LBF_POSITIONED: z-index (auto: 0)
+    lcborder* cb;             // LB_TCELL in a table with collapsing borders, else NULL
+    const double* tm;         // LBF_TRANSFORM: document px -> document px, 4x4 row-major (origin applied)
+    const int32_t* ink;       // LBF_TRANSFORM / LBF_FILTER: x0, y0, x1, y1 of what its subtree paints, document px, before its own transform
 };
+
+// What makes a box the containing block of absolute / fixed descendants
+// besides being positioned.
+#define LBF_EFFECTS (LBF_TRANSFORM | LBF_FILTER)
+// The matrix taking b's document px to the screen's: every transformed
+// ancestor's (and its own) applied, flattened between them; false (m the
+// identity) when none is transformed.
+bool lbox_screen_matrix(const lbox* b, double m[4][4]);
 
 // One piece of inline content on one line.
 #define LFRAG_START 1  // an inline box's fragment holding its start edge

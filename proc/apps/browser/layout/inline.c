@@ -1066,7 +1066,7 @@ lu linline_layout(lctx* l, lbox* b, lu width, lu cb_h) {
                   .indent = text_indent(b, width)};
     bk.it = items_at(l, ibase);
     for (uint32_t k = 0; k < bk.n; k++) {
-        if ((bk.it[k].box->flags & (LBF_POSITIONED | LBF_OPACITY)) && bk.it[k].kind != IT_CLOSE) {
+        if ((bk.it[k].box->flags & (LBF_POSITIONED | LBF_OPACITY | LBF_EFFECTS)) && bk.it[k].kind != IT_CLOSE) {
             b->flags |= LBF_POS_INSIDE;  // painted apart: paint_lines has to look
         }
         if (bk.it[k].kind == IT_FLOAT) {

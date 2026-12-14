@@ -148,13 +148,13 @@ static void place_oof(lctx* l, lbox* b, uint32_t depth, bool in_fixed) {
     for (lbox* c = b->first; c && !l->oom; c = c->next) {
         bool fixed = in_fixed;
         if (loof(c)) {
-            fixed = fixed || c->st->v[P_POSITION].kw == K_FIXED;
             lu x = 0, y = 0, w = (lu) t->vw * LU_ONE, h = (lu) t->vh * LU_ONE;
             const lbox* a = NULL;
-            if (c->st->v[P_POSITION].kw != K_FIXED) {
-                for (a = c->parent; a && !(a->flags & LBF_POSITIONED); a = a->parent) {
-                }
+            // A transform or filter holds fixed boxes too.
+            uint32_t holds = c->st->v[P_POSITION].kw == K_FIXED ? LBF_EFFECTS : LBF_POSITIONED | LBF_EFFECTS;
+            for (a = c->parent; a && !(a->flags & holds); a = a->parent) {
             }
+            fixed = fixed || (c->st->v[P_POSITION].kw == K_FIXED && a == NULL);
             if (a) {
                 // Its padding box (an inline box's: around its fragments).
                 x = a->x + a->b[3];
@@ -179,6 +179,157 @@ static void place_oof(lctx* l, lbox* b, uint32_t depth, bool in_fixed) {
             }
         }
     }
+}
+
+// ---- transforms ----
+
+// Each transformed box's matrix, now that every position is final (its
+// transform about its origin, in document px), and each transformed or
+// filtered box's ink: the bounds of the border boxes and line fragments in
+// its subtree (nested transforms applied; a clipping box cuts its
+// children), which bound the layer paint draws it through. r: the subtree's
+// ink as b's parent sees it (r[0] > r[2]: none).
+static void union_rect(double r[4], double x0, double y0, double x1, double y1) {
+    if (x1 <= x0 && y1 <= y0) {
+        return;
+    }
+    if (r[0] > r[2]) {
+        r[0] = x0, r[1] = y0, r[2] = x1, r[3] = y1;
+        return;
+    }
+    r[0] = x0 < r[0] ? x0 : r[0];
+    r[1] = y0 < r[1] ? y0 : r[1];
+    r[2] = x1 > r[2] ? x1 : r[2];
+    r[3] = y1 > r[3] ? y1 : r[3];
+}
+
+static void effects(lctx* l, lbox* b, uint32_t depth, double r[4]) {
+    r[0] = 1, r[1] = 1, r[2] = 0, r[3] = 0;
+    if (depth > LAYOUT_MAX_DEPTH + 8 || l->oom) {
+        return;
+    }
+    if (b->flags & LBF_TRANSFORM) {
+        double w = (double) b->w / LU_ONE, h = (double) b->h / LU_ONE;
+        double m[4][4], ox, oy, oz;
+        css_transform_matrix(&b->st->v[P_TRANSFORM], w, h, m);
+        css_transform_origin_px(&b->st->v[P_TRANSFORM_ORIGIN], w, h, &ox, &oy, &oz);
+        ox += (double) b->x / LU_ONE;
+        oy += (double) b->y / LU_ONE;
+        double to[4][4] = {{1, 0, 0, ox}, {0, 1, 0, oy}, {0, 0, 1, oz}, {0, 0, 0, 1}};
+        double back[4][4] = {{1, 0, 0, -ox}, {0, 1, 0, -oy}, {0, 0, 1, -oz}, {0, 0, 0, 1}};
+        css_matrix_mul(to, m);
+        css_matrix_mul(to, back);
+        double* tm = (double*) lctx_alloc(l, sizeof(double) * 16);
+        if (tm == NULL) {
+            return;
+        }
+        for (int k = 0; k < 16; k++) {
+            tm[k] = to[k / 4][k % 4];
+        }
+        b->tm = tm;
+        l->t->has_transform = true;
+    }
+    double bx0 = (double) b->x / LU_ONE, by0 = (double) b->y / LU_ONE;
+    double bx1 = bx0 + (double) b->w / LU_ONE, by1 = by0 + (double) b->h / LU_ONE;
+    if (b->kind != LB_INLINE && b->kind != LB_TEXT && b->kind != LB_BR) {
+        union_rect(r, bx0, by0, bx1, by1);
+    }
+    if (b->flags & LBF_INLINE_CHILDREN) {
+        for (const lfrag* f = b->frags; f; f = f->next) {
+            double fx = (double) f->x / LU_ONE, fy = (double) f->y / LU_ONE;
+            union_rect(r, fx, fy, fx + (double) f->w / LU_ONE, fy + (double) f->h / LU_ONE);
+            if (f == b->frags_last) {
+                break;
+            }
+        }
+    }
+    for (lbox* c = b->first; c && !l->oom; c = c->next) {
+        double cr[4];
+        effects(l, c, depth + 1, cr);
+        if (cr[0] > cr[2]) {
+            continue;
+        }
+        if (b->flags & LBF_CLIP) {
+            cr[0] = cr[0] < bx0 ? bx0 : cr[0];
+            cr[1] = cr[1] < by0 ? by0 : cr[1];
+            cr[2] = cr[2] > bx1 ? bx1 : cr[2];
+            cr[3] = cr[3] > by1 ? by1 : cr[3];
+            if (cr[2] <= cr[0] || cr[3] <= cr[1]) {
+                continue;
+            }
+        }
+        union_rect(r, cr[0], cr[1], cr[2], cr[3]);
+    }
+    if ((b->flags & LBF_EFFECTS) && r[0] <= r[2]) {
+        int32_t* ink = (int32_t*) lctx_alloc(l, sizeof(int32_t) * 4);
+        if (ink == NULL) {
+            return;
+        }
+        double lim = 1.0e9;
+        for (int k = 0; k < 4; k++) {
+            double v = r[k] < -lim ? -lim : r[k] > lim ? lim : r[k];
+            ink[k] = k < 2 ? (int32_t) (v < 0 ? v - 1 : v) : (int32_t) (v < 0 ? v : v + 1);  // outward
+        }
+        b->ink = ink;
+    }
+    if (b->tm && r[0] <= r[2]) {
+        // As the parent sees it: the corners through the matrix.
+        double q[4] = {1, 1, 0, 0};
+        for (int k = 0; k < 4; k++) {
+            double px = k & 1 ? r[2] : r[0], py = k & 2 ? r[3] : r[1];
+            double wq = b->tm[12] * px + b->tm[13] * py + b->tm[15];
+            if (!(wq > 1e-9)) {
+                return;  // behind the viewer: leave it untransformed
+            }
+            double sx = (b->tm[0] * px + b->tm[1] * py + b->tm[3]) / wq;
+            double sy = (b->tm[4] * px + b->tm[5] * py + b->tm[7]) / wq;
+            if (k == 0) {
+                q[0] = q[2] = sx, q[1] = q[3] = sy;
+            }
+            q[0] = sx < q[0] ? sx : q[0];
+            q[1] = sy < q[1] ? sy : q[1];
+            q[2] = sx > q[2] ? sx : q[2];
+            q[3] = sy > q[3] ? sy : q[3];
+        }
+        for (int k = 0; k < 4; k++) {
+            r[k] = q[k];
+        }
+    }
+}
+
+bool lbox_screen_matrix(const lbox* b, double m[4][4]) {
+    bool any = false;
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            m[r][c] = r == c;
+        }
+    }
+    for (uint32_t depth = 0; b && depth <= LAYOUT_MAX_DEPTH + 8; b = b->parent, depth++) {
+        if (!b->tm) {
+            continue;
+        }
+        // m = tm * flat(m): the content flattened into b's plane.
+        if (any) {
+            for (int k = 0; k < 4; k++) {
+                m[2][k] = m[k][2] = 0;
+            }
+            m[2][2] = 1;
+        }
+        double o[4][4];
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 4; c++) {
+                o[r][c] = b->tm[r * 4] * m[0][c] + b->tm[r * 4 + 1] * m[1][c] + b->tm[r * 4 + 2] * m[2][c]
+                          + b->tm[r * 4 + 3] * m[3][c];
+            }
+        }
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 4; c++) {
+                m[r][c] = o[r][c];
+            }
+        }
+        any = true;
+    }
+    return any;
 }
 
 static uint32_t argb(const css_value* v, const css_style* st) {
@@ -233,6 +384,8 @@ bool layout_document(layout_tree* t, dom_document* doc, const layout_fonts* font
         t->doc_h = (lu) vh * LU_ONE;
         finalize(t, icb, 0, 0);
         place_oof(&l, icb, 0, false);
+        double ink[4];
+        effects(&l, icb, 0, ink);
         lbox* html = icb->first;
         if (html) {
             grow_doc(t, html->x + html->w + html->m[1], html->y + html->h + html->m[2]);
@@ -315,6 +468,19 @@ static void put_lu(hbuf* out, lu v) {
     }
 }
 
+// px to the nearest LayoutUnit, saturated.
+static lu lu_round_d(double v) {
+    v = v * LU_ONE;
+    if (!(v > -2.0e9 && v < 2.0e9)) {
+        return v > 0 ? 2000000000 : v < 0 ? -2000000000 : 0;
+    }
+    return (lu) (v < 0 ? v - 0.5 : v + 0.5);
+}
+
+// The bounding box of rectangle (x, y, w, h) of box b on the screen, as
+// getBoundingClientRect gives it.
+static void put_rect_of(hbuf* out, const layout_tree* t, const lbox* b, lu x, lu y, lu w, lu h);
+
 static void put_rect(hbuf* out, lu x, lu y, lu w, lu h) {
     put_lu(out, x);
     hbuf_putc(out, ' ');
@@ -324,6 +490,27 @@ static void put_rect(hbuf* out, lu x, lu y, lu w, lu h) {
     hbuf_putc(out, ' ');
     put_lu(out, h);
     hbuf_putc(out, '\n');
+}
+
+static void put_rect_of(hbuf* out, const layout_tree* t, const lbox* b, lu x, lu y, lu w, lu h) {
+    double m[4][4];
+    if (!t->has_transform || !lbox_screen_matrix(b, m)) {
+        put_rect(out, x, y, w, h);
+        return;
+    }
+    double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    for (int k = 0; k < 4; k++) {
+        double px = (double) (x + (k & 1 ? w : 0)) / LU_ONE, py = (double) (y + (k & 2 ? h : 0)) / LU_ONE;
+        double q = m[3][0] * px + m[3][1] * py + m[3][3];
+        double sx = (m[0][0] * px + m[0][1] * py + m[0][3]) / q, sy = (m[1][0] * px + m[1][1] * py + m[1][3]) / q;
+        x0 = k == 0 || sx < x0 ? sx : x0;
+        x1 = k == 0 || sx > x1 ? sx : x1;
+        y0 = k == 0 || sy < y0 ? sy : y0;
+        y1 = k == 0 || sy > y1 ? sy : y1;
+    }
+    // Blink makes a LayoutRect of it: position and size each rounded to a
+    // LayoutUnit.
+    put_rect(out, lu_round_d(x0), lu_round_d(y0), lu_round_d(x1 - x0), lu_round_d(y1 - y0));
 }
 
 bool layout_dump(const layout_tree* t, const dom_document* doc, hbuf* out, layout_dump_flush flush, void* ctx) {
@@ -344,7 +531,7 @@ bool layout_dump(const layout_tree* t, const dom_document* doc, hbuf* out, layou
             if (b == NULL || ((b->kind == LB_INLINE || b->kind == LB_BR) && b->frags == NULL)) {
                 put_s(out, "0 0 0 0\n");
             } else {
-                put_rect(out, b->x, b->y, b->w, b->h);
+                put_rect_of(out, t, b, b->x, b->y, b->w, b->h);
             }
             for (const dom_node* c = n->first; c; c = c->next) {
                 const lbox* tb = (const lbox*) c->box;
@@ -354,7 +541,7 @@ bool layout_dump(const layout_tree* t, const dom_document* doc, hbuf* out, layou
                 for (const lfrag* f = tb->frags; f; f = f->next) {
                     if (f->box == tb) {
                         put_s(out, "t ");
-                        put_rect(out, f->x, f->y, f->w, f->h);
+                        put_rect_of(out, t, tb, f->x, f->y, f->w, f->h);
                     }
                     if (f == tb->frags_last) {
                         break;
@@ -393,17 +580,53 @@ static bool inside(lu x, lu y, lu bx, lu by, lu bw, lu bh) {
     return x >= bx && y >= by && x < bx + bw && y < by + bh;
 }
 
+// (x, y) in the coordinates of b's untransformed box: through the inverse
+// of its transform; false when no point of it is there (singular, behind
+// the viewer).
+static bool untransform(const lbox* b, lu* x, lu* y) {
+    if (b->tm == NULL) {
+        return true;
+    }
+    double h[9], inv[9];
+    css_matrix_plane(b->tm, h);
+    if (!css_invert3(h, inv)) {
+        return false;
+    }
+    double px = (double) *x / LU_ONE, py = (double) *y / LU_ONE;
+    double w = inv[6] * px + inv[7] * py + inv[8];
+    if (!(w > 1e-9)) {
+        return false;
+    }
+    double ux = (inv[0] * px + inv[1] * py + inv[2]) / w * LU_ONE, uy = (inv[3] * px + inv[4] * py + inv[5]) / w * LU_ONE;
+    if (!(ux > -1e15 && ux < 1e15 && uy > -1e15 && uy < 1e15)) {
+        return false;
+    }
+    *x = (lu) ux;
+    *y = (lu) uy;
+    return true;
+}
+
 static dom_node* hit_box(const lbox* b, lu x, lu y, uint32_t depth) {
-    if (depth > LAYOUT_MAX_DEPTH + 8) {
+    if (depth > LAYOUT_MAX_DEPTH + 8 || !untransform(b, &x, &y)) {
         return NULL;
     }
     if (b->flags & LBF_INLINE_CHILDREN) {
         dom_node* found = NULL;
         for (const lfrag* f = b->frags; f; f = f->next) {
-            if (!inside(x, y, f->x, f->y, f->w, f->h)) {
+            const lbox* o = f->box;
+            if (o->flags & LBF_OOF) {
+                // Its fragment is a zero-size placeholder: the box is elsewhere.
+                dom_node* d = hit_box(o, x, y, depth + 1);
+                found = d ? d : found;
                 continue;
             }
-            const lbox* o = f->box;
+            lu ox = x, oy = y;
+            if (o->tm && !untransform(o, &ox, &oy)) {
+                continue;
+            }
+            if (!inside(ox, oy, f->x, f->y, f->w, f->h)) {
+                continue;
+            }
             if (o->kind == LB_TEXT || o->kind == LB_INLINE || o->kind == LB_BR) {
                 found = o->node ? o->node : found;
             } else {
@@ -417,7 +640,13 @@ static dom_node* hit_box(const lbox* b, lu x, lu y, uint32_t depth) {
     } else {
         dom_node* found = NULL;
         for (const lbox* c = b->first; c; c = c->next) {
-            if (c->kind == LB_TGROUP || c->kind == LB_TROW || inside(x, y, c->x, c->y, c->w, c->h)) {
+            lu cx = x, cy = y;
+            if (c->tm && !untransform(c, &cx, &cy)) {
+                continue;
+            }
+            // Descendants may lie outside their parent (absolute boxes in a
+            // zero-height body, overflow): only a clipping box limits them.
+            if (!(c->flags & LBF_CLIP) || inside(cx, cy, c->x, c->y, c->w, c->h)) {
                 dom_node* d = hit_box(c, x, y, depth + 1);
                 if (d) {
                     found = d;

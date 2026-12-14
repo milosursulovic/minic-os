@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body { margin: 8px; font: 16px "DejaVu Sans"; }
+.b { width: 100px; height: 40px; margin: 10px 0; background: #ccc; }
+.row { height: 120px; position: relative; }
+</style>
+</head>
+<body>
+<div class="b" style="transform: translate(10px, 5px)">translated</div>
+<div class="b" style="transform: rotate(30deg)">rotated <span>text</span></div>
+<div class="b" style="transform: scale(1.5, 0.5); transform-origin: left top">scaled</div>
+<div class="b" style="transform: skewX(20deg)">skewed</div>
+<div class="b" style="transform: translate(50%, -25%) rotate(-15deg); transform-origin: 10px 30px">origin</div>
+<div class="b" style="transform: matrix(0.8, 0.3, -0.2, 1.1, 12, -4)">matrix</div>
+<div class="b" style="transform: rotate(45deg)"><div style="width: 50px; height: 20px; background: red; transform: rotate(-45deg) scale(2)">in</div></div>
+<div class="row"><div style="width: 200px; height: 100px; transform: translateX(40px)"><div style="position: absolute; left: 10px; top: 20px; width: 30px; height: 30px">abs</div><div style="position: fixed; right: 0; bottom: 0; width: 20px; height: 20px">fix</div></div></div>
+<div class="b" style="transform: perspective(200px) rotateY(40deg)">perspective</div>
+<div class="b" style="transform: rotateX(60deg)">rotateX</div>
+<p>before <span style="display: inline-block; width: 60px; height: 20px; transform: rotate(90deg)">ib</span> after</p>
+<div class="b" style="transform: translate3d(5px, 6px, 7px) rotateZ(10deg)">3d</div>
+<div class="b" style="transform: scale(0)">zero</div>
+<div class="b" style="filter: blur(2px)"><div style="position: fixed; left: 5px; top: 5px; width: 10px; height: 10px">f</div></div>
+</body>
+</html>

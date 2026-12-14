@@ -18,24 +18,56 @@ typedef struct {
 
 #define GLYPH_SLOTS 8192
 
-// An opacity group being painted (CSS Color 4 opacity): the canvas rows it
-// has touched are copied before the first write (gen_of[row] == gen marks
-// them) into data - records of the row number and its pixels - and at the
-// end every copied row R becomes R + (painted - R) * alpha: the group
-// composited over what was there. Groups nest up to OPACITY_DEPTH deep
-// (deeper ones paint as if opaque).
-#define OPACITY_DEPTH 8
+// An opacity group being painted (CSS Color 4 opacity) is a transparent
+// layer, as Chrome's saveLayerAlpha: the first time something inside it
+// writes a canvas row, the row gets a record in the painter's layer stack
+// - the row, the level that owned the row before (0: the canvas, k: the
+// k-th open group) and its record, then the pixels, premultiplied and
+// transparent to start with - and everything inside paints into that.
+// At the end each record is composited onto the row's previous owner with
+// Skia's SkBlendARGB32; a row the enclosing group hasn't touched yet keeps
+// the record, scaled, as that group's. So a group's records always follow
+// those of the groups around it. A group whose only drawing is one solid
+// fill is folded, as cc does with a SaveLayerAlpha holding a single draw:
+// the fill is drawn with its color's alpha times the opacity instead.
+// GROUP_MAX levels deep and LAYER_BYTES of rows at most - past that a
+// group paints as if opaque. A row handed up through many levels is scaled
+// at each; once LAYER_WORK pixels have been composited in a paint, records
+// are handed up unscaled (deep groups look less transparent), so the work
+// stays bounded.
+#define GROUP_MAX 1024
+#define LAYER_BYTES (48u << 20)
+#define LAYER_WORK (32u << 20)
+#define LAYER_HDR 12
 typedef struct {
-    uint32_t* gen_of;  // rows_h entries
-    uint32_t rows_h;
-    uint32_t gen;
-    uint32_t alpha;    // 0..255
-    hbuf data;
+    uint32_t alpha;  // 1..254
+    float op;        // the opacity
+    uint32_t start;  // its first record in layer
+    uint32_t ops;    // draws inside it (a nested group is one)
+    uint32_t col;    // the color of its only draw if that is a solid fill, else 0
 } opgroup;
 
+// Effect layers (transform, filter) nest at most EFFECT_DEPTH deep and one
+// holds at most EFFECT_PIXELS; past that a box paints untransformed and
+// unfiltered. A layer's pixels stay allocated for the next one at its depth
+// (one mapping per layer would be a syscall per transformed box per frame)
+// unless they were more than EFFECT_KEEP bytes.
+#define EFFECT_DEPTH 16
+#define EFFECT_PIXELS (16u << 20)
+#define EFFECT_KEEP (4u << 20)
+
 struct layout_painter {
-    opgroup groups[OPACITY_DEPTH];
+    opgroup groups[GROUP_MAX];
     uint32_t ngroups;
+    uint32_t gbase;       // groups below this one belong to canvases an effect layer is painted over
+    uint32_t effects;     // effect layers being painted (nested)
+    hbuf ebuf[EFFECT_DEPTH];  // their pixels, by depth
+    uint32_t op_nest;     // inside a draw made of several fills (a uniform border)
+    hbuf layer;           // the open groups' row records
+    uint32_t* row_lvl;    // per canvas row: the level owning it
+    uint32_t* row_off;    // and its record in layer
+    uint32_t rows_h;
+    uint64_t work;        // pixels composited by group_end in this paint
     const layout_fonts* fonts;
     ttf_workspace* ws;
     hbuf acc;
@@ -74,11 +106,15 @@ void layout_painter_free(layout_painter* p) {
     hbuf_free(&p->acc);
     hbuf_free(&p->scratch);
     hbuf_free(&p->layers);
-    for (uint32_t k = 0; k < OPACITY_DEPTH; k++) {
-        if (p->groups[k].gen_of) {
-            html_pages_free(p->groups[k].gen_of, p->groups[k].rows_h * (uint32_t) sizeof(uint32_t));
-        }
-        hbuf_free(&p->groups[k].data);
+    hbuf_free(&p->layer);
+    for (int i = 0; i < EFFECT_DEPTH; i++) {
+        hbuf_free(&p->ebuf[i]);
+    }
+    if (p->row_lvl) {
+        html_pages_free(p->row_lvl, p->rows_h * (uint32_t) sizeof(uint32_t));
+    }
+    if (p->row_off) {
+        html_pages_free(p->row_off, p->rows_h * (uint32_t) sizeof(uint32_t));
     }
     arena_free(&p->mem);
     html_pages_free(p, sizeof(layout_painter));
@@ -151,112 +187,182 @@ typedef struct {
     layout_painter* gp;          // its opacity groups
 } canvas;
 
-// Copies canvas row "row" for every open opacity group that has not yet.
-static void group_touch(canvas* c, int64_t row) {
-    layout_painter* p = c->gp;
-    for (uint32_t k = 0; k < p->ngroups; k++) {
-        opgroup* g = &p->groups[k];
-        if (g->gen_of[row] == g->gen) {
-            continue;
-        }
-        uint32_t r = (uint32_t) row;
-        if (hbuf_reserve(&g->data, 4 + (uint32_t) c->w * 4)) {
-            hbuf_push(&g->data, &r, 4);
-            hbuf_push(&g->data, c->px + row * c->w, (uint32_t) c->w * 4);
-            g->gen_of[row] = g->gen;
-        }
-    }
+// A row record's pixels.
+static uint32_t* layer_px(layout_painter* p, uint32_t off) {
+    return (uint32_t*) (p->layer.p + off + LAYER_HDR);
 }
 
-// The pixels of document row py (inside the canvas) about to be written.
+// The pixels of document row py (inside the canvas) about to be written:
+// the innermost open group's record of it, made on the first write.
 static uint32_t* canvas_row(canvas* c, int64_t py) {
     int64_t row = py - c->oy;
-    if (c->gp && c->gp->ngroups) {
-        group_touch(c, row);
+    layout_painter* p = c->gp;
+    if (p == NULL || p->ngroups == p->gbase) {
+        return c->px + row * c->w;
     }
-    return c->px + row * c->w;
+    uint32_t top = p->ngroups - p->gbase;
+    uint32_t lvl = p->row_lvl[row];
+    if (lvl != top) {
+        uint32_t rec = LAYER_HDR + (uint32_t) c->w * 4;
+        if (p->layer.len + rec <= LAYER_BYTES && hbuf_reserve(&p->layer, rec)) {
+            uint32_t off = p->layer.len;
+            uint32_t* h = (uint32_t*) (p->layer.p + off);
+            h[0] = (uint32_t) row;
+            h[1] = lvl;
+            h[2] = p->row_off[row];
+            uint32_t* d = h + 3;
+            for (int32_t x = 0; x < c->w; x++) {
+                d[x] = 0;
+            }
+            p->layer.len += rec;
+            p->row_lvl[row] = lvl = top;
+            p->row_off[row] = off;
+        }
+        // Out of memory: the group paints into the row's owner, opaque.
+    }
+    return lvl == 0 ? c->px + row * c->w : layer_px(p, p->row_off[row]);
 }
 
-// Opens a group with alpha a (1..254); false: too deep or no memory, paint
-// it as if opaque.
-static bool group_begin(canvas* c, uint32_t a) {
+// One draw into the innermost open group (for folding): col is its color
+// if it is a solid fill, else 0.
+static void group_op(canvas* c, uint32_t col) {
     layout_painter* p = c->gp;
-    if (p == NULL || p->ngroups >= OPACITY_DEPTH) {
+    if (p == NULL || p->ngroups == p->gbase || p->op_nest) {
+        return;
+    }
+    opgroup* g = &p->groups[p->ngroups - 1];
+    g->col = ++g->ops == 1 ? col : 0;
+}
+
+// Opens a group with alpha a (1..254), opacity op; false: too deep or no
+// memory, paint it as if opaque.
+static bool group_begin(canvas* c, uint32_t a, float op) {
+    layout_painter* p = c->gp;
+    if (p == NULL || p->ngroups >= GROUP_MAX) {
         return false;
     }
-    opgroup* g = &p->groups[p->ngroups];
-    if (g->rows_h != (uint32_t) c->h) {
-        if (g->gen_of) {
-            html_pages_free(g->gen_of, g->rows_h * (uint32_t) sizeof(uint32_t));
+    if (p->rows_h != (uint32_t) c->h) {  // no group is open: every row is the canvas's
+        if (p->row_lvl) {
+            html_pages_free(p->row_lvl, p->rows_h * (uint32_t) sizeof(uint32_t));
         }
-        g->rows_h = 0;
-        g->gen_of = (uint32_t*) html_pages_alloc((uint32_t) c->h * (uint32_t) sizeof(uint32_t));
-        if (g->gen_of == NULL) {
+        if (p->row_off) {
+            html_pages_free(p->row_off, p->rows_h * (uint32_t) sizeof(uint32_t));
+        }
+        p->rows_h = 0;
+        p->row_lvl = (uint32_t*) html_pages_alloc((uint32_t) c->h * (uint32_t) sizeof(uint32_t));
+        p->row_off = (uint32_t*) html_pages_alloc((uint32_t) c->h * (uint32_t) sizeof(uint32_t));
+        if (p->row_lvl == NULL || p->row_off == NULL) {
             return false;
         }
-        g->rows_h = (uint32_t) c->h;
-        for (uint32_t r = 0; r < g->rows_h; r++) {
-            g->gen_of[r] = 0;
+        p->rows_h = (uint32_t) c->h;
+        for (uint32_t r = 0; r < p->rows_h; r++) {
+            p->row_lvl[r] = 0;
+            p->row_off[r] = 0;
         }
-        g->gen = 0;
     }
-    if (++g->gen == 0) {
-        for (uint32_t r = 0; r < g->rows_h; r++) {
-            g->gen_of[r] = 0;
-        }
-        g->gen = 1;
-    }
-    g->data.len = 0;
+    group_op(c, 0);
+    opgroup* g = &p->groups[p->ngroups++];
     g->alpha = a;
-    p->ngroups++;
+    g->op = op;
+    g->start = p->layer.len;
+    g->ops = 0;
+    g->col = 0;
     return true;
 }
 
-// Closes the innermost group: each row it touched becomes the old row
-// plus (painted - old) * alpha, per channel as Skia's lerp rounds.
+// Skia's SkBlendARGB32: premultiplied src drawn with alpha s - 1 over dst.
+static uint32_t blend_layer(uint32_t src, uint32_t dst, uint32_t s) {
+    uint32_t ds = 0xFFFF - (src >> 24) * s;
+    ds = (ds + (ds >> 8)) >> 8;
+    uint32_t out = 0;
+    for (int sh = 0; sh < 32; sh += 8) {
+        uint32_t v = (((src >> sh) & 255) * s + ((dst >> sh) & 255) * ds) >> 8;
+        out |= (v > 255 ? 255 : v) << sh;
+    }
+    return out;
+}
+
+// A solid color with alpha a (0..255) over premultiplied dst, as Skia's
+// SkBlitRow::Color32: the premultiplied color plus dst * (256 - a) / 256.
+static uint32_t over_solid(uint32_t dst, uint32_t rgb, uint32_t a) {
+    if (a >= 255) {
+        return 0xFF000000u | (rgb & 0xFFFFFF);
+    }
+    uint32_t inv = 256 - a;
+    uint32_t out = (a + (((dst >> 24) * inv) >> 8)) << 24;
+    for (int sh = 0; sh < 24; sh += 8) {
+        out |= ((((rgb >> sh) & 255) * a + 127) / 255 + ((((dst >> sh) & 255) * inv) >> 8)) << sh;
+    }
+    return out;
+}
+
+// Closes the innermost group: each of its records is composited onto the
+// row's previous owner, or becomes the enclosing group's.
 static void group_end(canvas* c) {
     layout_painter* p = c->gp;
     opgroup* g = &p->groups[--p->ngroups];
-    uint32_t s = g->alpha + (g->alpha >> 7);  // 0..256
-    uint32_t rec = 4 + (uint32_t) c->w * 4;
-    for (uint32_t off = 0; off + rec <= g->data.len; off += rec) {
-        uint32_t r;
-        const uint8_t* d = g->data.p + off;
-        r = (uint32_t) d[0] | ((uint32_t) d[1] << 8) | ((uint32_t) d[2] << 16) | ((uint32_t) d[3] << 24);
-        const uint32_t* old = (const uint32_t*) (d + 4);
-        uint32_t* row = c->px + (int64_t) r * c->w;
-        for (int32_t x = 0; x < c->w; x++) {
-            uint32_t b = old[x], q = row[x];
-            if (b == q) {
-                continue;
+    uint32_t parent = p->ngroups - p->gbase;
+    uint32_t rec = LAYER_HDR + (uint32_t) c->w * 4;
+    uint32_t s = g->alpha + 1;
+    bool fold = g->ops == 1 && g->col != 0;
+    // cc multiplies the draw's alpha by the opacity, as floats.
+    uint32_t fa = (uint32_t) ((float) (g->col >> 24) / 255.0f * g->op * 255.0f + 0.5f);
+    uint32_t keep = g->start;
+    for (uint32_t off = g->start; off + rec <= p->layer.len; off += rec) {
+        uint32_t* h = (uint32_t*) (p->layer.p + off);
+        uint32_t row = h[0], prev = h[1], prev_off = h[2];
+        uint32_t* src = h + 3;
+        if (prev != parent) {
+            // The enclosing group hasn't touched this row: the record,
+            // composited onto transparent, becomes its.
+            for (int32_t x = 0; p->work < LAYER_WORK && x < c->w; x++) {
+                if (src[x]) {
+                    src[x] = fold ? over_solid(0, g->col, fa) : blend_layer(src[x], 0, s);
+                }
             }
-            uint32_t out = 0xFF000000u;
-            for (int sh = 0; sh < 24; sh += 8) {
-                int32_t bc = (int32_t) ((b >> sh) & 255), qc = (int32_t) ((q >> sh) & 255);
-                out |= (uint32_t) (bc + (((qc - bc) * (int32_t) s) >> 8)) << sh;
+            p->work += (uint32_t) c->w;
+            if (keep != off) {
+                uint32_t* d = (uint32_t*) (p->layer.p + keep);
+                for (uint32_t k = 0; k < rec / 4; k++) {
+                    d[k] = h[k];
+                }
             }
-            row[x] = out;
+            p->row_lvl[row] = parent;
+            p->row_off[row] = keep;
+            keep += rec;
+            continue;
         }
+        uint32_t* dst = parent == 0 ? c->px + (int64_t) row * c->w : layer_px(p, prev_off);
+        for (int32_t x = 0; x < c->w; x++) {
+            if (src[x]) {
+                dst[x] = fold ? over_solid(dst[x], g->col, fa) : blend_layer(src[x], dst[x], s);
+            }
+        }
+        p->row_lvl[row] = prev;
+        p->row_off[row] = prev_off;
     }
-    g->data.len = 0;
+    p->layer.len = keep;
 }
 
 static int32_t snap(lu v) {
     return (int32_t) ((v + LU_ONE / 2) >> 6);
 }
 
+// argb with coverage cov (0..255) over premultiplied dst; fully covered,
+// Skia's solid color blit.
 static uint32_t blend(uint32_t dst, uint32_t argb, uint32_t cov) {
     uint32_t a = ((argb >> 24) * cov + 127) / 255;
     if (a == 0) {
         return dst;
     }
-    if (a >= 255) {
-        return 0xFF000000u | (argb & 0xFFFFFF);
+    if (cov == 255 || a >= 255) {
+        return over_solid(dst, argb, a);
     }
-    uint32_t r = (((argb >> 16) & 255) * a + ((dst >> 16) & 255) * (255 - a) + 127) / 255;
-    uint32_t g = (((argb >> 8) & 255) * a + ((dst >> 8) & 255) * (255 - a) + 127) / 255;
-    uint32_t b = ((argb & 255) * a + (dst & 255) * (255 - a) + 127) / 255;
-    return 0xFF000000u | (r << 16) | (g << 8) | b;
+    uint32_t out = (a + ((dst >> 24) * (255 - a) + 127) / 255) << 24;
+    for (int sh = 0; sh < 24; sh += 8) {
+        out |= ((((argb >> sh) & 255) * a + ((dst >> sh) & 255) * (255 - a) + 127) / 255) << sh;
+    }
+    return out;
 }
 
 // Coordinates are 64-bit: x + width of a huge box must not wrap.
@@ -264,6 +370,7 @@ static void fill_px(canvas* c, int64_t x0, int64_t y0, int64_t x1, int64_t y1, u
     if ((argb >> 24) == 0) {
         return;
     }
+    group_op(c, argb);
     x0 = x0 < c->cx0 ? c->cx0 : x0;
     y0 = y0 < c->cy0 ? c->cy0 : y0;
     x1 = x1 > c->cx1 ? c->cx1 : x1;
@@ -310,18 +417,14 @@ static uint32_t shade(uint32_t argb, bool dark) {
     return (argb & 0xFF000000u) | (r << 16) | (g << 8) | b;
 }
 
+static void border_band(canvas* c, uint16_t style, uint32_t col, int s, int64_t ax0, int64_t ay0, int64_t ax1,
+                        int64_t ay1, int64_t bw);
+
 // One border side as a band of the box (top, right, bottom, left).
 static void border_side(canvas* c, const lbox* b, int s, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
     int32_t bw = snap(b->b[s]);
     if (bw <= 0) {
         return;
-    }
-    uint16_t style = b->st->v[P_BORDER_TOP_STYLE + s].kw;
-    uint32_t col = color_of(&b->st->v[P_BORDER_TOP_COLOR + s], b->st);
-    if (style == K_INSET || style == K_GROOVE) {
-        col = shade(col, s == 0 || s == 3);
-    } else if (style == K_OUTSET || style == K_RIDGE) {
-        col = shade(col, s == 1 || s == 2);
     }
     int32_t ax0, ay0, ax1, ay1;  // the band
     if (s == 0) {
@@ -333,9 +436,24 @@ static void border_side(canvas* c, const lbox* b, int s, int32_t x0, int32_t y0,
     } else {
         ax0 = x1 - bw, ay0 = y0 + snap(b->b[0]), ax1 = x1, ay1 = y1 - snap(b->b[2]);
     }
+    border_band(c, b->st->v[P_BORDER_TOP_STYLE + s].kw, color_of(&b->st->v[P_BORDER_TOP_COLOR + s], b->st), s, ax0,
+                ay0, ax1, ay1, bw);
+}
+
+// The band (ax0, ay0)-(ax1, ay1) of border side s, bw px thick, in a style.
+static void border_band(canvas* c, uint16_t style, uint32_t col, int s, int64_t ax0, int64_t ay0, int64_t ax1,
+                        int64_t ay1, int64_t bw) {
+    if (style == K_INSET || style == K_GROOVE) {
+        col = shade(col, s == 0 || s == 3);
+    } else if (style == K_OUTSET || style == K_RIDGE) {
+        col = shade(col, s == 1 || s == 2);
+    }
+    if (bw <= 0 || style == K_NONE || style == K_HIDDEN) {
+        return;
+    }
     bool horizontal = s == 0 || s == 2;
     if (style == K_DOUBLE && bw >= 3) {
-        int32_t third = (bw + 1) / 3;
+        int64_t third = (bw + 1) / 3;
         if (horizontal) {
             fill_px(c, ax0, ay0, ax1, ay0 + third, col);
             fill_px(c, ax0, ay1 - third, ax1, ay1, col);
@@ -419,7 +537,8 @@ static void put_sample(uint32_t* d, const layout_image* img, isample sx, isample
     uint32_t rr = (uint32_t) ((ar + 32768) >> 16) + (((*d >> 16) & 255) * (255 - a) + 127) / 255;
     uint32_t gg = (uint32_t) ((ag + 32768) >> 16) + (((*d >> 8) & 255) * (255 - a) + 127) / 255;
     uint32_t bb = (uint32_t) ((ab + 32768) >> 16) + ((*d & 255) * (255 - a) + 127) / 255;
-    *d = 0xFF000000u | (rr > 255 ? 255 : rr) << 16 | (gg > 255 ? 255 : gg) << 8 | (bb > 255 ? 255 : bb);
+    uint32_t oa = a + ((*d >> 24) * (255 - a) + 127) / 255;
+    *d = oa << 24 | (rr > 255 ? 255 : rr) << 16 | (gg > 255 ? 255 : gg) << 8 | (bb > 255 ? 255 : bb);
 }
 
 // Draws img scaled to the document rectangle (x, y, w, h), snapped to
@@ -429,6 +548,7 @@ static void put_sample(uint32_t* d, const layout_image* img, isample sx, isample
 // bleeds into its neighbors) and rounded, then composited source-over:
 // out = src + dst * (255 - a) / 255, each term rounded.
 static void draw_image(canvas* c, const layout_image* img, lu x, lu y, lu w, lu h) {
+    group_op(c, 0);
     int64_t x0 = snap64(x), y0 = snap64(y), x1 = snap64((int64_t) x + w), y1 = snap64((int64_t) y + h);
     int64_t dw = x1 - x0, dh = y1 - y0;
     if (dw <= 0 || dh <= 0) {
@@ -990,7 +1110,8 @@ static void put_color(uint32_t* d, const double* pm, uint32_t cov) {
     uint32_t r = (uint32_t) (pm[0] * k + 0.5) + (((*d >> 16) & 255) * (255 - a) + 127) / 255;
     uint32_t g = (uint32_t) (pm[1] * k + 0.5) + (((*d >> 8) & 255) * (255 - a) + 127) / 255;
     uint32_t b = (uint32_t) (pm[2] * k + 0.5) + ((*d & 255) * (255 - a) + 127) / 255;
-    *d = 0xFF000000u | (r > 255 ? 255 : r) << 16 | (g > 255 ? 255 : g) << 8 | (b > 255 ? 255 : b);
+    uint32_t oa = a + ((*d >> 24) * (255 - a) + 127) / 255;
+    *d = (oa > 255 ? 255 : oa) << 24 | (r > 255 ? 255 : r) << 16 | (g > 255 ? 255 : g) << 8 | (b > 255 ? 255 : b);
 }
 
 // img's bilinear sample at (u, v), its own pixels (a pixel's center at
@@ -1052,6 +1173,7 @@ static void paint_bg_images(canvas* c, const lbox* b, const css_style* st, const
         if (img == NULL && g == NULL) {
             continue;
         }
+        group_op(c, 0);
         lrect o = layer(st, P_BACKGROUND_ATTACHMENT, k)->kw == K_FIXED
                       ? (lrect){c->vx, c->vy, c->vw, c->vh}
                       : bg_box(b, r, layer(st, P_BACKGROUND_ORIGIN, k)->kw);
@@ -1188,6 +1310,111 @@ static void paint_bg_images(canvas* c, const lbox* b, const css_style* st, const
 // x, y, w, h: the box, or an inline box's fragment: its background is
 // positioned and clipped as if the fragments were one box laid end to
 // end (box-decoration-break: slice), each fragment showing its piece.
+// A table row's or section's background shows only under its cells (CSS
+// 2.1 17.5.1), positioned against the row or section: painted clipped to
+// each cell's border box.
+static void paint_bg(canvas* c, const lbox* b, lrect r, lu slice_x);
+
+static void paint_bg_cell(canvas* c, const lbox* b, const lbox* cell, lrect r) {
+    canvas saved = *c;
+    // With collapsing borders, the cell's padding box: the borders are the
+    // table's.
+    lu in[4] = {0, 0, 0, 0};
+    for (int s = 0; cell->cb && s < 4; s++) {
+        in[s] = cell->b[s];
+    }
+    int64_t x0 = snap64((int64_t) cell->x + in[3]), y0 = snap64((int64_t) cell->y + in[0]);
+    int64_t x1 = snap64((int64_t) cell->x + cell->w - in[1]), y1 = snap64((int64_t) cell->y + cell->h - in[2]);
+    c->cx0 = x0 > c->cx0 ? (int32_t) x0 : c->cx0;
+    c->cy0 = y0 > c->cy0 ? (int32_t) y0 : c->cy0;
+    c->cx1 = x1 < c->cx1 ? (int32_t) x1 : c->cx1;
+    c->cy1 = y1 < c->cy1 ? (int32_t) y1 : c->cy1;
+    if (c->cx0 < c->cx1 && c->cy0 < c->cy1) {
+        paint_bg(c, b, r, 0);
+    }
+    c->cx0 = saved.cx0;
+    c->cy0 = saved.cy0;
+    c->cx1 = saved.cx1;
+    c->cy1 = saved.cy1;
+}
+
+// One cell's collapsed borders: its top and left ones, and its right and
+// bottom ones at the table's edges (inside, each is the next cell's top or
+// left). Each is the full width of the winning border, centered on the grid
+// line; a junction goes to the wider of the horizontal and the vertical
+// border meeting there (the horizontal one when they are as wide).
+static void collapsed_cell(canvas* c, const lbox* cell) {
+    const lcborder* cb = cell->cb;
+    int64_t bx0 = (int64_t) cell->x + cell->b[3], by0 = (int64_t) cell->y + cell->b[0];  // the grid lines
+    int64_t bx1 = (int64_t) cell->x + cell->w - cell->b[1], by1 = (int64_t) cell->y + cell->h - cell->b[2];
+    int64_t hx0 = snap64(bx0 - (cb->w[0] >= cb->w[3] ? cb->w[3] : 0));
+    int64_t hx1 = snap64(bx1 + (cb->w[0] >= cb->w[1] ? cb->w[1] : 0));
+    int64_t bhx0 = snap64(bx0 - (cb->w[2] >= cb->w[3] ? cb->w[3] : 0));
+    int64_t bhx1 = snap64(bx1 + (cb->w[2] >= cb->w[1] ? cb->w[1] : 0));
+    for (int s = 0; s < 4; s++) {
+        if ((s == 1 && !(cb->edges & LCB_RIGHT_EDGE)) || (s == 2 && !(cb->edges & LCB_BOTTOM_EDGE))
+            || cb->w[s] <= 0) {
+            continue;
+        }
+        int64_t ax0, ay0, ax1, ay1;
+        if (s == 0) {
+            ax0 = hx0, ax1 = hx1, ay0 = snap64(by0 - cb->w[0]), ay1 = snap64(by0);
+        } else if (s == 2) {
+            ax0 = bhx0, ax1 = bhx1, ay0 = snap64(by1), ay1 = snap64(by1 + cb->w[2]);
+        } else {
+            // Up into the junction above when wider than the top border,
+            // down into the one below when wider than the bottom one.
+            ay0 = snap64(by0 - (cb->w[s] > cb->w[0] ? cb->w[0] : 0));
+            ay1 = snap64(by1 + (cb->w[s] > cb->w[2] ? cb->w[2] : 0));
+            if (s == 3) {
+                ax0 = snap64(bx0 - cb->w[3]), ax1 = snap64(bx0);
+            } else {
+                ax0 = snap64(bx1), ax1 = snap64(bx1 + cb->w[1]);
+            }
+        }
+        const css_style* st = cb->st[s];
+        border_band(c, st->v[P_BORDER_TOP_STYLE + cb->side[s]].kw,
+                    color_of(&st->v[P_BORDER_TOP_COLOR + cb->side[s]], st), s, ax0, ay0, ax1, ay1,
+                    s == 0 || s == 2 ? ay1 - ay0 : ax1 - ax0);
+    }
+}
+
+// A table's collapsed borders, after its background: the cells' and its
+// own, resolved (table.c). Cells and rows with opacity don't fade them.
+static void paint_collapsed(canvas* c, const lbox* t) {
+    for (const lbox* g = t->first; g; g = g->next) {
+        const lbox* row = g->kind == LB_TGROUP ? g->first : g->kind == LB_TROW ? g : NULL;
+        for (; row; row = g->kind == LB_TGROUP ? row->next : NULL) {
+            for (const lbox* cell = row->first; cell; cell = cell->next) {
+                if (cell->cb && cell->st->v[P_VISIBILITY].kw == K_VISIBLE) {
+                    collapsed_cell(c, cell);
+                }
+            }
+        }
+    }
+}
+
+// The background of b, whose box is r (an inline box: the fragment).
+static void paint_bg(canvas* c, const lbox* b, lrect r, lu slice_x) {
+    // The color fills the bottom layer's clip box.
+    const css_value* img = &b->st->v[P_BACKGROUND_IMAGE];
+    uint32_t layers = img->type == CV_LIST && img->n > 0 ? img->n : 1;
+    canvas saved = *c;
+    if (b->kind == LB_INLINE) {
+        int64_t fx0 = snap64(r.x), fx1 = snap64((int64_t) r.x + r.w);
+        r = (lrect){r.x - slice_x, r.y, b->slice_w, r.h};
+        c->cx0 = fx0 > c->cx0 ? (int32_t) fx0 : c->cx0;
+        c->cx1 = fx1 < c->cx1 ? (int32_t) fx1 : c->cx1;
+    }
+    lrect cb = bg_box(b, r, layer(b->st, P_BACKGROUND_CLIP, layers - 1)->kw);
+    fill_rect(c, cb.x, cb.y, cb.w, cb.h, color_of(&b->st->v[P_BACKGROUND_COLOR], b->st));
+    if (c->cx0 < c->cx1 && lhas_bg_images(b->st)) {
+        paint_bg_images(c, b, b->st, b->bg, r, false);
+    }
+    c->cx0 = saved.cx0;
+    c->cx1 = saved.cx1;
+}
+
 static void paint_box_decoration(canvas* c, const lbox* b, lu x, lu y, lu w, lu h, lu slice_x, uint8_t edges) {
     if (b->flags & LBF_ANON) {
         return;
@@ -1195,32 +1422,57 @@ static void paint_box_decoration(canvas* c, const lbox* b, lu x, lu y, lu w, lu 
     if (b->st->v[P_VISIBILITY].kw != K_VISIBLE) {
         return;
     }
-    if (!(b->flags & LBF_ROOT) && !propagated_body(b)) {
-        // The color fills the bottom layer's clip box.
-        const css_value* img = &b->st->v[P_BACKGROUND_IMAGE];
-        uint32_t layers = img->type == CV_LIST && img->n > 0 ? img->n : 1;
-        lrect r = {x, y, w, h};
-        canvas saved = *c;
-        if (b->kind == LB_INLINE) {
-            r = (lrect){x - slice_x, y, b->slice_w, h};
-            int64_t fx0 = snap64(x), fx1 = snap64((int64_t) x + w);
-            c->cx0 = fx0 > c->cx0 ? (int32_t) fx0 : c->cx0;
-            c->cx1 = fx1 < c->cx1 ? (int32_t) fx1 : c->cx1;
+    if (b->kind == LB_TROW || b->kind == LB_TGROUP) {
+        if ((color_of(&b->st->v[P_BACKGROUND_COLOR], b->st) >> 24) != 0 || lhas_bg_images(b->st)) {
+            for (const lbox* k = b->first; k; k = k->next) {
+                if (k->kind == LB_TCELL) {
+                    // A cell spanning rows shows its row's background all
+                    // the way down.
+                    lu bottom = k->y + k->h > y + h ? k->y + k->h : y + h;
+                    paint_bg_cell(c, b, k, (lrect){x, y, w, bottom - y});
+                }
+                for (const lbox* cell = k->kind == LB_TROW ? k->first : NULL; cell; cell = cell->next) {
+                    if (cell->kind == LB_TCELL) {
+                        paint_bg_cell(c, b, cell, (lrect){x, y, w, h});
+                    }
+                }
+            }
         }
-        lrect cb = bg_box(b, r, layer(b->st, P_BACKGROUND_CLIP, layers - 1)->kw);
-        fill_rect(c, cb.x, cb.y, cb.w, cb.h, color_of(&b->st->v[P_BACKGROUND_COLOR], b->st));
-        if (c->cx0 < c->cx1 && lhas_bg_images(b->st)) {
-            paint_bg_images(c, b, b->st, b->bg, r, false);
-        }
-        c->cx0 = saved.cx0;
-        c->cx1 = saved.cx1;
+    } else if (b->cb) {
+        paint_bg_cell(c, b, b, (lrect){x, y, w, h});
+        return;  // its borders are painted by the table
+    } else if (!(b->flags & LBF_ROOT) && !propagated_body(b)) {
+        paint_bg(c, b, (lrect){x, y, w, h}, slice_x);
+    }
+    if (b->kind == LB_TABLE && lkw(b, P_BORDER_COLLAPSE) == K_COLLAPSE) {
+        paint_collapsed(c, b);
+        return;
     }
     int32_t x0 = snap(x), y0 = snap(y), x1 = snap(x + w), y1 = snap(y + h);
+    // Solid sides of one color are one draw (Chrome's DrawDRRect).
+    uint32_t col = 0;
+    bool one = true, any = false;
+    for (int s = 0; s < 4 && one; s++) {
+        if (snap(b->b[s]) <= 0 || (s == 3 && !(edges & LFRAG_START)) || (s == 1 && !(edges & LFRAG_END))) {
+            continue;
+        }
+        uint32_t sc = color_of(&b->st->v[P_BORDER_TOP_COLOR + s], b->st);
+        one = b->st->v[P_BORDER_TOP_STYLE + s].kw == K_SOLID && (!any || sc == col);
+        col = sc;
+        any = true;
+    }
+    if (any && one && (col >> 24) != 0 && c->gp) {
+        group_op(c, col);
+        c->gp->op_nest++;
+    }
     for (int s = 0; s < 4; s++) {
         if ((s == 3 && !(edges & LFRAG_START)) || (s == 1 && !(edges & LFRAG_END))) {
             continue;
         }
         border_side(c, b, s, x0, y0, x1, y1);
+    }
+    if (any && one && (col >> 24) != 0 && c->gp) {
+        c->gp->op_nest--;
     }
 }
 
@@ -1228,6 +1480,7 @@ static void paint_box_decoration(canvas* c, const lbox* b, lu x, lu y, lu w, lu 
 
 static void draw_glyphs(layout_painter* p, canvas* c, const lfont* f, const char* text, uint32_t len, lu x, lu baseline,
                         int64_t expand, uint32_t argb) {
+    group_op(c, 0);
     int32_t by = snap(baseline);
     uint32_t size64 = (uint32_t) (f->size * 64.0f);
     int64_t pen = 0;  // 1/65536 px from x
@@ -1317,6 +1570,7 @@ static void draw_symbol(canvas* c, uint16_t sym, lu x, lu y, lu size, uint32_t c
         return;
     }
     // A disc or ring, 4x4 supersampled; only the rows and columns in the clip.
+    group_op(c, 0);
     int64_t r2 = n * n * 4;  // (2n)^2 in half-subpixel units: radius n/2 at 4x scale -> 2n
     int64_t inner = (n * 4 - 6) * (n * 4 - 6) / 4;
     int64_t ys = c->cy0 - y0 > 0 ? c->cy0 - y0 : 0, ye = c->cy1 - y0 < n ? c->cy1 - y0 : n;
@@ -1378,7 +1632,7 @@ static void paint_box(layout_painter* p, canvas* c, const lbox* b, uint32_t dept
 static const lbox* frag_owner(const lbox* blk, const lbox* o) {
     const lbox* a = o->kind == LB_TEXT || o->kind == LB_BR || o->kind == LB_MARKER ? o->parent : o;
     for (uint32_t depth = 0; a && a != blk && depth <= LAYOUT_MAX_DEPTH; a = a->parent, depth++) {
-        if (a->flags & (LBF_POSITIONED | LBF_OPACITY)) {
+        if (a->flags & (LBF_POSITIONED | LBF_OPACITY | LBF_EFFECTS)) {
             return a;
         }
     }
@@ -1460,7 +1714,7 @@ static void paint_lines(layout_painter* p, canvas* c, const lbox* blk, uint32_t 
 }
 
 static bool layered(const lbox* b) {
-    return (b->flags & (LBF_POSITIONED | LBF_ZITEM | LBF_OPACITY)) && !(b->flags & LBF_ROOT);
+    return (b->flags & (LBF_POSITIONED | LBF_ZITEM | LBF_OPACITY | LBF_EFFECTS)) && !(b->flags & LBF_ROOT);
 }
 
 // The group alpha of an opacity box (255: none).
@@ -1470,6 +1724,10 @@ static uint32_t group_alpha(const lbox* b) {
     }
     float o = b->st->v[P_OPACITY].num;
     return o <= 0 ? 0 : o >= 1 ? 255 : (uint32_t) (o * 255.0f + 0.5f);
+}
+
+static float group_opacity(const lbox* b) {
+    return b->st->v[P_OPACITY].num;
 }
 
 // A box's own foreground: its image and outside marker.
@@ -1704,13 +1962,19 @@ static void layer_clip(canvas* c, const lbox* b) {
     }
 }
 
+// Inside a box fixed to the viewport (not held by a transformed or
+// filtered ancestor).
 static bool in_fixed(const lbox* b) {
+    bool fixed = false;
     for (uint32_t depth = 0; b && depth <= LAYOUT_MAX_DEPTH + 8; b = b->parent, depth++) {
+        if (fixed && (b->flags & LBF_EFFECTS)) {
+            fixed = false;
+        }
         if (loof(b) && b->st->v[P_POSITION].kw == K_FIXED) {
-            return true;
+            fixed = true;
         }
     }
-    return false;
+    return fixed;
 }
 
 static const lbox* inline_container(const lbox* b) {
@@ -1718,6 +1982,557 @@ static const lbox* inline_container(const lbox* b) {
         b = b->parent;
     }
     return b;
+}
+
+// ---- effect layers: transforms and filters ----
+
+// A transformed or filtered box is painted into a transparent layer of its
+// own, in its untransformed (document) coordinates and cut to its ink
+// (lbox.ink) and to what of it can reach the clip; its filters run on that,
+// then it is drawn through its matrix onto the canvas - bilinear, with its
+// opacity - as Skia draws a layer.
+
+static void paint_layer_content(layout_painter* p, canvas* c, const lbox* k, uint32_t depth) {
+    if (k->flags & LBF_STACK) {
+        paint_stack(p, c, k, depth + 1);
+    } else if (k->kind == LB_INLINE) {
+        const lbox* blk = inline_container(k);
+        if (blk) {
+            paint_lines(p, c, blk, depth, k);
+        }
+    } else {
+        paint_box(p, c, k, depth + 1);
+    }
+}
+
+// Maps (x, y) through the 3x3 homography m; false behind the viewer.
+static bool map3(const double* m, double x, double y, double* ox, double* oy) {
+    double w = m[6] * x + m[7] * y + m[8];
+    if (!(w > 1e-9)) {
+        return false;
+    }
+    *ox = (m[0] * x + m[1] * y + m[2]) / w;
+    *oy = (m[3] * x + m[4] * y + m[5]) / w;
+    return true;
+}
+
+static const css_ffn* filters_of(const lbox* k, uint32_t* n) {
+    const css_value* v = &k->st->v[P_FILTER];
+    *n = (k->flags & LBF_FILTER) && v->type == CV_FILTER ? v->n : 0;
+    return *n ? (const css_ffn*) v->u.p : NULL;
+}
+
+static double px_of(const css_value* v) {
+    return v->type == CV_LEN ? v->num : 0;
+}
+
+// How far the filters can spread what is painted, px.
+static double filter_outset(const lbox* k) {
+    uint32_t n;
+    const css_ffn* f = filters_of(k, &n);
+    double out = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (f[i].fn == CSS_FF_BLUR) {
+            out += px_of(&f[i].a[0]) * 3;
+        } else if (f[i].fn == CSS_FF_DROP_SHADOW) {
+            double dx = px_of(&f[i].a[1]), dy = px_of(&f[i].a[2]);
+            dx = dx < 0 ? -dx : dx;
+            dy = dy < 0 ? -dy : dy;
+            out += (dx > dy ? dx : dy) + px_of(&f[i].a[3]) * 3;
+        }
+    }
+    return out > 4096 ? 4096 : out;
+}
+
+// One box blur pass of size d along rows (dx 1) or columns of buf
+// (premultiplied), the window [i - left, i - left + d).
+static void box_pass(uint32_t* buf, uint32_t* tmp, int32_t w, int32_t h, bool horizontal, int32_t d, int32_t left) {
+    int32_t n = horizontal ? w : h, lines = horizontal ? h : w;
+    for (int32_t ln = 0; ln < lines; ln++) {
+        uint32_t* base = horizontal ? buf + (int64_t) ln * w : buf + ln;
+        int64_t step = horizontal ? 1 : w;
+        uint32_t sum[4] = {0, 0, 0, 0};
+        // The window of output 0: [-left, d - left).
+        for (int32_t j = -left; j < d - left; j++) {
+            if (j >= 0 && j < n) {
+                uint32_t q = base[j * step];
+                for (int ch = 0; ch < 4; ch++) {
+                    sum[ch] += (q >> (ch * 8)) & 255;
+                }
+            }
+        }
+        for (int32_t i = 0; i < n; i++) {
+            uint32_t o = 0;
+            for (int ch = 0; ch < 4; ch++) {
+                o |= ((sum[ch] + (uint32_t) d / 2) / (uint32_t) d) << (ch * 8);
+            }
+            tmp[i] = o;
+            int32_t out = i - left, in = i - left + d;
+            if (out >= 0 && out < n) {
+                uint32_t q = base[out * step];
+                for (int ch = 0; ch < 4; ch++) {
+                    sum[ch] -= (q >> (ch * 8)) & 255;
+                }
+            }
+            if (in >= 0 && in < n) {
+                uint32_t q = base[in * step];
+                for (int ch = 0; ch < 4; ch++) {
+                    sum[ch] += (q >> (ch * 8)) & 255;
+                }
+            }
+        }
+        for (int32_t i = 0; i < n; i++) {
+            base[i * step] = tmp[i];
+        }
+    }
+}
+
+// A Gaussian blur of standard deviation sigma px, as Filter Effects 1
+// approximates it: three box blurs per direction.
+static void blur(uint32_t* buf, int32_t w, int32_t h, double sigma) {
+    if (!(sigma > 0) || w <= 0 || h <= 0) {
+        return;
+    }
+    int32_t d = (int32_t) (sigma * 3 * 2.5066282746310002 / 4 + 0.5);
+    if (d < 2) {
+        return;
+    }
+    int32_t n = w > h ? w : h;
+    uint32_t* tmp = (uint32_t*) html_pages_alloc((uint64_t) n * 4);
+    if (tmp == NULL) {
+        return;
+    }
+    for (int dir = 0; dir < 2; dir++) {
+        bool hz = dir == 0;
+        if (d & 1) {
+            for (int k = 0; k < 3; k++) {
+                box_pass(buf, tmp, w, h, hz, d, d / 2);
+            }
+        } else {
+            box_pass(buf, tmp, w, h, hz, d, d / 2);
+            box_pass(buf, tmp, w, h, hz, d, d / 2 - 1);
+            box_pass(buf, tmp, w, h, hz, d + 1, d / 2);
+        }
+    }
+    html_pages_free(tmp, (uint64_t) n * 4);
+}
+
+// The color matrix (4 x 5, on unpremultiplied 0..1 RGBA) of a filter
+// function, CSS Filter Effects 1; false for the others.
+static bool color_matrix(const css_ffn* f, double m[4][5]) {
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 5; c++) {
+            m[r][c] = r == c;
+        }
+    }
+    double a = f->a[0].num;
+    switch (f->fn) {
+    case CSS_FF_GRAYSCALE: {
+        double s = 1 - a;
+        double g[3][3] = {{0.2126 + 0.7874 * s, 0.7152 - 0.7152 * s, 0.0722 - 0.0722 * s},
+                          {0.2126 - 0.2126 * s, 0.7152 + 0.2848 * s, 0.0722 - 0.0722 * s},
+                          {0.2126 - 0.2126 * s, 0.7152 - 0.7152 * s, 0.0722 + 0.9278 * s}};
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                m[r][c] = g[r][c];
+            }
+        }
+        return true;
+    }
+    case CSS_FF_SEPIA: {
+        double s = 1 - a;
+        double g[3][3] = {{0.393 + 0.607 * s, 0.769 - 0.769 * s, 0.189 - 0.189 * s},
+                          {0.349 - 0.349 * s, 0.686 + 0.314 * s, 0.168 - 0.168 * s},
+                          {0.272 - 0.272 * s, 0.534 - 0.534 * s, 0.131 + 0.869 * s}};
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                m[r][c] = g[r][c];
+            }
+        }
+        return true;
+    }
+    case CSS_FF_SATURATE: {
+        double s = a;
+        double g[3][3] = {{0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s},
+                          {0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s},
+                          {0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s}};
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                m[r][c] = g[r][c];
+            }
+        }
+        return true;
+    }
+    case CSS_FF_HUE_ROTATE: {
+        double sn, cs;
+        css_sincos_deg(a, &sn, &cs);
+        double g[3][3] = {{0.213 + cs * 0.787 - sn * 0.213, 0.715 - cs * 0.715 - sn * 0.715, 0.072 - cs * 0.072 + sn * 0.928},
+                          {0.213 - cs * 0.213 + sn * 0.143, 0.715 + cs * 0.285 + sn * 0.140, 0.072 - cs * 0.072 - sn * 0.283},
+                          {0.213 - cs * 0.213 - sn * 0.787, 0.715 - cs * 0.715 + sn * 0.715, 0.072 + cs * 0.928 + sn * 0.072}};
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                m[r][c] = g[r][c];
+            }
+        }
+        return true;
+    }
+    case CSS_FF_INVERT:
+        for (int r = 0; r < 3; r++) {
+            m[r][r] = 1 - 2 * a;
+            m[r][4] = a;
+        }
+        return true;
+    case CSS_FF_OPACITY:
+        m[3][3] = a;
+        return true;
+    case CSS_FF_BRIGHTNESS:
+        for (int r = 0; r < 3; r++) {
+            m[r][r] = a;
+        }
+        return true;
+    case CSS_FF_CONTRAST:
+        for (int r = 0; r < 3; r++) {
+            m[r][r] = a;
+            m[r][4] = 0.5 - 0.5 * a;
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Applies the nm color matrices m in turn, each result clamped to 0..1
+// (as Chrome does - composing them first gives other colors).
+static void apply_color_matrices(uint32_t* buf, uint64_t n, double (*m)[4][5], uint32_t nm) {
+    for (uint64_t i = 0; i < n; i++) {
+        uint32_t q = buf[i];
+        double a = (q >> 24) / 255.0;
+        double out[4] = {0, 0, 0, a};
+        if (a > 0) {
+            for (int ch = 0; ch < 3; ch++) {
+                out[ch] = ((q >> (16 - ch * 8)) & 255) / 255.0 / a;
+            }
+        }
+        for (uint32_t j = 0; j < nm; j++) {
+            double in[4] = {out[0], out[1], out[2], out[3]};
+            for (int r = 0; r < 4; r++) {
+                double v = m[j][r][4];
+                for (int k = 0; k < 4; k++) {
+                    v += m[j][r][k] * in[k];
+                }
+                out[r] = v < 0 ? 0 : v > 1 ? 1 : v;
+            }
+        }
+        uint32_t oa = (uint32_t) (out[3] * 255 + 0.5);
+        uint32_t o = oa << 24;
+        for (int ch = 0; ch < 3; ch++) {
+            o |= (uint32_t) (out[ch] * out[3] * 255 + 0.5) << (16 - ch * 8);
+        }
+        buf[i] = o;
+    }
+}
+
+// drop-shadow: the layer's alpha in the color, offset and blurred, under it.
+static void drop_shadow(uint32_t* buf, int32_t w, int32_t h, const css_ffn* f, uint32_t color) {
+    uint64_t n = (uint64_t) w * h;
+    uint32_t* sh = (uint32_t*) html_pages_alloc(n * 4);
+    if (sh == NULL) {
+        return;
+    }
+    int32_t dx = (int32_t) (px_of(&f->a[1]) + (px_of(&f->a[1]) < 0 ? -0.5 : 0.5));
+    int32_t dy = (int32_t) (px_of(&f->a[2]) + (px_of(&f->a[2]) < 0 ? -0.5 : 0.5));
+    uint32_t ca = color >> 24;
+    for (int32_t y = 0; y < h; y++) {
+        int32_t sy = y - dy;
+        for (int32_t x = 0; x < w; x++) {
+            int32_t sx = x - dx;
+            uint32_t a = sx >= 0 && sx < w && sy >= 0 && sy < h ? buf[(int64_t) sy * w + sx] >> 24 : 0;
+            a = (a * ca + 127) / 255;
+            uint32_t o = a << 24;
+            for (int ch = 0; ch < 3; ch++) {
+                o |= ((((color >> (16 - ch * 8)) & 255) * a + 127) / 255) << (16 - ch * 8);
+            }
+            sh[(int64_t) y * w + x] = o;
+        }
+    }
+    blur(sh, w, h, px_of(&f->a[3]));
+    for (uint64_t i = 0; i < n; i++) {
+        buf[i] = blend_layer(buf[i], sh[i], 256);
+    }
+    html_pages_free(sh, n * 4);
+}
+
+static void apply_filters(uint32_t* buf, int32_t w, int32_t h, const lbox* k) {
+    uint32_t n;
+    const css_ffn* f = filters_of(k, &n);
+    for (uint32_t i = 0; i < n;) {
+        // Consecutive color filters: one pass over the pixels.
+        double m[8][4][5];
+        uint32_t nm = 0;
+        while (i < n && nm < 8 && color_matrix(&f[i], m[nm])) {
+            nm++, i++;
+        }
+        if (nm) {
+            apply_color_matrices(buf, (uint64_t) w * h, m, nm);
+            continue;
+        }
+        if (f[i].fn == CSS_FF_BLUR) {
+            blur(buf, w, h, px_of(&f[i].a[0]));
+        } else if (f[i].fn == CSS_FF_DROP_SHADOW) {
+            const css_value* cv = &f[i].a[0];
+            if (cv->type != CV_COLOR || cv->kw == K_CURRENTCOLOR) {
+                cv = &k->st->v[P_COLOR];
+            }
+            drop_shadow(buf, w, h, &f[i], color_of(cv, k->st));
+        }
+        i++;
+    }
+}
+
+// The root's filters on the canvas background (painted, opaque, before the
+// content): Chrome filters it with the root but doesn't transform it. Only
+// the color filters change an opaque infinite canvas - a blur or a shadow
+// of it is the same color - and what they leave translucent is put over
+// white, like a translucent canvas color.
+static void filter_canvas(uint32_t* px, uint64_t n, const lbox* root) {
+    uint32_t nf;
+    const css_ffn* f = filters_of(root, &nf);
+    double m[8][4][5];
+    uint32_t nm = 0;
+    for (uint32_t i = 0; i < nf && nm < 8; i++) {
+        nm += color_matrix(&f[i], m[nm]);
+    }
+    if (nm == 0) {
+        return;
+    }
+    apply_color_matrices(px, n, m, nm);
+    for (uint64_t i = 0; i < n; i++) {
+        if ((px[i] >> 24) != 255) {
+            px[i] = blend_layer(px[i], 0xFFFFFFFFu, 256);
+        }
+    }
+}
+
+// Draws layer buf (w x h at document (lx, ly)) through homography hm onto
+// the canvas, with alpha a (0..255): each canvas pixel's center mapped back
+// into the layer and sampled bilinearly, clamped to its edges, times the
+// pixel's coverage by the layer's quad on the canvas - the edges are
+// antialiased like a drawn rectangle, as Skia draws a transformed box, not
+// faded over two pixels. With a corner behind the viewer, transparent
+// outside the layer instead.
+static void draw_layer(canvas* c, const uint32_t* buf, int32_t w, int32_t h, int32_t lx, int32_t ly, const double* hm,
+                       uint32_t a) {
+    double inv[9];
+    if (!css_invert3(hm, inv)) {
+        return;
+    }
+    // The canvas pixels it can reach.
+    double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    for (int k = 0; k < 4; k++) {
+        double sx, sy;
+        if (!map3(hm, lx + (k & 1 ? w : 0), ly + (k & 2 ? h : 0), &sx, &sy)) {
+            x0 = c->cx0, y0 = c->cy0, x1 = c->cx1, y1 = c->cy1;
+            break;
+        }
+        x0 = k == 0 || sx < x0 ? sx : x0;
+        y0 = k == 0 || sy < y0 ? sy : y0;
+        x1 = k == 0 || sx > x1 ? sx : x1;
+        y1 = k == 0 || sy > y1 ? sy : y1;
+    }
+    int64_t px0 = x0 - 1 < c->cx0 ? c->cx0 : (int64_t) (x0 - 1), py0 = y0 - 1 < c->cy0 ? c->cy0 : (int64_t) (y0 - 1);
+    int64_t px1 = x1 + 2 > c->cx1 ? c->cx1 : (int64_t) (x1 + 2), py1 = y1 + 2 > c->cy1 ? c->cy1 : (int64_t) (y1 + 2);
+    // The quad's edges as lines a x + b y + c, positive inside, |(a, b)| = 1.
+    double edge[4][3];
+    bool quad = true;
+    double qx[4], qy[4];
+    for (int k = 0; k < 4 && quad; k++) {
+        int corner = k == 0 ? 0 : k == 1 ? 1 : k == 2 ? 3 : 2;  // around
+        quad = map3(hm, lx + (corner & 1 ? w : 0), ly + (corner & 2 ? h : 0), &qx[k], &qy[k]);
+    }
+    if (quad) {
+        double area = 0;
+        for (int k = 0; k < 4; k++) {
+            area += qx[k] * qy[(k + 1) & 3] - qx[(k + 1) & 3] * qy[k];
+        }
+        for (int k = 0; k < 4 && quad; k++) {
+            double ex = qx[(k + 1) & 3] - qx[k], ey = qy[(k + 1) & 3] - qy[k];
+            double len = ex * ex + ey * ey;
+            if (!(len > 1e-18)) {
+                quad = false;
+                break;
+            }
+            len = css_sqrt(len) * (area > 0 ? 1 : -1);
+            edge[k][0] = -ey / len;
+            edge[k][1] = ex / len;
+            edge[k][2] = -(edge[k][0] * qx[k] + edge[k][1] * qy[k]);
+        }
+    }
+    uint32_t s = a + 1;
+    // A translation by whole pixels: copied.
+    bool copy = hm[0] == 1 && hm[1] == 0 && hm[3] == 0 && hm[4] == 1 && hm[6] == 0 && hm[7] == 0 && hm[8] == 1
+                && hm[2] == (double) (int64_t) hm[2] && hm[5] == (double) (int64_t) hm[5];
+    for (int64_t py = py0; py < py1; py++) {
+        uint32_t* row = NULL;
+        for (int64_t px = px0; px < px1; px++) {
+            uint32_t q;
+            if (copy) {
+                int64_t u = px - (int64_t) hm[2] - lx, v = py - (int64_t) hm[5] - ly;
+                if (u < 0 || v < 0 || u >= w || v >= h) {
+                    continue;
+                }
+                q = buf[v * w + u];
+            } else {
+                double lxp, lyp;
+                if (!map3(inv, px + 0.5, py + 0.5, &lxp, &lyp)) {
+                    continue;
+                }
+                uint32_t cov = 256;
+                if (quad) {
+                    double cf = 1;
+                    for (int k = 0; k < 4; k++) {
+                        double d = edge[k][0] * (px + 0.5) + edge[k][1] * (py + 0.5) + edge[k][2] + 0.5;
+                        cf *= d < 0 ? 0 : d > 1 ? 1 : d;
+                    }
+                    cov = (uint32_t) (cf * 256 + 0.5);
+                    if (cov == 0) {
+                        continue;
+                    }
+                }
+                double fu = lxp - lx - 0.5, fv = lyp - ly - 0.5;
+                if (quad) {
+                    fu = fu < 0 ? 0 : fu > w - 1 ? w - 1 : fu;
+                    fv = fv < 0 ? 0 : fv > h - 1 ? h - 1 : fv;
+                } else if (!(fu > -1 && fv > -1 && fu < w && fv < h)) {
+                    continue;
+                }
+                int64_t iu = (int64_t) (fu + 1) - 1, iv = (int64_t) (fv + 1) - 1;  // floor
+                uint32_t tu = (uint32_t) ((fu - iu) * 256 + 0.5), tv = (uint32_t) ((fv - iv) * 256 + 0.5);
+                uint32_t acc[4] = {0, 0, 0, 0};
+                for (int k = 0; k < 4; k++) {
+                    int64_t su = iu + (k & 1), sv = iv + (k >> 1);
+                    if (su < 0 || sv < 0 || su >= w || sv >= h) {
+                        continue;
+                    }
+                    uint32_t wgt = (k & 1 ? tu : 256 - tu) * (k >> 1 ? tv : 256 - tv);
+                    uint32_t sq = buf[sv * w + su];
+                    for (int ch = 0; ch < 4; ch++) {
+                        acc[ch] += ((sq >> (ch * 8)) & 255) * wgt;
+                    }
+                }
+                q = 0;
+                for (int ch = 0; ch < 4; ch++) {
+                    uint32_t v = (acc[ch] + 32768) >> 16;
+                    q |= (cov == 256 ? v : (v * cov + 128) >> 8) << (ch * 8);
+                }
+            }
+            if (q == 0) {
+                continue;
+            }
+            if (row == NULL) {
+                row = canvas_row(c, py);
+            }
+            row[px - c->ox] = blend_layer(q, row[px - c->ox], s);
+        }
+    }
+}
+
+// Paints effect box k (its clip already set in c) through a layer; false
+// when it can't (too deep, too big): paint it plainly.
+static bool paint_effect(layout_painter* p, canvas* c, const lbox* k, uint32_t depth, uint32_t alpha) {
+    if (k->ink == NULL || p->effects >= EFFECT_DEPTH) {
+        return false;
+    }
+    double hm[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    if (k->tm) {
+        css_matrix_plane(k->tm, hm);
+    }
+    double inv[9];
+    if (!css_invert3(hm, inv)) {
+        return true;  // flattened to nothing (scale(0)): invisible
+    }
+    double out = filter_outset(k);
+    double lx0 = k->ink[0] - out, ly0 = k->ink[1] - out, lx1 = k->ink[2] + out, ly1 = k->ink[3] + out;
+    // Only what can reach the clip: the clip mapped back into the layer.
+    double qx0 = 0, qy0 = 0, qx1 = 0, qy1 = 0;
+    bool all = true;
+    for (int i = 0; i < 4 && all; i++) {
+        double cx = i & 1 ? c->cx1 : c->cx0, cy = i & 2 ? c->cy1 : c->cy0, ux = 0, uy = 0;
+        if (!(all = map3(inv, cx, cy, &ux, &uy))) {
+            break;
+        }
+        qx0 = i == 0 || ux < qx0 ? ux : qx0;
+        qy0 = i == 0 || uy < qy0 ? uy : qy0;
+        qx1 = i == 0 || ux > qx1 ? ux : qx1;
+        qy1 = i == 0 || uy > qy1 ? uy : qy1;
+    }
+    if (all) {
+        lx0 = lx0 < qx0 - out - 1 ? qx0 - out - 1 : lx0;
+        ly0 = ly0 < qy0 - out - 1 ? qy0 - out - 1 : ly0;
+        lx1 = lx1 > qx1 + out + 1 ? qx1 + out + 1 : lx1;
+        ly1 = ly1 > qy1 + out + 1 ? qy1 + out + 1 : ly1;
+    }
+    if (!(lx1 > lx0 && ly1 > ly0)) {
+        return true;  // nothing of it shows
+    }
+    if (lx0 < -1e9 || ly0 < -1e9 || lx1 > 1e9 || ly1 > 1e9) {
+        return false;
+    }
+    int32_t x0 = (int32_t) (lx0 < 0 ? lx0 - 1 : lx0), y0 = (int32_t) (ly0 < 0 ? ly0 - 1 : ly0);
+    int32_t x1 = (int32_t) (lx1 < 0 ? lx1 : lx1 + 1), y1 = (int32_t) (ly1 < 0 ? ly1 : ly1 + 1);
+    int64_t w = (int64_t) x1 - x0, h = (int64_t) y1 - y0;
+    if (w <= 0 || h <= 0 || w * h > EFFECT_PIXELS) {
+        return false;
+    }
+    hbuf* eb = &p->ebuf[p->effects];
+    eb->len = 0;
+    if (!hbuf_reserve(eb, (uint32_t) (w * h * 4))) {
+        return false;
+    }
+    uint32_t* buf = (uint32_t*) eb->p;
+    for (int64_t i = 0; i < w * h; i++) {
+        buf[i] = 0;
+    }
+    canvas oc = *c;
+    oc.px = buf;
+    oc.w = (int32_t) w;
+    oc.h = (int32_t) h;
+    oc.ox = oc.cx0 = oc.bx0 = x0;
+    oc.oy = oc.cy0 = oc.by0 = y0;
+    oc.cx1 = oc.bx1 = x1;
+    oc.cy1 = oc.by1 = y1;
+    // The layer is a canvas of its own: its groups start afresh.
+    hbuf layer = p->layer;
+    uint32_t* row_lvl = p->row_lvl;
+    uint32_t* row_off = p->row_off;
+    uint32_t rows_h = p->rows_h, gbase = p->gbase, op_nest = p->op_nest;
+    p->layer = (hbuf){0};
+    p->row_lvl = p->row_off = NULL;
+    p->rows_h = 0;
+    p->gbase = p->ngroups;
+    p->op_nest = 0;
+    p->effects++;
+    group_op(c, 0);
+    paint_layer_content(p, &oc, k, depth);
+    p->effects--;
+    hbuf_free(&p->layer);
+    if (p->row_lvl) {
+        html_pages_free(p->row_lvl, p->rows_h * (uint32_t) sizeof(uint32_t));
+    }
+    if (p->row_off) {
+        html_pages_free(p->row_off, p->rows_h * (uint32_t) sizeof(uint32_t));
+    }
+    p->layer = layer;
+    p->row_lvl = row_lvl;
+    p->row_off = row_off;
+    p->rows_h = rows_h;
+    p->gbase = gbase;
+    p->op_nest = op_nest;
+    apply_filters(buf, (int32_t) w, (int32_t) h, k);
+    draw_layer(c, buf, (int32_t) w, (int32_t) h, x0, y0, hm, alpha);
+    if (eb->cap > EFFECT_KEEP) {
+        hbuf_free(eb);
+    }
+    return true;
 }
 
 static void paint_layer(layout_painter* p, canvas* c, const lbox* k, uint32_t depth) {
@@ -1731,18 +2546,13 @@ static void paint_layer(layout_painter* p, canvas* c, const lbox* k, uint32_t de
     c->shift += d;
     layer_clip(c, k);
     uint32_t a = group_alpha(k);
-    bool group = a < 255 && c->cx0 < c->cx1 && c->cy0 < c->cy1 && a > 0 && group_begin(c, a);
+    if ((k->flags & LBF_EFFECTS) && c->cx0 < c->cx1 && c->cy0 < c->cy1 && a > 0 && paint_effect(p, c, k, depth, a)) {
+        *c = saved;
+        return;
+    }
+    bool group = a < 255 && c->cx0 < c->cx1 && c->cy0 < c->cy1 && a > 0 && group_begin(c, a, group_opacity(k));
     if (c->cx0 < c->cx1 && c->cy0 < c->cy1 && a > 0) {
-        if (k->flags & LBF_STACK) {
-            paint_stack(p, c, k, depth + 1);
-        } else if (k->kind == LB_INLINE) {
-            const lbox* blk = inline_container(k);
-            if (blk) {
-                paint_lines(p, c, blk, depth, k);
-            }
-        } else {
-            paint_box(p, c, k, depth + 1);
-        }
+        paint_layer_content(p, c, k, depth);
     }
     if (group) {
         group_end(c);
@@ -1823,11 +2633,22 @@ void layout_paint(layout_painter* p, const layout_tree* t, uint32_t* px, uint32_
         paint_bg_images(&c, html, t->bg_box->st, t->bg_box->bg,
                         (lrect){html->x, html->y, html->w, html->h}, true);
     }
+    if (html && (html->flags & LBF_FILTER)) {
+        filter_canvas(px, (uint64_t) w * h, html);
+    }
     if (html) {
         p->layers.len = 0;
         p->ngroups = 0;
+        p->gbase = 0;
+        p->effects = 0;
+        p->op_nest = 0;
+        p->layer.len = 0;
+        p->work = 0;
         uint32_t a = group_alpha(html);  // the root's opacity: everything but the canvas background
-        bool group = a < 255 && a > 0 && group_begin(&c, a);
+        if ((html->flags & LBF_EFFECTS) && a > 0 && paint_effect(p, &c, html, 0, a)) {
+            return;  // a transformed or filtered root: so is everything but the canvas background
+        }
+        bool group = a < 255 && a > 0 && group_begin(&c, a, group_opacity(html));
         if (a > 0) {
             paint_stack(p, &c, html, 0);  // the initial containing block paints nothing
         }

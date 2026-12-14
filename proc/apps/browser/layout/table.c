@@ -1,8 +1,8 @@
 // Tables (CSS 2 17): the grid (colspan, rowspan), the automatic column
 // width algorithm from the cells' min-/max-content widths, row heights,
-// vertical alignment in cells, captions, border-spacing and - simplified -
-// collapsing borders (each shared border is the wider one, half on each
-// side).
+// vertical alignment in cells, captions, border-spacing and collapsing
+// borders (cells' and the table's; rows, sections and columns don't take
+// part).
 
 #include "lbox.h"
 
@@ -128,14 +128,49 @@ static bool grid_build(lctx* l, lbox* t, tgrid* g) {
     return true;
 }
 
+// A border taking part in a collapsed border conflict.
+typedef struct {
+    lu w;
+    const css_style* st;
+    uint8_t side;
+} cbcand;
+
+static uint16_t cb_style(cbcand c) {
+    return c.st->v[P_BORDER_TOP_STYLE + c.side].kw;
+}
+
+static int cb_rank(uint16_t kw) {
+    static const uint16_t order[] = {K_INSET, K_GROOVE, K_OUTSET, K_RIDGE, K_DOTTED, K_DASHED, K_SOLID, K_DOUBLE};
+    for (int i = 0; i < 8; i++) {
+        if (order[i] == kw) {
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
+// The winner of two borders meeting, CSS 2 17.6.2.1: hidden, then the
+// wider, then the style order; on a tie the earlier one - the cell left or
+// above, or the cell against the table.
+static cbcand cb_pick(cbcand earlier, cbcand later) {
+    uint16_t se = cb_style(earlier), sl = cb_style(later);
+    if (se == K_HIDDEN || sl == K_HIDDEN) {
+        return se == K_HIDDEN ? earlier : later;
+    }
+    if (earlier.w != later.w) {
+        return later.w > earlier.w ? later : earlier;
+    }
+    return cb_rank(sl) > cb_rank(se) ? later : earlier;
+}
+
 // Collapsing borders: the used border of each cell side is half the
-// wider of the two borders meeting there - the neighbouring cell's, or the
+// winner of the borders meeting there - the neighbouring cells', or the
 // table's at the edges. Neighbours are found row by row with the column
 // occupancy of the current and the previous row (O(columns) memory: a
 // table of huge spans has no grid to allocate).
 static bool collapse_borders(lctx* l, lbox* t, tgrid* g, uint32_t cells) {
-    lu* orig = (lu*) lctx_alloc(l, sizeof(lu) * 4 * (cells + 1));
-    lu* res = (lu*) lctx_alloc(l, sizeof(lu) * 4 * (cells + 1));
+    cbcand* orig = (cbcand*) lctx_alloc(l, sizeof(cbcand) * 4 * (cells + 1));
+    cbcand* res = (cbcand*) lctx_alloc(l, sizeof(cbcand) * 4 * (cells + 1));
     lbox** box = (lbox**) lctx_alloc(l, sizeof(lbox*) * (cells + 1));
     uint32_t* occ = (uint32_t*) lctx_alloc(l, sizeof(uint32_t) * (g->ncols + 1) * 3);
     if (!orig || !res || !box || !occ) {
@@ -159,7 +194,7 @@ static bool collapse_borders(lctx* l, lbox* t, tgrid* g, uint32_t cells) {
         for (lbox* c = g->rows[r]->first; c; c = c->next, idx++) {
             box[idx] = c;
             for (int s = 0; s < 4; s++) {
-                orig[idx * 4 + s] = res[idx * 4 + s] = c->b[s];
+                orig[idx * 4 + s] = res[idx * 4 + s] = (cbcand){c->b[s], c->st, (uint8_t) s};
             }
             for (uint32_t x = c->col; x < c->col + c->span && x < g->ncols; x++) {
                 occ[x] = idx;
@@ -167,33 +202,45 @@ static bool collapse_borders(lctx* l, lbox* t, tgrid* g, uint32_t cells) {
                 // The cell above meets this one's top edge here.
                 uint32_t a = prev[x];
                 if (r > 0 && a != NONE && a != idx) {
-                    res[idx * 4 + 0] = lmax(res[idx * 4 + 0], orig[a * 4 + 2]);
-                    res[a * 4 + 2] = lmax(res[a * 4 + 2], orig[idx * 4 + 0]);
+                    res[idx * 4 + 0] = cb_pick(orig[a * 4 + 2], res[idx * 4 + 0]);
+                    res[a * 4 + 2] = cb_pick(res[a * 4 + 2], orig[idx * 4 + 0]);
                 }
             }
         }
         for (uint32_t x = 1; x < g->ncols; x++) {
             uint32_t a = occ[x - 1], b = occ[x];
             if (a != NONE && b != NONE && a != b) {
-                res[a * 4 + 1] = lmax(res[a * 4 + 1], orig[b * 4 + 3]);
-                res[b * 4 + 3] = lmax(res[b * 4 + 3], orig[a * 4 + 1]);
+                res[a * 4 + 1] = cb_pick(res[a * 4 + 1], orig[b * 4 + 3]);
+                res[b * 4 + 3] = cb_pick(orig[a * 4 + 1], res[b * 4 + 3]);
             }
         }
     }
     for (uint32_t i = 0; i < idx; i++) {
+        lbox* c = box[i];
+        if (c->cb == NULL) {
+            c->cb = (lcborder*) lctx_alloc(l, sizeof(lcborder));
+            if (c->cb == NULL) {
+                return false;
+            }
+        }
+        c->cb->edges = (uint8_t) ((c->col + c->span >= g->ncols ? LCB_RIGHT_EDGE : 0)
+                                  | (c->row + c->rspan >= g->nrows ? LCB_BOTTOM_EDGE : 0));
         for (int s = 0; s < 4; s++) {
-            box[i]->b[s] = res[i * 4 + s];
+            cbcand w = res[i * 4 + s];
+            bool edge = (s == 0 && c->row == 0) || (s == 2 && c->row + c->rspan >= g->nrows)
+                        || (s == 3 && c->col == 0) || (s == 1 && c->col + c->span >= g->ncols);
+            if (edge) {
+                w = cb_pick(w, (cbcand){t->b[s], t->st, (uint8_t) s});
+            }
+            c->cb->w[s] = cb_style(w) == K_HIDDEN ? 0 : w.w;
+            c->cb->st[s] = w.st;
+            c->cb->side[s] = w.side;
         }
     }
     for (uint32_t r = 0; r < g->nrows; r++) {
         for (lbox* c = g->rows[r]->first; c; c = c->next) {
             for (int s = 0; s < 4; s++) {
-                lu w = c->b[s];
-                bool edge = (s == 0 && c->row == 0) || (s == 2 && c->row + c->rspan >= g->nrows)
-                            || (s == 3 && c->col == 0) || (s == 1 && c->col + c->span >= g->ncols);
-                if (edge) {
-                    w = lmax(w, t->b[s]);
-                }
+                lu w = c->cb ? c->cb->w[s] : c->b[s];
                 c->b[s] = w / 2;
                 if (s == 1 || s == 2) {
                     c->b[s] = w - w / 2;
@@ -209,7 +256,7 @@ static bool collapse_borders(lctx* l, lbox* t, tgrid* g, uint32_t cells) {
                 bool edge = (s == 0 && c->row == 0) || (s == 2 && c->row + c->rspan >= g->nrows)
                             || (s == 3 && c->col == 0) || (s == 1 && c->col + c->span >= g->ncols);
                 if (edge) {
-                    w = lmax(w, c->b[s] * 2);
+                    w = lmax(w, c->cb ? c->cb->w[s] : c->b[s] * 2);
                 }
             }
         }

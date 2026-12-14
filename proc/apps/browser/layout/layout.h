@@ -53,6 +53,7 @@ typedef struct {
     bool out_of_memory;
     uint32_t boxes;
     uint32_t root_bg;    // the canvas background (0xAARRGGBB)
+    bool has_transform;  // some box is transformed
     const lbox* bg_box;  // the box whose background images the canvas paints (the root's or the body's), or NULL
     layout_image_fn image;  // may be NULL: no images
     void* image_ctx;

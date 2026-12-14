@@ -97,6 +97,8 @@ typedef enum {
     CV_ATTR,      // attr(name): u.p = name, n bytes (content)
     CV_COUNTER,   // counter()/counters(): u.p = css_value[3] (name, separator or none, style)
     CV_GRADIENT,  // u.p = css_gradient (a background-image layer)
+    CV_TRANSFORM, // u.p = css_tfn array, n functions (transform.h)
+    CV_FILTER,    // u.p = css_ffn array, n functions (transform.h)
 } css_value_type;
 
 typedef enum {

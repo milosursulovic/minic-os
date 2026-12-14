@@ -1,6 +1,7 @@
 // CSS properties (props.h): the registry, value parsing with shorthand
 // expansion, computed values and getComputedStyle serialization.
 
+#include "transform.h"
 #include "props.h"
 
 const char g_css_prop_names[P_COUNT][24] = {
@@ -1143,6 +1144,12 @@ static bool parse_longhand(arena* mem, int p, const css_tokens* ts, uint32_t i, 
         return parse_cursor(ts, i, end, p, out);
     case PK_BG:
         return parse_bg(mem, p, ts, i, end, quirks, out);
+    case PK_TRANSFORM:
+        return css_parse_transform(mem, ts, i, end, out);
+    case PK_TORIGIN:
+        return css_parse_transform_origin(mem, ts, i, end, out);
+    case PK_FILTER:
+        return css_parse_filter(mem, ts, i, end, out);
     case PK_OPACITY: {
         const css_token* t = &ts->t[i];
         if (end == i + 1 && t->type == CT_PERCENT) {
@@ -2350,6 +2357,21 @@ bool css_compute_style(arena* mem, const css_value* spec, const bool* inherited,
                 return false;
             }
             break;
+        case PK_TRANSFORM:
+            if (!css_compute_transform(mem, v, &lc, &o)) {
+                return false;
+            }
+            break;
+        case PK_TORIGIN:
+            if (!css_compute_transform_origin(mem, v, &lc, &o)) {
+                return false;
+            }
+            break;
+        case PK_FILTER:
+            if (!css_compute_filter(mem, v, &lc, &o)) {
+                return false;
+            }
+            break;
         case PK_FWEIGHT:
             if (v->type == CV_KW) {
                 float pw = par != NULL ? par->v[P_FONT_WEIGHT].num : 400;
@@ -2598,6 +2620,15 @@ void css_serialize(const css_style* s, uint16_t p, hbuf* out) {
     case PK_KW:
     case PK_CURSOR:
         put_s(out, g_css_keywords[v->kw]);
+        return;
+    case PK_TRANSFORM:
+        css_put_transform(out, v);
+        return;
+    case PK_TORIGIN:
+        css_put_transform_origin(out, v);
+        return;
+    case PK_FILTER:
+        css_put_filter(out, v, s->v[P_COLOR].u.rgb, s->v[P_COLOR].num);
         return;
     case PK_LEN:
         if ((p == P_MIN_WIDTH || p == P_MIN_HEIGHT) && v->type == CV_KW && v->kw == K_AUTO && !s->item) {

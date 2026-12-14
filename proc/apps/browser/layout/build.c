@@ -534,9 +534,19 @@ static void build_node(lctx* l, lbox* parent, dom_node* n, uint32_t depth) {
         flags &= ~(uint32_t) LBF_INLINE_LEVEL;
     }
     // Opacity below 1: a stacking context painted as one group, as if
-    // positioned with z-index 0 (CSS Color 4; table parts ignore it here).
-    if (kind != LB_BR && !is_table_kind(kind) && st->v[P_OPACITY].num < 1.0f) {
+    // positioned with z-index 0 (CSS Color 4) - table rows, sections and
+    // cells too.
+    if (kind != LB_BR && st->v[P_OPACITY].num < 1.0f) {
         flags |= LBF_OPACITY | LBF_STACK;
+    }
+    // A transform (not on inline boxes) or a filter: a stacking context and
+    // the containing block of absolute and fixed descendants (CSS
+    // Transforms 1, Filter Effects 1).
+    if (kind != LB_BR && kind != LB_INLINE && st->v[P_TRANSFORM].type == CV_TRANSFORM) {
+        flags |= LBF_TRANSFORM | LBF_STACK;
+    }
+    if (kind != LB_BR && st->v[P_FILTER].type == CV_FILTER) {
+        flags |= LBF_FILTER | LBF_STACK;
     }
     lbox* b = lbox_new(l, kind, n, st);
     if (b == NULL) {

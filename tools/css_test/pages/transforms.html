@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+div { width: 100px; height: 50px; font-size: 20px; }
+#t1 { transform: translate(10px, 20px); }
+#t2 { transform: rotate(45deg); }
+#t3 { transform: scale(2) rotate(90deg) translateX(3em); }
+#t4 { transform: skew(10deg, 20deg); }
+#t5 { transform: matrix(1, 2, 3, 4, 5, 6); }
+#t6 { transform: translate3d(1px, 2px, 3px); }
+#t7 { transform: translateZ(0); }
+#t8 { transform: rotateX(30deg); }
+#t9 { transform: perspective(100px) rotateY(10deg); }
+#t10 { transform: scale(50%, 1.5) skewX(-0.2turn); }
+#t11 { transform: rotate3d(1, 1, 0, 60deg); }
+#t12 { transform: translate(50%, 10%); }
+#t13 { transform: rotate(1rad) scaleY(-1); }
+#t14 { transform: matrix3d(1,0,0,0, 0,1,0,0, 0,0,1,0, 5,6,7,1); }
+#t15 { transform: rotate(100grad); }
+#t16 { transform: skewY(30deg) scaleZ(2); }
+#t17 { transform: translate(10px,); }
+#t18 { transform: rotate(45); }
+#t19 { transform: none; }
+#t20 { transform: translateX(calc(1em + 5px)); }
+#o1 { transform-origin: left top; }
+#o2 { transform-origin: 10px 20px 30px; }
+#o3 { transform-origin: bottom right; }
+#o4 { transform-origin: top; }
+#o5 { transform-origin: 2em center; }
+#o6 { transform-origin: center left; }
+#o7 { transform-origin: 30% 70%; }
+#o8 { transform-origin: left left; }
+#f1 { filter: blur(2px); }
+#f2 { filter: brightness(50%) contrast(1.5); }
+#f3 { filter: grayscale() sepia(0.3) invert(100%); }
+#f4 { filter: hue-rotate(0.5turn) saturate(3) opacity(25%); }
+#f5 { filter: drop-shadow(2px 3px 4px red); }
+#f6 { filter: drop-shadow(rgba(0, 0, 255, 0.5) 1em 2px); color: green; }
+#f7 { filter: drop-shadow(1px 1px); color: #123456; }
+#f8 { filter: blur(); }
+#f9 { filter: blur(-1px); }
+#f10 { filter: grayscale(2) url(#x); }
+#f11 { filter: brightness(-1); }
+#f12 { filter: hue-rotate(); }
+</style>
+</head>
+<body>
+<div id="t1"></div><div id="t2"></div><div id="t3"></div><div id="t4"></div><div id="t5"></div>
+<div id="t6"></div><div id="t7"></div><div id="t8"></div><div id="t9"></div><div id="t10"></div>
+<div id="t11"></div><div id="t12"></div><div id="t13"></div><div id="t14"></div><div id="t15"></div>
+<div id="t16"></div><div id="t17"></div><div id="t18"></div><div id="t19"></div><div id="t20"></div>
+<div id="o1"></div><div id="o2"></div><div id="o3"></div><div id="o4"></div><div id="o5"></div>
+<div id="o6"></div><div id="o7"></div><div id="o8"></div>
+<div id="f1"></div><div id="f2"></div><div id="f3"></div><div id="f4"></div><div id="f5"></div>
+<div id="f6"></div><div id="f7"></div><div id="f8"></div><div id="f9"></div><div id="f10"></div>
+<div id="f11"></div><div id="f12"></div>
+</body>
+</html>
