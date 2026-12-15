@@ -387,6 +387,41 @@ static void trace(js_vm* vm, js_cell* c) {
             break;
         }
         case JS_CLASS_TYPED_ARRAY: case JS_CLASS_DATA_VIEW: mark_v(vm, ((js_typed_array*) o)->buffer); break;
+        case JS_CLASS_ITER_HELPER: case JS_CLASS_ITER_WRAP: {
+            js_iter_helper* h = (js_iter_helper*) o;
+            mark_v(vm, h->iter);
+            mark_v(vm, h->next);
+            mark_v(vm, h->fn);
+            mark_v(vm, h->inner);
+            mark_v(vm, h->inner_next);
+            break;
+        }
+        case JS_CLASS_MODULE: {
+            js_module* m = (js_module*) o;
+            push_mark(vm, (js_cell*) m->init);
+            push_mark(vm, (js_cell*) m->body);
+            push_mark(vm, (js_cell*) m->env);
+            mark_v(vm, m->url);
+            mark_v(vm, m->desc);
+            mark_v(vm, m->requested);
+            mark_v(vm, m->imports);
+            mark_v(vm, m->ns);
+            mark_v(vm, m->meta);
+            mark_v(vm, m->error);
+            mark_v(vm, m->cap);
+            mark_v(vm, m->async_parents);
+            mark_v(vm, m->cycle_root);
+            mark_v(vm, m->json);
+            break;
+        }
+        case JS_CLASS_NAMESPACE:
+            mark_v(vm, ((js_namespace*) o)->module);
+            mark_v(vm, ((js_namespace*) o)->names);
+            break;
+        case JS_CLASS_PROXY:
+            mark_v(vm, ((js_proxy*) o)->target);
+            mark_v(vm, ((js_proxy*) o)->handler);
+            break;
         case JS_CLASS_PROMISE:
             mark_v(vm, ((js_promise*) o)->result);
             mark_v(vm, ((js_promise*) o)->reactions);
@@ -405,7 +440,8 @@ static void trace(js_vm* vm, js_cell* c) {
             break;
         }
         case JS_CLASS_FOR_IN: case JS_CLASS_ARRAY_ITERATOR: case JS_CLASS_STRING_ITERATOR:
-        case JS_CLASS_REGEXP_STRING_ITERATOR: case JS_CLASS_ASYNC_FROM_SYNC: case JS_CLASS_MAP_ITERATOR: {
+        case JS_CLASS_REGEXP_STRING_ITERATOR: case JS_CLASS_ASYNC_FROM_SYNC: case JS_CLASS_MAP_ITERATOR:
+        case JS_CLASS_DISPOSABLE: {
             js_for_in* f = (js_for_in*) o;
             mark_v(vm, f->obj);
             mark_v(vm, f->keys);
@@ -519,7 +555,7 @@ void js_gc(js_vm* vm) {
     push_mark(vm, (js_cell*) vm->global);
     push_mark(vm, (js_cell*) vm->global_env);
     push_mark(vm, (js_cell*) vm->symbol_registry);
-    for (uint32_t i = 0; i < 48; i++) {
+    for (uint32_t i = 0; i < 64; i++) {
         push_mark(vm, (js_cell*) vm->proto[i]);
         push_mark(vm, (js_cell*) vm->ctor[i]);
     }
@@ -528,6 +564,8 @@ void js_gc(js_vm* vm) {
     mark_v(vm, vm->eval_fn);
     mark_v(vm, vm->throw_type_error);
     mark_v(vm, vm->jobs);
+    mark_v(vm, vm->modules);
+    mark_v(vm, vm->script_url);
     scan_c_stack(vm);
     drain(vm);
     while (vm->mark_overflow) {

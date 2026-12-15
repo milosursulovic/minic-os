@@ -6,7 +6,8 @@
 # test must throw its error type (an early error is a SyntaxError thrown
 # before anything runs). An async test also gets doneprintHandle.js and passes
 # once it prints Test262:AsyncTestComplete (after the job queue drained).
-# Module tests are skipped, so are tests of features listed in SKIP_FEATURES.
+# A module test (mode m / M) runs the harness as a script, then the test
+# file as a module. Tests of features listed in SKIP_FEATURES are skipped.
 #
 #   run_test262_rt.py <js_host_test> <test262 dir> [--filter SUBSTR] [-j N]
 #                     [--steps N] [--fails FILE] [--min PCT] [-v]
@@ -61,7 +62,7 @@ def collect(root, filt):
             src = open(path, encoding='utf-8', errors='surrogateescape').read()
             md = meta(src)
             flags = set(listfield(md, 'flags'))
-            if set(listfield(md, 'features')) & SKIP_FEATURES or 'module' in flags:
+            if set(listfield(md, 'features')) & SKIP_FEATURES:
                 skipped += 1
                 continue
             neg = None
@@ -88,6 +89,8 @@ def collect(root, filt):
                 modes = ['s']
             if 'async' in flags:
                 modes = [m.replace('s', 'a').replace('S', 'A') for m in modes]
+            if 'module' in flags:
+                modes = ['M' if 'async' in flags else 'm']
             for mode in modes:
                 jobs.append((cat, rel, mode, files, neg))
     return jobs, skipped

@@ -1,8 +1,8 @@
 // ArrayBuffer (resizable too), the typed arrays and DataView (ECMAScript
 // 25.1, 23.2, 25.3). A typed array is an integer-indexed exotic object:
 // js_obj.c sends every canonical numeric key to the js_ta_* hooks here, so
-// its elements live only in the buffer. Element kinds are the ten Number
-// ones (no BigInt64Array / BigUint64Array: BigInt isn't there yet). The
+// its elements live only in the buffer. Ten element kinds hold Numbers,
+// BigInt64 / BigUint64 BigInts (their content type: never mixed). The
 // host is little-endian, DataView swaps for big-endian access. After any
 // call into user code the buffer may be detached or resized: element
 // pointers are recomputed, never kept across one.
@@ -25,10 +25,15 @@ enum {
 
 #define MAX_BYTES ((uint64_t) 1 << 30)  // larger allocations are a RangeError
 
-static const uint8_t g_esize[JS_TA_COUNT] = {1, 1, 1, 2, 2, 4, 4, 2, 4, 8};
+static const uint8_t g_esize[JS_TA_COUNT] = {1, 1, 1, 2, 2, 4, 4, 2, 4, 8, 8, 8};
 static const char g_names[] = "Int8Array\0Uint8Array\0Uint8ClampedArray\0Int16Array\0Uint16Array\0Int32Array\0"
-                              "Uint32Array\0Float16Array\0Float32Array\0Float64Array";
-static const char g_dv[] = "Int8\0Uint8\0Uint8\0Int16\0Uint16\0Int32\0Uint32\0Float16\0Float32\0Float64";
+                              "Uint32Array\0Float16Array\0Float32Array\0Float64Array\0BigInt64Array\0BigUint64Array";
+static const char g_dv[] = "Int8\0Uint8\0Uint8\0Int16\0Uint16\0Int32\0Uint32\0Float16\0Float32\0Float64\0BigInt64\0"
+                           "BigUint64";
+
+static bool big_kind(uint32_t k) {
+    return k >= JS_TA_BIGINT64;
+}
 
 static const char* nth(const char* list, uint32_t k) {
     while (k--) {
@@ -197,20 +202,56 @@ static uint8_t* elem_ptr(js_object* o, uint64_t i) {
     return buf_of(t)->data + t->offset + i * g_esize[t->kind];
 }
 
-jsv js_ta_get(js_object* o, uint64_t i) {
-    return jsv_from_num(raw_get(elem_ptr(o, i), ((js_typed_array*) o)->kind));
+// an element's value (a new BigInt for the 64-bit kinds)
+static jsv read_elem(js_vm* vm, const uint8_t* p, uint32_t kind) {
+    if (big_kind(kind)) {
+        uint64_t v;
+        __builtin_memcpy(&v, p, 8);
+        return kind == JS_TA_BIGINT64 ? js_big_from_i64(vm, (int64_t) v) : js_big_from_u64(vm, v, false);
+    }
+    return jsv_from_num(raw_get(p, kind));
+}
+
+// v already converted for the kind (a Number, or a BigInt)
+static void write_elem(uint8_t* p, uint32_t kind, jsv v) {
+    if (big_kind(kind)) {
+        uint64_t u = js_big_to_u64(v);
+        __builtin_memcpy(p, &u, 8);
+    } else {
+        raw_set(p, kind, jsv_num(v));
+    }
+}
+
+// ToNumber, or ToBigInt for a BigInt kind
+static int conv(js_vm* vm, uint32_t kind, jsv v, jsv* out) {
+    if (big_kind(kind)) return js_to_bigint(vm, v, out);
+    double d;
+    if (js_to_number(vm, v, &d) < 0) return -1;
+    *out = jsv_from_num(d);
+    return 0;
+}
+
+jsv js_ta_get(js_vm* vm, js_object* o, uint64_t i) {
+    return read_elem(vm, elem_ptr(o, i), ((js_typed_array*) o)->kind);
 }
 
 int js_ta_set(js_vm* vm, js_object* o, double idx, jsv v) {
-    double d;
-    if (js_to_number(vm, v, &d) < 0) return -1;
-    if (js_ta_valid(o, idx)) raw_set(elem_ptr(o, (uint64_t) idx), ((js_typed_array*) o)->kind, d);
+    uint32_t kind = ((js_typed_array*) o)->kind;
+    jsv c;
+    if (conv(vm, kind, v, &c) < 0) return -1;
+    if (js_ta_valid(o, idx)) write_elem(elem_ptr(o, (uint64_t) idx), kind, c);
     return 0;
 }
 
 // Get(O, k) on a typed array: undefined past its (current) length
-static jsv tget(js_object* o, uint64_t i) {
-    return js_ta_valid(o, (double) i) ? js_ta_get(o, i) : JSV_UNDEF;
+static jsv tget(js_vm* vm, js_object* o, uint64_t i) {
+    return js_ta_valid(o, (double) i) ? js_ta_get(vm, o, i) : JSV_UNDEF;
+}
+
+// copies one element between kinds of the same content type
+static void copy_elem(uint8_t* dst, uint32_t dk, const uint8_t* src, uint32_t sk) {
+    if (big_kind(dk) || dk == sk) __builtin_memcpy(dst, src, g_esize[dk]);
+    else raw_set(dst, dk, raw_get(src, sk));
 }
 
 // ---- creation ----
@@ -366,10 +407,8 @@ static int construct(js_vm* vm, uint32_t kind, uint32_t argc, const jsv* argv, j
         jsv r = alloc_ta(vm, proto, kind, n);
         if (r == JSV_UNDEF) return -1;
         uint32_t sk = ((js_typed_array*) src)->kind;
-        for (uint64_t i = 0; i < n; i++) {
-            if (sk == kind) __builtin_memcpy(elem_ptr(OBJ(r), i), elem_ptr(src, i), es);
-            else raw_set(elem_ptr(OBJ(r), i), kind, raw_get(elem_ptr(src, i), sk));
-        }
+        if (big_kind(sk) != big_kind(kind)) return lib_type_error(vm, "Content types of the typed arrays differ");
+        for (uint64_t i = 0; i < n; i++) copy_elem(elem_ptr(OBJ(r), i), kind, elem_ptr(src, i), sk);
         *out = r;
         return 0;
     }
@@ -441,7 +480,7 @@ static int num_cmp(double x, double y) {
 
 static int cmp_values(js_vm* vm, jsv cmp, jsv a, jsv b, int* out) {
     if (cmp == JSV_UNDEF) {
-        *out = num_cmp(jsv_num(a), jsv_num(b));
+        *out = jsv_is_big(a) ? js_big_cmp(a, b) : num_cmp(jsv_num(a), jsv_num(b));
         return 0;
     }
     jsv args[2] = {a, b}, r;
@@ -474,7 +513,7 @@ static jsv values_of(js_vm* vm, js_object* o, uint64_t len, uint64_t extra) {
     jsv a = js_array_new(vm, 0);
     if (a == JSV_UNDEF) return a;
     for (uint64_t i = 0; i < len + extra; i++)
-        if (!js_array_push(vm, OBJ(a), i < len ? tget(o, i) : JSV_UNDEF)) return JSV_UNDEF;
+        if (!js_array_push(vm, OBJ(a), i < len ? tget(vm, o, i) : JSV_UNDEF)) return JSV_UNDEF;
     return a;
 }
 
@@ -483,7 +522,7 @@ static int callback_loop(js_vm* vm, uint32_t id, js_object* o, uint64_t len, jsv
     jsv ov = mk_obj(o);
     for (uint64_t n = 0; n < len; n++) {
         uint64_t k = last ? len - 1 - n : n;
-        jsv v = tget(o, k), r;
+        jsv v = tget(vm, o, k), r;
         jsv args[3] = {v, jsv_from_num((double) k), ov};
         if (js_call(vm, cb, this_arg, 3, args, &r) < 0) return -1;
         bool t = js_to_bool(r);
@@ -518,12 +557,13 @@ static int ta_set_from(js_vm* vm, js_object* t, jsv src, jsv offv) {
         uint64_t slen = js_ta_length(s);
         if ((double) slen + off > tlen) return js_throw_error(vm, JS_ERR_RANGE, "source is too large");
         uint32_t sk = ((js_typed_array*) s)->kind;
+        if (big_kind(sk) != big_kind(tk)) return lib_type_error(vm, "Content types of the typed arrays differ");
         uint64_t o = (uint64_t) off;
         if (buf_of((js_typed_array*) s) == buf_of((js_typed_array*) t) && sk != tk) {
             // the same memory, another kind: read everything first
             jsv vals = values_of(vm, s, slen, 0);
             if (vals == JSV_UNDEF) return lib_oom(vm);
-            for (uint64_t i = 0; i < slen; i++) raw_set(elem_ptr(t, o + i), tk, jsv_num(OBJ(vals)->elems[i]));
+            for (uint64_t i = 0; i < slen; i++) write_elem(elem_ptr(t, o + i), tk, OBJ(vals)->elems[i]);
             return 0;
         }
         if (sk == tk) {
@@ -534,7 +574,7 @@ static int ta_set_from(js_vm* vm, js_object* t, jsv src, jsv offv) {
             else for (uint64_t i = bytes; i-- > 0;) dst[i] = sp[i];
             return 0;
         }
-        for (uint64_t i = 0; i < slen; i++) raw_set(elem_ptr(t, o + i), tk, raw_get(elem_ptr(s, i), sk));
+        for (uint64_t i = 0; i < slen; i++) copy_elem(elem_ptr(t, o + i), tk, elem_ptr(s, i), sk);
         return 0;
     }
     jsv so;
@@ -560,7 +600,7 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
         double k;
         if (js_to_integer(vm, a0, &k) < 0) return -1;
         if (k < 0) k += dl;
-        *out = k < 0 || k >= dl ? JSV_UNDEF : tget(o, (uint64_t) k);
+        *out = k < 0 || k >= dl ? JSV_UNDEF : tget(vm, o, (uint64_t) k);
         return 0;
     }
     case T_ENTRIES: case T_KEYS: case T_VALUES:
@@ -569,13 +609,14 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
         if (!js_is_callable(a0)) return lib_type_error(vm, "callback is not a function");
         return callback_loop(vm, id, o, len, a0, a1, out);
     case T_FILL: {
-        double d, s, e;
-        if (js_to_number(vm, a0, &d) < 0 || rel_index(vm, a1, dl, 0, &s) < 0 || rel_index(vm, ARG(2), dl, dl, &e) < 0)
+        double s, e;
+        jsv d;
+        if (conv(vm, kind, a0, &d) < 0 || rel_index(vm, a1, dl, 0, &s) < 0 || rel_index(vm, ARG(2), dl, dl, &e) < 0)
             return -1;
         if (view_oob(o)) return lib_type_error(vm, "typed array is detached or out of bounds");
         double now = (double) js_ta_length(o);
         if (e > now) e = now;
-        for (double k = s; k < e; k++) raw_set(elem_ptr(o, (uint64_t) k), kind, d);
+        for (double k = s; k < e; k++) write_elem(elem_ptr(o, (uint64_t) k), kind, d);
         *out = this_val;
         return 0;
     }
@@ -588,7 +629,7 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
             if (ta_species(vm, o, 1, &n, &r) < 0) return -1;
         }
         for (uint64_t k = 0; k < len; k++) {
-            jsv v = tget(o, k), m;
+            jsv v = tget(vm, o, k), m;
             jsv args[3] = {v, jsv_from_num((double) k), this_val};
             if (js_call(vm, a0, a1, 3, args, &m) < 0) return -1;
             if (id == T_MAP) {
@@ -618,7 +659,7 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
             if (n >= dl) n = dl - 1;
             for (double k = n; k >= 0; k--) {
                 if (!js_ta_valid(o, k)) continue;
-                if (js_strict_eq(js_ta_get(o, (uint64_t) k), a0)) {
+                if (js_strict_eq(js_ta_get(vm, o, (uint64_t) k), a0)) {
                     *out = jsv_from_num(k);
                     return 0;
                 }
@@ -628,11 +669,11 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
         if (n < 0) n = n + dl < 0 ? 0 : n + dl;
         for (double k = n; k < dl; k++) {
             if (id == T_INCLUDES) {
-                if (js_same_value_zero(tget(o, (uint64_t) k), a0)) {
+                if (js_same_value_zero(tget(vm, o, (uint64_t) k), a0)) {
                     *out = JSV_TRUE;
                     return 0;
                 }
-            } else if (js_ta_valid(o, k) && js_strict_eq(js_ta_get(o, (uint64_t) k), a0)) {
+            } else if (js_ta_valid(o, k) && js_strict_eq(js_ta_get(vm, o, (uint64_t) k), a0)) {
                 *out = jsv_from_num(k);
                 return 0;
             }
@@ -644,7 +685,7 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
         if (id == T_JOIN && a0 != JSV_UNDEF && js_to_string(vm, a0, &sep) < 0) return -1;
         for (uint64_t k = 0; k < len; k++) {
             if (k && (res = js_str_concat(vm, res, sep)) == JSV_UNDEF) return lib_oom(vm);
-            jsv v = tget(o, k), s;
+            jsv v = tget(vm, o, k), s;
             if (v == JSV_UNDEF) continue;
             if (id == T_TO_LOCALE_STRING) {
                 jsv f;
@@ -667,12 +708,12 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
             acc = a1;
         } else {
             if (!len) return lib_type_error(vm, "Reduce of empty array with no initial value");
-            acc = tget(o, right ? len - 1 : 0);
+            acc = tget(vm, o, right ? len - 1 : 0);
             k = 1;
         }
         for (; k < len; k++) {
             uint64_t i = right ? len - 1 - k : k;
-            jsv args[4] = {acc, tget(o, i), jsv_from_num((double) i), this_val};
+            jsv args[4] = {acc, tget(vm, o, i), jsv_from_num((double) i), this_val};
             if (js_call(vm, a0, JSV_UNDEF, 4, args, &acc) < 0) return -1;
         }
         *out = acc;
@@ -717,7 +758,7 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
                 for (; from < limit && to < tb->len; from++, to++) tb->data[to] = sb->data[from];
             } else {
                 for (double k = s, n = 0; k < e; k++, n++)
-                    if (js_set(vm, r, jsv_from_num(n), tget(o, (uint64_t) k), r, true) < 0) return -1;
+                    if (js_set(vm, r, jsv_from_num(n), tget(vm, o, (uint64_t) k), r, true) < 0) return -1;
             }
         }
         *out = r;
@@ -735,7 +776,7 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
         }
         js_object* t = OBJ(r);
         for (uint64_t i = 0; i < len; i++)
-            if (js_ta_valid(t, (double) i)) raw_set(elem_ptr(t, i), kind, jsv_num(OBJ(vals)->elems[i]));
+            if (js_ta_valid(t, (double) i)) write_elem(elem_ptr(t, i), kind, OBJ(vals)->elems[i]);
         *out = r;
         return 0;
     }
@@ -757,22 +798,20 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
         return ta_create(vm, c, n, args, out);
     }
     case T_TO_REVERSED: case T_WITH: {
-        double idx = 0, d = 0;
+        double idx = 0;
+        jsv d = JSV_UNDEF;
         if (id == T_WITH) {
             if (js_to_integer(vm, a0, &idx) < 0) return -1;
             if (idx < 0) idx += dl;
-            if (js_to_number(vm, a1, &d) < 0) return -1;
+            if (conv(vm, kind, a1, &d) < 0) return -1;
             if (!js_ta_valid(o, idx)) return js_throw_error(vm, JS_ERR_RANGE, "Invalid typed array index");
         }
         jsv r = ta_same_type(vm, o, len);
         if (r == JSV_UNDEF) return -1;
         for (uint64_t k = 0; k < len; k++) {
-            double v = d;
-            if (id != T_WITH || (double) k != idx) {
-                jsv e = tget(o, id == T_WITH ? k : len - 1 - k);  // undefined (NaN) past a shrunk length
-                v = e == JSV_UNDEF ? 0.0 / 0.0 : jsv_num(e);
-            }
-            raw_set(elem_ptr(OBJ(r), k), kind, v);
+            jsv v = d;
+            if (id != T_WITH || (double) k != idx) v = tget(vm, o, id == T_WITH ? k : len - 1 - k);
+            if (js_ta_set(vm, OBJ(r), (double) k, v) < 0) return -1;  // undefined past a shrunk length converts
         }
         *out = r;
         return 0;
@@ -814,9 +853,9 @@ static int dv_access(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, const 
     js_typed_array* v = as_view(this_val, JS_CLASS_DATA_VIEW);
     if (!v) return lib_type_error(vm, "not a DataView");
     uint64_t idx;
-    double d = 0;
+    jsv d = JSV_UNDEF;
     if (to_index(vm, ARG(0), &idx) < 0) return -1;
-    if (set && js_to_number(vm, ARG(1), &d) < 0) return -1;
+    if (set && conv(vm, kind, ARG(1), &d) < 0) return -1;
     bool little = js_to_bool(ARG(set ? 2 : 1));
     if (view_oob(&v->o)) return lib_type_error(vm, "DataView is detached or out of bounds");
     uint64_t size = js_ta_length(&v->o);
@@ -825,14 +864,14 @@ static int dv_access(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, const 
     uint8_t* p = buf_of(v)->data + v->offset + idx;
     uint8_t tmp[8];
     if (set) {
-        raw_set(tmp, kind, d);
+        write_elem(tmp, kind, d);
         for (uint32_t i = 0; i < es; i++) p[i] = tmp[little ? i : es - 1 - i];
         *out = JSV_UNDEF;
         return 0;
     }
     for (uint32_t i = 0; i < es; i++) tmp[i] = p[little ? i : es - 1 - i];
-    *out = jsv_from_num(raw_get(tmp, kind));
-    return 0;
+    *out = read_elem(vm, tmp, kind);
+    return *out == JSV_UNDEF ? -1 : 0;
 }
 
 // ---- ArrayBuffer.prototype ----

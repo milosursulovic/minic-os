@@ -16,8 +16,9 @@
 #include "js_op.h"
 #include "js_rt.h"
 
-enum { BK_VAR, BK_FUNC, BK_PARAM, BK_LET, BK_CONST, BK_CLASS, BK_CATCH, BK_ARGS, BK_CALLEE };
-enum { CS_FUNC, CS_BLOCK, CS_CATCH, CS_WITH, CS_GLOBAL, CS_EVAL, CS_FNAME };
+enum { BK_VAR, BK_FUNC, BK_PARAM, BK_LET, BK_CONST, BK_CLASS, BK_CATCH, BK_ARGS, BK_CALLEE,
+       BK_IMPORT };  // a module's named import: slot = its import index (an indirect binding)
+enum { CS_FUNC, CS_BLOCK, CS_CATCH, CS_WITH, CS_GLOBAL, CS_EVAL, CS_FNAME, CS_MODULE };
 
 typedef struct cbind {
     js_atom* name;
@@ -26,6 +27,7 @@ typedef struct cbind {
     bool env;          // lives in the scope's environment
     bool annexb;       // a block function also copied to a var binding
     bool tdz;          // a parameter of a non-simple list: in TDZ until its turn
+    bool ns_import;    // import * as x: initialized by linking (no TDZ mark)
     uint32_t slot;     // local slot or environment slot
     uint32_t pslot;    // parameters: the frame slot holding the argument
     struct cbind* next;
@@ -129,10 +131,18 @@ typedef struct {
     const js_compile_opts* opts;
     uint32_t depth;
     abname* annexb;
+    hbuf* chain_sites;    // inside an optional chain: (patch, stack entries to drop) per ?. check
+    int32_t chain_base;
     fatom* privs;
     js_atom* atom_this;   // a derived constructor's this (TDZ until super())
     js_atom* atom_ctor;   // ... and the constructor itself (super())
     uint8_t pending_ctor; // CK_*: the next an_function analyzes a class constructor
+    uint32_t using_local; // the resource list of the statements being compiled (local + 1), 0 none
+    js_node* for_using;   // the for (using ...;;) whose disposing region is being compiled
+    bool module;          // compiling a module
+    bool tla;             // ... with a top-level await
+    js_atom* atom_default;      // "*default*": export default's binding
+    js_atom* atom_default_name; // "default": the name its anonymous function or class gets
 } comp;
 
 static uint32_t u16_pos(comp* c, uint32_t pos);
@@ -367,6 +377,7 @@ static void hoist_vars(comp* c, cscope* fs, js_node* n) {
                 for (js_node* d = n->a; d; d = d->next) declare_target(c, fs, d->a, BK_VAR);
             break;
         case JN_BLOCK: hoist_vars(c, fs, n->a); break;
+        case JN_EXPORT_NAMED: if (n->a && n->a->type == JN_VAR) hoist_vars(c, fs, n->a); break;
         case JN_IF:
             hoist_vars(c, fs, n->b);
             hoist_vars(c, fs, n->c);
@@ -397,15 +408,28 @@ static void hoist_vars(comp* c, cscope* fs, js_node* n) {
 }
 
 // Lexical declarations directly in a statement list.
+// a module item's declaration (export var / let / ..., export default function / class)
+static js_node* exported_decl(js_node* n) {
+    if (n->type == JN_EXPORT_NAMED && n->a) return n->a;
+    if (n->type == JN_EXPORT_DEFAULT && n->a && (n->a->type == JN_FUNCTION || n->a->type == JN_CLASS) &&
+        (n->a->flags & JF_DECL))
+        return n->a;
+    return n;
+}
+
 static void declare_lexicals(comp* c, cscope* s, js_node* list, bool fn_top) {
     for (js_node* n = list; n; n = n->next) {
-        js_node* d = n;
+        js_node* d = exported_decl(n);
         if (d->type == JN_LABELED) {
             while (d && d->type == JN_LABELED) d = d->d;
             if (!d || d->type != JN_FUNCTION) continue;
         }
         if (d->type == JN_VAR && d->op != JV_VAR) {
             for (js_node* x = d->a; x; x = x->next) declare_target(c, s, x->a, d->op == JV_LET ? BK_LET : BK_CONST);
+        } else if (d->type == JN_CLASS && (d->flags & JF_DECL) && !d->a && d != n) {
+            declare(c, s, c->atom_default, BK_CLASS);  // export default class {}
+        } else if (d->type == JN_FUNCTION && (d->flags & JF_DECL) && !d->a && d != n) {
+            declare(c, s, c->atom_default, BK_FUNC);   // export default function () {}
         } else if (d->type == JN_CLASS && (d->flags & JF_DECL) && d->a) {
             declare(c, s, d->a->v.atom, BK_CLASS);
         } else if (d->type == JN_FUNCTION && (d->flags & JF_DECL) && d->a) {
@@ -750,7 +774,11 @@ static void an_expr(comp* c, js_node* n) {
             an_target(c, n->a);
             next = n->b;
             break;
-        case JN_UNARY: case JN_UPDATE: case JN_SPREAD: case JN_AWAIT: case JN_YIELD: next = n->a; break;
+        case JN_AWAIT:
+            if (c->module && !c->fn->node) c->tla = true;
+            next = n->a;
+            break;
+        case JN_UNARY: case JN_UPDATE: case JN_SPREAD: case JN_YIELD: next = n->a; break;
         case JN_CONDITIONAL:
             an_expr(c, n->a);
             an_expr(c, n->b);
@@ -800,6 +828,7 @@ static void an_stmt(comp* c, js_node* n) {
     switch (n->type) {
     case JN_EXPR_STMT: case JN_THROW: case JN_RETURN: an_expr(c, n->a); break;
     case JN_VAR:
+        if (n->op == JV_AWAIT_USING && c->module && !c->fn->node) c->tla = true;
         for (js_node* d = n->a; d; d = d->next) {
             an_target(c, d->a);
             an_expr(c, d->b);
@@ -807,6 +836,11 @@ static void an_stmt(comp* c, js_node* n) {
         break;
     case JN_FUNCTION: an_function(c, n); break;
     case JN_CLASS: an_class(c, n); break;
+    case JN_EXPORT_NAMED: if (n->a) an_stmt(c, n->a); break;
+    case JN_EXPORT_DEFAULT:
+        if ((n->a->type == JN_FUNCTION || n->a->type == JN_CLASS) && (n->a->flags & JF_DECL)) an_stmt(c, n->a);
+        else an_expr(c, n->a);
+        break;
     case JN_BLOCK: an_block_body(c, n, n->a); break;
     case JN_IF:
         an_expr(c, n->a);
@@ -831,6 +865,9 @@ static void an_stmt(comp* c, js_node* n) {
         break;
     }
     case JN_FOR_IN: case JN_FOR_OF: {
+        if (((n->flags & JF_AWAIT) || (n->a && n->a->type == JN_VAR && n->a->op == JV_AWAIT_USING)) && c->module &&
+            !c->fn->node)
+            c->tla = true;
         cscope* s = new_scope(c, CS_BLOCK, n);
         if (!s) break;
         c->scope = s;
@@ -996,7 +1033,8 @@ static int8_t op_effect(uint8_t op) {
     case OP_DELETE_NAME: case OP_GET_FIELD_KEEP: case OP_GET_ELEM_KEEP: case OP_CLOSURE: case OP_OBJECT:
     case OP_ARRAY: case OP_REGEXP: case OP_ARGUMENTS:
         return 1;
-    case OP_DECL_ANNEXB: case OP_GET_ITER: case OP_REST: case OP_NEW_PRIVATE: return 1;
+    case OP_DECL_ANNEXB: case OP_GET_ITER: case OP_REST: case OP_NEW_PRIVATE: case OP_GET_IMPORT: case OP_IMPORT_META:
+        return 1;
     case OP_SET_PRIVATE: case OP_SET_SUPER: case OP_SUPER_CALL_SPREAD: case OP_INIT_ELEMENTS: case OP_RUN_FIELDS:
         return -2;
     case OP_CLASS_METHOD: return -3;
@@ -1097,7 +1135,10 @@ static cref resolve(comp* c, js_atom* name) {
         cbind* b = find_in(s, name);
         if (b) {
             r.b = b;
-            if (b->env) {
+            if (b->kind == BK_IMPORT) {
+                r.where = 3;
+                r.hops = hops;
+            } else if (b->env) {
                 r.where = 1;
                 r.hops = hops;
             } else {
@@ -1118,6 +1159,16 @@ static bool needs_tdz(cbind* b) {
     return b && (is_lexical(b->kind) || b->tdz);
 }
 
+// environments from here to the module's (0xFFFF: not in a module)
+static uint16_t module_hops(comp* c) {
+    uint16_t hops = 0;
+    for (cscope* s = c->scope; s; s = s->parent) {
+        if (s->type == CS_MODULE) return hops;
+        if (s->has_env || s->type == CS_WITH) hops++;
+    }
+    return 0xFFFF;
+}
+
 static void emit_get(comp* c, js_atom* name) {
     cref r = resolve(c, name);
     if (r.where == 0) {
@@ -1132,6 +1183,11 @@ static void emit_get(comp* c, js_atom* name) {
         emit_u16(c, r.hops);
         emit_u32(c, r.b->slot);
         if (needs_tdz(r.b)) emit_u32(c, name_const(c, name));
+    } else if (r.where == 3) {
+        op(c, OP_GET_IMPORT);
+        emit_u16(c, r.hops);
+        emit_u32(c, r.b->slot);
+        emit_u32(c, name_const(c, name));
     } else {
         op_u32(c, OP_GET_NAME, name_const(c, name));
     }
@@ -1140,13 +1196,13 @@ static void emit_get(comp* c, js_atom* name) {
 // value -> value (assignment); init: a declaration's initialization
 static void emit_set(comp* c, js_atom* name, bool init, bool keep) {
     cref r = resolve(c, name);
-    if (r.b && !init && (r.b->kind == BK_CONST || r.b->kind == BK_CALLEE)) {
+    if (r.b && !init && (r.b->kind == BK_CONST || r.b->kind == BK_CALLEE || r.b->kind == BK_IMPORT)) {
         if (r.b->kind == BK_CALLEE && !c->fn->strict) {
             if (!keep) op(c, OP_POP);
             return;  // silently ignored
         }
         // TDZ check first, then the TypeError
-        if (r.b->kind == BK_CONST) {
+        if (r.b->kind == BK_CONST || r.b->kind == BK_IMPORT) {
             emit_get(c, name);
             op(c, OP_POP);
         }
@@ -1188,7 +1244,8 @@ static void alloc_scope(comp* c, cscope* s) {
     // bindings: env or local
     uint32_t env = 0;
     for (cbind* b = s->binds; b; b = b->next) {
-        bool in_env = b->captured || s->type == CS_GLOBAL;
+        if (b->kind == BK_IMPORT) continue;
+        bool in_env = b->captured || s->type == CS_GLOBAL || s->type == CS_MODULE;
         if (s->type == CS_EVAL) in_env = true;
         b->env = in_env;
         if (in_env) b->slot = env++;
@@ -1199,8 +1256,9 @@ static void alloc_scope(comp* c, cscope* s) {
         return;
     }
     s->env_size = env;
-    s->has_env = env > 0 || (s->type == CS_FUNC && s->fn->has_eval) || (s->type == CS_EVAL);
+    s->has_env = env > 0 || (s->type == CS_FUNC && s->fn->has_eval) || s->type == CS_EVAL || s->type == CS_MODULE;
     for (cbind* b = s->binds; b; b = b->next) {
+        if (b->kind == BK_IMPORT) continue;
         if (s->type == CS_FUNC && b->kind == BK_PARAM && s->fn->complex) {
             // bound from the argument slots by the prologue, in order
             if (!b->env) b->slot = c->fn->nlocals++;
@@ -1225,7 +1283,7 @@ static uint32_t scope_names(comp* c, cscope* s) {
     sn->h.aux = s->env_size;
     for (uint32_t i = 0; i < s->env_size; i++) sn->names[s->env_size + i] = jsv_from_num(0);
     for (cbind* b = s->binds; b; b = b->next)
-        if (b->env) {
+        if (b->env && b->kind != BK_IMPORT) {
             sn->names[b->slot] = ratom(c, b->name);
             // 1 const, 2 a function expression's name, 3 other lexical, 4 a catch parameter
             uint32_t k = b->kind == BK_CONST ? 1 : b->kind == BK_CALLEE ? 2 : b->kind == BK_CATCH ? 4 : 0;
@@ -1291,8 +1349,13 @@ static void leave_scope(comp* c, cscope* s, cctl* envctl) {
 static void hoist_functions(comp* c, cscope* s, js_node* list, bool fn_top) {
     (void) s;
     for (js_node* n = list; n; n = n->next) {
-        js_node* d = n;
+        js_node* d = exported_decl(n);
         while (d && d->type == JN_LABELED) d = d->d;
+        if (d && d->type == JN_FUNCTION && (d->flags & JF_DECL) && !d->a && d != n) {
+            emit_closure(c, d, c->atom_default_name);  // export default function () {}
+            emit_set(c, c->atom_default, true, false);
+            continue;
+        }
         if (d && d->type == JN_FUNCTION && (d->flags & JF_DECL) && d->a) {
             if (fn_top && (c->fn->global || (c->fn->eval && !c->fn->strict))) {
                 emit_closure(c, d, 0);
@@ -1358,10 +1421,13 @@ static bool special_member(js_node* m) {
     return m->type == JN_MEMBER && (m->a->type == JN_SUPER || (m->b && m->b->type == JN_PRIVATE_NAME));
 }
 
+static void chain_check(comp* c, uint8_t k);
+
 // special member: pushes its base (object, or this for super) and key
 static void cg_special_ref(comp* c, js_node* m) {
     if (m->a->type == JN_SUPER) cg_this(c);
     else cg_expr(c, m->a);
+    if (m->flags & JF_OPTIONAL) chain_check(c, 0);  // o?.#x
     if (m->b->type == JN_PRIVATE_NAME) {
         emit_get(c, priv_atom(c, m->b->v.atom));
     } else if (m->flags & JF_COMPUTED) {
@@ -1441,6 +1507,7 @@ static void cg_class(comp* c, js_node* n, js_atom* name);
 static void cg_super_call(comp* c, js_node* n);
 static void cg_yield(comp* c, js_node* n);
 static void cg_await(comp* c);
+static void cg_stmts_using(comp* c, js_node* list);
 static void cg_async_delegate(comp* c, js_node* n);
 static void emit_async_close(comp* c, uint32_t it);
 static void unwind_to(comp* c, struct cctl* upto);
@@ -1959,6 +2026,108 @@ static void cg_template(comp* c, js_node* n) {
 // Applies one level of a left spine on top of the value below.
 static void cg_chain_level(comp* c, js_node* n, js_node* parent);
 
+// ---- optional chains: every ?. check jumps out when its value is nullish,
+// to a stub that drops what the chain had pushed and leaves undefined ----
+
+static void patch_list(comp* c, hbuf* l, uint32_t target);
+static void cg_callee(comp* c, js_node* callee, bool on_stack);
+#define CJ_OBJ(v) ((js_object*) jsv_ptr(v))
+
+static void chain_check(comp* c, uint8_t k) {
+    if (!c->chain_sites) {
+        fail(c, 0, "internal: ?. outside a chain");
+        return;
+    }
+    emit_u8(c, OP_JNULLISH_AT);
+    emit_u8(c, k);
+    uint32_t rec[2] = {pc(c), (uint32_t) (c->fn->depth - c->chain_base)};
+    emit_u32(c, 0);
+    cb_push(c, c->chain_sites, rec, 8);
+}
+
+// del: the chain is a delete's operand (its member deleted; a short circuit gives true)
+static void cg_chain(comp* c, js_node* n, bool del) {
+    hbuf sites = {0};
+    hbuf* saved = c->chain_sites;
+    int32_t saved_base = c->chain_base;
+    c->chain_sites = &sites;
+    c->chain_base = c->fn->depth;
+    if (del) {
+        js_node* m = n->a;
+        cg_expr(c, m->a);
+        if (m->flags & JF_OPTIONAL) chain_check(c, 0);
+        if (m->flags & JF_COMPUTED) {
+            cg_expr(c, m->b);
+            op(c, OP_DELETE_ELEM);
+        } else {
+            op_u32(c, OP_DELETE_FIELD, add_const(c, ratom(c, m->b->v.atom)));
+        }
+    } else {
+        cg_expr(c, n->a);
+    }
+    c->chain_sites = saved;
+    c->chain_base = saved_base;
+    int32_t base = c->fn->depth - 1;
+    hbuf ends = {0};
+    uint32_t j = jump(c, OP_JMP);
+    cb_push(c, &ends, &j, 4);
+    uint32_t* s = (uint32_t*) sites.p;
+    for (uint32_t i = 0; i + 1 < sites.len / 4; i += 2) {
+        c->fn->depth = base + (int32_t) s[i + 1];
+        land(c, s[i]);
+        for (uint32_t k = 0; k < s[i + 1]; k++) op(c, OP_POP);
+        op(c, del ? OP_TRUE : OP_UNDEF);
+        j = jump(c, OP_JMP);
+        cb_push(c, &ends, &j, 4);
+    }
+    c->fn->depth = base + 1;
+    patch_list(c, &ends, pc(c));
+    cb_free(&sites);
+    cb_free(&ends);
+}
+
+// ---- tagged templates ----
+
+// the template object of a site: frozen cooked strings with a frozen raw array, made once
+static jsv template_object(comp* c, js_node* tpl) {
+    js_vm* vm = c->vm;
+    jsv arr = js_array_new(vm, 0), raw = js_array_new(vm, 0);
+    if (arr == JSV_UNDEF || raw == JSV_UNDEF) return JSV_UNDEF;
+    for (js_node* q = tpl->a; q; q = q->next) {
+        if (!js_array_push(vm, CJ_OBJ(arr), q->v.tpl.cooked ? lit_string(c, q->v.tpl.cooked) : JSV_UNDEF) ||
+            !js_array_push(vm, CJ_OBJ(raw), lit_string(c, q->v.tpl.raw)))
+            return JSV_UNDEF;
+    }
+    if (!js_define_value(vm, CJ_OBJ(arr), js_intern_ascii(vm, "raw"), raw, 0) || js_set_integrity(vm, CJ_OBJ(raw), true) < 0 ||
+        js_set_integrity(vm, CJ_OBJ(arr), true) < 0)
+        return JSV_UNDEF;
+    return arr;
+}
+
+static void cg_tagged(comp* c, js_node* n) {
+    js_node* tag = n->a;
+    if (tag->type == JN_MEMBER && special_member(tag)) {
+        cg_special_ref(c, tag);
+        op(c, special_get(tag, true));
+        op(c, OP_SWAP);
+    } else if (tag->type == JN_MEMBER) {
+        cg_expr(c, tag->a);
+        emit_get_prop(c, tag, true);
+        op(c, OP_SWAP);
+    } else {
+        cg_callee(c, tag, false);
+    }
+    jsv t = template_object(c, n->b);
+    if (t == JSV_UNDEF) {
+        fail(c, n, "out of memory");
+        return;
+    }
+    op_const(c, t);
+    uint32_t argc = 1;
+    for (js_node* e = n->b->b; e; e = e->next, argc++) cg_expr(c, e);
+    cg_call_op(c, OP_CALL, argc);
+}
+
 static void cg_expr(comp* c, js_node* n) {
     if (c->failed || !n) {
         if (!n) op(c, OP_UNDEF);
@@ -2036,6 +2205,10 @@ static void cg_expr(comp* c, js_node* n) {
                 else op(c, OP_FALSE);
                 return;
             }
+            if (a->type == JN_CHAIN && a->a->type == JN_MEMBER && !special_member(a->a)) {
+                cg_chain(c, a, true);  // delete a?.b: true when it short-circuits
+                return;
+            }
             if (a->type == JN_MEMBER && !(a->flags & JF_OPTIONAL)) {
                 cg_expr(c, a->a);
                 if (a->flags & JF_COMPUTED) {
@@ -2069,19 +2242,40 @@ static void cg_expr(comp* c, js_node* n) {
             op(c, OP_NEW_TARGET);
             return;
         }
-        fail(c, n, "unsupported: import.meta");
+        if (module_hops(c) == 0xFFFF) {
+            fail(c, n, "import.meta outside a module");
+            return;
+        }
+        op(c, OP_IMPORT_META);
+        emit_u16(c, module_hops(c));
         return;
-    case JN_TAGGED: fail(c, n, "unsupported: tagged template"); return;
-    case JN_CHAIN: fail(c, n, "unsupported: optional chaining"); return;
+    case JN_TAGGED: cg_tagged(c, n); return;
+    case JN_CHAIN: cg_chain(c, n, false); return;
     case JN_SUPER: fail(c, n, "unsupported: super"); return;
     case JN_CLASS: cg_class(c, n, 0); return;
-    case JN_BIGINT: fail(c, n, "unsupported: BigInt"); return;
+    case JN_BIGINT: {
+        jsv b = js_big_literal(c->vm, c->src + n->v.raw.s, n->v.raw.e - n->v.raw.s);
+        if (b == JSV_UNDEF) {
+            fail(c, n, "invalid BigInt literal");
+            return;
+        }
+        op_const(c, b);
+        return;
+    }
     case JN_YIELD: cg_yield(c, n); return;
     case JN_AWAIT:
         cg_expr(c, n->a);
         cg_await(c);
         return;
-    case JN_IMPORT_CALL: fail(c, n, "unsupported: import()"); return;
+    case JN_IMPORT_CALL:
+        cg_expr(c, n->a);
+        if (n->b) {
+            cg_expr(c, n->b);  // the options (import attributes): evaluated, not used yet
+            op(c, OP_POP);
+        }
+        op(c, OP_IMPORT_CALL);
+        emit_u16(c, module_hops(c));
+        return;
     default: fail(c, n, "unsupported expression"); return;
     }
     // left spines: collect, compile the bottom, apply the levels upward
@@ -2157,10 +2351,7 @@ static void cg_chain_level(comp* c, js_node* n, js_node* parent) {
         return;
     }
     case JN_MEMBER:
-        if (n->flags & JF_OPTIONAL) {
-            fail(c, n, "unsupported: optional chaining");
-            return;
-        }
+        if ((n->flags & JF_OPTIONAL) && !special_member(n)) chain_check(c, 0);  // the object
         if (special_member(n)) {
             // the base was not compiled below: this level is the whole member
             bool call = parent && parent->type == JN_CALL && parent->a == n;
@@ -2174,10 +2365,6 @@ static void cg_chain_level(comp* c, js_node* n, js_node* parent) {
         if (parent && parent->type == JN_CALL && parent->a == n) op(c, OP_SWAP);  // o f -> f o
         return;
     case JN_CALL: {
-        if (n->flags & JF_OPTIONAL) {
-            fail(c, n, "unsupported: optional chaining");
-            return;
-        }
         js_node* callee = n->a;
         if (callee->type == JN_SUPER) {
             cg_super_call(c, n);
@@ -2192,9 +2379,10 @@ static void cg_chain_level(comp* c, js_node* n, js_node* parent) {
         } else if (!method) {
             op(c, OP_UNDEF);  // a computed callee value: this is undefined
         }
+        if (n->flags & JF_OPTIONAL) chain_check(c, 1);  // the function (this is above it)
         uint32_t argc;
         bool spread = cg_args(c, n->b, &argc);
-        bool direct_eval = callee->type == JN_IDENT && atom_is(callee->v.atom, "eval");
+        bool direct_eval = callee->type == JN_IDENT && atom_is(callee->v.atom, "eval") && !(n->flags & JF_OPTIONAL);
         if (spread) {
             op(c, OP_CALL_SPREAD);
             emit_u8(c, direct_eval);
@@ -2693,12 +2881,12 @@ static js_code* cg_function_code(comp* c, cfunc* f) {
             cg_super_call(c, 0);
             op(c, OP_POP);
         } else {
-            cg_stmts(c, body);
+            cg_stmts_using(c, body);
         }
         emit_get(c, c->atom_this);
         op(c, OP_RET);
     } else {
-        cg_stmts(c, body);
+        cg_stmts_using(c, body);
         op(c, OP_RET_UNDEF);
     }
     return finish_code(c, f, fn);
@@ -2900,7 +3088,25 @@ static void cg_loop_body(comp* c, js_node* body, cctl* loop) {
 }
 
 // Labels directly around a loop: `L: while ...` - continue L targets the loop.
+static void cg_stmts_using(comp* c, js_node* list);
+static void cg_disposing(comp* c, uint32_t d, bool aw, js_node* body, bool single);
+
 static void cg_var_decl(comp* c, js_node* n) {
+    bool use = n->op == JV_USING || n->op == JV_AWAIT_USING;
+    if (use && !c->using_local) {
+        fail(c, n, "unsupported: using here");
+        return;
+    }
+    if (use) {
+        for (js_node* d = n->a; d; d = d->next) {
+            cg_value_named(c, d->b, d->a->v.atom);
+            emit_u8(c, OP_USING_ADD);
+            emit_u32(c, c->using_local - 1);
+            emit_u8(c, n->op == JV_AWAIT_USING);
+            emit_set(c, d->a->v.atom, true, false);
+        }
+        return;
+    }
     for (js_node* d = n->a; d; d = d->next) {
         if (d->a->type != JN_IDENT) {
             cg_expr(c, d->b);
@@ -2997,9 +3203,20 @@ static void cg_for_in(comp* c, js_node* n, cctl* loop) {
         push_env(c, s, JS_ENV_DECL);
         push_ctl(c, &body_env, CT_ENV);
     }
+    bool use = t->type == JN_VAR && (t->op == JV_USING || t->op == JV_AWAIT_USING);
+    uint32_t ud = 0;
+    if (use) {
+        // for (using x of ...): each iteration's value is disposed at its end
+        ud = c->fn->nlocals++;
+        op_u32(c, OP_USING_INIT, ud);
+        emit_u8(c, OP_USING_ADD);
+        emit_u32(c, ud);
+        emit_u8(c, t->op == JV_AWAIT_USING);
+    }
     if (t->type == JN_VAR) cg_bind(c, t->a->a, t->op == JV_VAR ? BM_VAR : BM_LET);
     else cg_bind(c, t, BM_ASSIGN);
-    cg_loop_body(c, n->d, loop);
+    if (use) cg_disposing(c, ud, t->op == JV_AWAIT_USING, n->d, true);
+    else cg_loop_body(c, n->d, loop);
     if (s->has_env) {
         op(c, OP_POP_ENV);
         pop_ctl(c, &body_env);
@@ -3048,6 +3265,17 @@ static void cg_for_in(comp* c, js_node* n, cctl* loop) {
 }
 
 static void cg_loop(comp* c, js_node* n, js_atom** labels, uint32_t nlabels) {
+    if (n->type == JN_FOR && n->a && n->a->type == JN_VAR && (n->a->op == JV_USING || n->a->op == JV_AWAIT_USING) &&
+        c->for_using != n) {
+        // for (using x = ...;;): its resources are disposed when the loop ends
+        js_node* saved = c->for_using;
+        c->for_using = n;
+        uint32_t d = c->fn->nlocals++;
+        op_u32(c, OP_USING_INIT, d);
+        cg_disposing(c, d, n->a->op == JV_AWAIT_USING, n, true);
+        c->for_using = saved;
+        return;
+    }
     cctl loop;
     push_ctl(c, &loop, CT_LOOP);
     (void) labels;
@@ -3385,7 +3613,7 @@ static void cg_stmt(comp* c, js_node* n) {
         cscope* s = (cscope*) map_get(c, n);
         cctl envctl;
         enter_scope(c, s, &envctl, n->a);
-        cg_stmts(c, n->a);
+        cg_stmts_using(c, n->a);
         leave_scope(c, s, &envctl);
         return;
     }
@@ -3417,15 +3645,104 @@ static void cg_stmt(comp* c, js_node* n) {
         cg_class(c, n, 0);
         emit_set(c, n->a->v.atom, true, false);
         return;
-    case JN_IMPORT: case JN_EXPORT_NAMED: case JN_EXPORT_DEFAULT: case JN_EXPORT_ALL:
-        fail(c, n, "unsupported: modules");
+    case JN_IMPORT: case JN_EXPORT_ALL: return;  // linking did them
+    case JN_EXPORT_NAMED:
+        if (n->a) cg_stmt(c, n->a);
         return;
+    case JN_EXPORT_DEFAULT: {
+        js_node* a = n->a;
+        if (a->type == JN_FUNCTION && (a->flags & JF_DECL)) return;  // hoisted
+        if (a->type == JN_CLASS && (a->flags & JF_DECL) && a->a) {
+            cg_stmt(c, a);
+            return;
+        }
+        // export default <expression> / anonymous class: the *default* binding, named "default"
+        cv_undef(c);
+        cg_value_named(c, a, c->atom_default_name);
+        emit_set(c, c->atom_default, true, false);
+        return;
+    }
     default: fail(c, n, "unsupported statement"); return;
     }
 }
 
 static void cg_stmts(comp* c, js_node* n) {
     for (; n && !c->failed; n = n->next) cg_stmt(c, n);
+}
+
+// a statement list declaring using / await using directly (*aw: an await using among them)
+static bool has_using(js_node* list, bool* aw) {
+    bool any = false;
+    *aw = false;
+    for (js_node* n = list; n; n = n->next) {
+        if (n->type != JN_VAR || (n->op != JV_USING && n->op != JV_AWAIT_USING)) continue;
+        any = true;
+        if (n->op == JV_AWAIT_USING) *aw = true;
+    }
+    return any;
+}
+
+// Statements (a list, or one) whose resources (list local d) are disposed
+// however they end: an implicit try / finally whose finally runs
+// DisposeResources - an await per async resource - and replaces the
+// completion with its error, if any (errors after the first suppressing).
+static void cg_disposing(comp* c, uint32_t d, bool aw, js_node* body, bool single) {
+    cctl ft;
+    uint32_t fin_handler = jump(c, OP_TRY);
+    push_ctl(c, &ft, CT_FINALLY_TRY);
+    uint32_t saved = c->using_local;
+    c->using_local = d + 1;
+    if (single) cg_stmt(c, body);
+    else cg_stmts(c, body);
+    c->using_local = saved;
+    c->fn->ctl = ft.prev;
+    op(c, OP_TRY_END);
+    op(c, OP_UNDEF);
+    op_u32(c, OP_INT, 0);
+    uint32_t to_body = jump(c, OP_JMP);
+    adj(c, -2);
+    land(c, fin_handler);
+    adj(c, 1);  // exception
+    op_u32(c, OP_INT, 1);
+    land(c, to_body);
+    patch_list(c, &ft.fin_jumps, pc(c));
+    cb_free(&ft.fin_jumps);
+    cb_free(&ft.breaks);
+    cb_free(&ft.conts);
+    cctl fb;
+    push_ctl(c, &fb, CT_FINALLY_BODY);
+    uint32_t err = c->fn->nlocals++;
+    op_u32(c, OP_DISPOSE_BEGIN, err);
+    uint32_t top = pc(c);
+    emit_u8(c, OP_DISPOSE_STEP);
+    emit_u32(c, d);
+    emit_u32(c, err);
+    uint32_t done = pc(c);
+    emit_u32(c, 0);
+    if (aw) {
+        adj(c, 1);
+        op(c, OP_AWAIT);
+        adj(c, 2);
+        op_u32(c, OP_DISPOSE_AWAITED, err);
+        adj(c, -2);
+        op_u32(c, OP_JMP, top);
+    }
+    patch(c, done, pc(c));
+    op_u32(c, OP_DISPOSE_FINISH, err);
+    pop_ctl(c, &fb);
+    op(c, OP_END_FINALLY);
+}
+
+// cg_stmts with the list's own resources disposed at its end
+static void cg_stmts_using(comp* c, js_node* list) {
+    bool aw;
+    if (!has_using(list, &aw)) {
+        cg_stmts(c, list);
+        return;
+    }
+    uint32_t d = c->fn->nlocals++;
+    op_u32(c, OP_USING_INIT, d);
+    cg_disposing(c, d, aw, list, false);
 }
 
 // ================= entry =================
@@ -3561,4 +3878,219 @@ js_code* js_compile(js_vm* vm, const js_program* prog, const uint8_t* src, uint3
         return 0;
     }
     return code;
+}
+
+// ================= modules =================
+
+static jsv name_value(comp* c, js_node* n) {  // an import / export name: ident or string
+    if (n->type == JN_IDENT) return ratom(c, n->v.atom);
+    return js_intern(c->vm, lit_string(c, n->v.str));
+}
+
+static jsv request_index(comp* c, jsv reqs, js_node* src) {
+    jsv spec = js_intern(c->vm, lit_string(c, src->v.str));
+    js_object* r = (js_object*) jsv_ptr(reqs);
+    for (uint32_t i = 0; i < r->elen; i++)
+        if (r->elems[i] == spec) return jsv_from_num(i);
+    js_array_push(c->vm, r, spec);
+    return jsv_from_num(r->elen - 1);
+}
+
+static void push3(comp* c, jsv arr, jsv a, jsv b, jsv d) {
+    js_object* o = (js_object*) jsv_ptr(arr);
+    js_array_push(c->vm, o, a);
+    js_array_push(c->vm, o, b);
+    if (d != JSV_HOLE) js_array_push(c->vm, o, d);
+}
+
+// the names a binding target binds, each a local export (name, environment slot)
+static void export_targets(comp* c, cscope* s, js_node* t, jsv locals) {
+    if (!t) return;
+    switch (t->type) {
+    case JN_IDENT: {
+        cbind* b = find_in(s, t->v.atom);
+        if (b) push3(c, locals, ratom(c, t->v.atom), jsv_from_num(b->slot), JSV_HOLE);
+        break;
+    }
+    case JN_ASSIGN_PATTERN: case JN_REST: export_targets(c, s, t->a, locals); break;
+    case JN_ARRAY_PATTERN:
+        for (js_node* e = t->a; e; e = e->next) export_targets(c, s, e, locals);
+        break;
+    case JN_OBJECT_PATTERN:
+        for (js_node* e = t->a; e; e = e->next) export_targets(c, s, e->type == JN_PROPERTY ? e->b : e, locals);
+        break;
+    default: break;
+    }
+}
+
+// The module record's static part: [requests, imports, local exports,
+// indirect exports, star exports, has top-level await]. imports are
+// (request, name | null for a namespace, import slot | environment slot),
+// local exports (name, environment slot), indirect exports (name,
+// request, import name | null for export * as name), star exports requests.
+static jsv module_desc(comp* c, cscope* s, js_node* list) {
+    js_vm* vm = c->vm;
+    jsv d = js_array_new(vm, 0), reqs = js_array_new(vm, 0), imps = js_array_new(vm, 0), locals = js_array_new(vm, 0),
+        indirect = js_array_new(vm, 0), stars = js_array_new(vm, 0);
+    if (d == JSV_UNDEF || reqs == JSV_UNDEF || imps == JSV_UNDEF || locals == JSV_UNDEF || indirect == JSV_UNDEF ||
+        stars == JSV_UNDEF)
+        return JSV_UNDEF;
+    // requests in source order, imports
+    for (js_node* n = list; n; n = n->next) {
+        if (n->type == JN_IMPORT) {
+            jsv req = request_index(c, reqs, n->b);
+            for (js_node* sp = n->a; sp; sp = sp->next) {
+                cbind* b = find_in(s, sp->b->v.atom);
+                jsv name = sp->op == JI_NAMESPACE ? JSV_NULL
+                         : sp->op == JI_DEFAULT ? js_intern_ascii(vm, "default") : name_value(c, sp->a);
+                push3(c, imps, req, name, jsv_from_num(b ? b->slot : 0));
+            }
+        } else if ((n->type == JN_EXPORT_NAMED && n->c) || n->type == JN_EXPORT_ALL) {
+            request_index(c, reqs, n->c);
+        }
+    }
+    for (js_node* n = list; n; n = n->next) {
+        if (n->type == JN_EXPORT_ALL) {
+            jsv req = request_index(c, reqs, n->c);
+            if (n->a) push3(c, indirect, name_value(c, n->a), req, JSV_NULL);
+            else js_array_push(vm, (js_object*) jsv_ptr(stars), req);
+        } else if (n->type == JN_EXPORT_NAMED && n->a) {
+            js_node* dcl = n->a;
+            if (dcl->type == JN_VAR) {
+                for (js_node* x = dcl->a; x; x = x->next) export_targets(c, s, x->a, locals);
+            } else if (dcl->a) {
+                export_targets(c, s, dcl->a, locals);  // function / class
+            }
+        } else if (n->type == JN_EXPORT_NAMED) {
+            jsv req = n->c ? request_index(c, reqs, n->c) : JSV_UNDEF;
+            for (js_node* sp = n->b; sp; sp = sp->next) {
+                jsv ename = name_value(c, sp->b);
+                if (n->c) {
+                    push3(c, indirect, ename, req, name_value(c, sp->a));
+                    continue;
+                }
+                cbind* b = find_in(s, sp->a->v.atom);
+                if (b && b->kind == BK_IMPORT) {
+                    // re-exporting a named import: an indirect export of what it imports
+                    js_object* im = (js_object*) jsv_ptr(imps);
+                    for (uint32_t i = 0; i + 2 < im->elen; i += 3)
+                        if (im->elems[i + 1] != JSV_NULL && jsv_num(im->elems[i + 2]) == b->slot) {
+                            push3(c, indirect, ename, im->elems[i], im->elems[i + 1]);
+                            break;
+                        }
+                } else if (b) {
+                    push3(c, locals, ename, jsv_from_num(b->slot), JSV_HOLE);
+                }
+            }
+        } else if (n->type == JN_EXPORT_DEFAULT) {
+            js_node* a = n->a;
+            js_atom* local = (a->type == JN_FUNCTION || a->type == JN_CLASS) && (a->flags & JF_DECL) && a->a ? a->a->v.atom
+                                                                                                             : c->atom_default;
+            cbind* b = find_in(s, local);
+            if (b) push3(c, locals, js_intern_ascii(vm, "default"), jsv_from_num(b->slot), JSV_HOLE);
+        }
+    }
+    js_object* o = (js_object*) jsv_ptr(d);
+    js_array_push(vm, o, reqs);
+    js_array_push(vm, o, imps);
+    js_array_push(vm, o, locals);
+    js_array_push(vm, o, indirect);
+    js_array_push(vm, o, stars);
+    js_array_push(vm, o, jsv_bool(c->tla));
+    return d;
+}
+
+// A module: init code (runs at link time in the module's environment:
+// function declarations, TDZ marks) and body code (its evaluation; an
+// async function when it has a top-level await).
+js_code* js_compile_module(js_vm* vm, const js_program* prog, const uint8_t* src, uint32_t len, jsv source,
+                           js_code** body_out, jsv* desc_out, const char** err) {
+    comp cc = {0};
+    comp* c = &cc;
+    c->vm = vm;
+    c->src = src;
+    c->len = len;
+    c->source = source;
+    c->mem.min_chunk = 16384;
+    c->module = true;
+    c->atom_this = fake_atom(c, "this", 0);
+    c->atom_ctor = fake_atom(c, "%ctor", 0);
+    c->atom_default = fake_atom(c, "*default*", 0);
+    c->atom_default_name = fake_atom(c, "default", 0);
+    index_utf16(c);
+    vm->no_gc++;
+    cfunc* init = (cfunc*) arena_alloc(&c->mem, sizeof(cfunc));
+    cfunc* body = (cfunc*) arena_alloc(&c->mem, sizeof(cfunc));
+    js_code* ic = 0;
+    js_code* bc = 0;
+    jsv desc = JSV_UNDEF;
+    cscope* s = 0;
+    js_node* list = prog->root->a;
+    if (init && body) {
+        init->strict = body->strict = true;
+        c->fn = init;
+        s = new_scope(c, CS_MODULE, 0);
+    }
+    if (s) {
+        s->fn = init;
+        init->scope = body->scope = s;
+        c->scope = s;
+        uint32_t nimp = 0;
+        for (js_node* n = list; n; n = n->next) {
+            if (n->type != JN_IMPORT) continue;
+            for (js_node* sp = n->a; sp; sp = sp->next) {
+                cbind* b = declare(c, s, sp->b->v.atom, sp->op == JI_NAMESPACE ? BK_CONST : BK_IMPORT);
+                if (!b) break;
+                if (sp->op == JI_NAMESPACE) b->ns_import = true;
+                else b->slot = nimp++;
+            }
+        }
+        hoist_vars(c, s, list);
+        declare_lexicals(c, s, list, true);
+        for (js_node* n = list; n; n = n->next)
+            if (n->type == JN_EXPORT_DEFAULT && exported_decl(n) == n) declare(c, s, c->atom_default, BK_LET);
+        an_list(c, list, true);
+    }
+    if (s && !c->failed) {
+        alloc_scope(c, s);
+        // init
+        c->fn = init;
+        c->scope = s;
+        uint32_t names = scope_names(c, s);
+        for (cbind* b = s->binds; b; b = b->next) {
+            if (is_lexical(b->kind) && !b->ns_import) {
+                op_u32(c, OP_CONST, add_const(c, JSV_UNINIT));
+                emit_set(c, b->name, true, false);
+            }
+        }
+        hoist_functions(c, s, list, true);
+        op(c, OP_RET_UNDEF);
+        ic = finish_code(c, init, 0);
+        if (ic) {
+            ic->fenv_size = s->env_size;
+            ic->fenv_names = (js_scope_names*) jsv_ptr(ic->consts[names]);
+        }
+        // body
+        c->fn = body;
+        c->scope = s;
+        if (c->tla) op(c, OP_ASYNC_START);
+        cg_stmts_using(c, list);
+        op(c, OP_RET_UNDEF);
+        bc = finish_code(c, body, 0);
+        desc = module_desc(c, s, list);
+        if (desc == JSV_UNDEF && !c->failed) fail(c, 0, "out of memory");
+    }
+    js_atom** t = HBUF_PTRS(&c->touched, js_atom*);
+    for (uint32_t i = 0; i < HBUF_PTR_LEN(&c->touched); i++) t[i]->label = 0;
+    cb_free(&c->touched);
+    cb_free(&c->ratoms);
+    arena_free(&c->mem);
+    vm->no_gc--;
+    if (c->failed || !ic || !bc) {
+        *err = c->err ? c->err : "out of memory";
+        return 0;
+    }
+    *body_out = bc;
+    *desc_out = desc;
+    return ic;
 }

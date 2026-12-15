@@ -66,6 +66,7 @@ enum js_op {
     OP_JT_KEEP,      // u32
     OP_JNN_KEEP,     // u32: jumps keeping v when v is not null/undefined
     OP_JNULLISH,     // u32: v -> v (jumps keeping v when nullish)
+    OP_JNULLISH_AT,  // u8 k, u32: jumps when the value k below the top is nullish (the stack kept)
     OP_CALL,         // u16 argc: f this args... -> r
     OP_CALL_EVAL,    // u16 argc: f this args... -> r (direct eval if f is %eval%)
     OP_NEW,          // u16 argc: f args... -> r
@@ -142,6 +143,17 @@ enum js_op {
     OP_YIELD_RAW,    // inner result -> (yield*: next() returns it as it is)
     OP_GEN_RESUME,   // u32 return path: received mode -> received (throws for mode 1, jumps for 2)
     OP_DELEGATE,     // u32 it, nx, done, ret: received mode -> inner result | value (jumps when done)
+    // explicit resource management: the list in a local, DisposeResources at a finally
+    OP_USING_INIT,   // u32 local: a new resource list there
+    OP_USING_ADD,    // u32 local, u8 hint (0 using, 1 await using): v -> v
+    OP_DISPOSE_BEGIN,// u32 err: value kind -> value kind (err: the thrown value, or the hole)
+    OP_DISPOSE_STEP, // u32 list, u32 err, u32 done: -> an awaitable | (jumps when done)
+    OP_DISPOSE_AWAITED, // u32 err: value mode -> (a rejection combined into err)
+    OP_DISPOSE_FINISH,  // u32 err: value kind -> value' kind' (an error replaces the completion)
+    // modules
+    OP_GET_IMPORT,   // u16 hops (to the module's environment), u32 import slot, u32 name -> v
+    OP_IMPORT_META,  // u16 hops -> import.meta
+    OP_IMPORT_CALL,  // u16 hops (0xFFFF: a script): specifier -> promise
     OP_ASYNC_START,  // an async function's first instruction: its promise
     OP_AWAIT,        // v -> (suspends, the caller gets the promise; resumed with: value mode)
     // for await

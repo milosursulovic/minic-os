@@ -23,6 +23,7 @@
 // run_test262.py drives batch and runbatch over test262.
 
 #include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -61,6 +62,11 @@ static unsigned char* read_file(const char* path, long* len) {
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     *len = ftell(f);
+    struct stat st;
+    if (*len < 0 || fstat(fileno(f), &st) < 0 || !S_ISREG(st.st_mode)) {  // a directory, say
+        fclose(f);
+        return NULL;
+    }
     fseek(f, 0, SEEK_SET);
     unsigned char* b = malloc(*len ? *len : 1);
     if (fread(b, 1, *len, f) != (size_t) *len) {
@@ -345,13 +351,59 @@ static void describe_exc(js_vm* vm, jsv exc, char* out, uint32_t cap) {
         if (*p == '\n' || *p == '\r') *p = ' ';
 }
 
+// ---- module loading: file paths, resolved against the referrer's directory ----
+
+static int host_resolve(js_vm* vm, void* ctx, jsv referrer, jsv spec, jsv* url) {
+    (void) ctx;
+    static char ref[4096], sp[4096], path[8192];
+    ref[jsv_is_str(referrer) ? js_str_to_utf8(referrer, ref, sizeof ref - 1) : 0] = 0;
+    sp[js_str_to_utf8(spec, sp, sizeof sp - 1)] = 0;
+    if (sp[0] == '/') {
+        snprintf(path, sizeof path, "%s", sp);
+    } else {
+        char* slash = strrchr(ref, '/');
+        int dl = slash ? (int) (slash - ref) : 0;
+        snprintf(path, sizeof path, "%.*s/%s", dl, ref, sp);
+    }
+    // normalize "." and ".." segments
+    char* seg[512];
+    int n = 0;
+    for (char* t = strtok(path, "/"); t && n < 512; t = strtok(NULL, "/")) {
+        if (!strcmp(t, ".")) continue;
+        if (!strcmp(t, "..")) {
+            if (n) n--;
+            continue;
+        }
+        seg[n++] = t;
+    }
+    static char out[8192];
+    size_t len = 0;
+    for (int i = 0; i < n && len + 2 < sizeof out; i++) len += (size_t) snprintf(out + len, sizeof out - len, "/%s", seg[i]);
+    *url = js_str_from_utf8(vm, out, (uint32_t) len);
+    return *url == JSV_UNDEF ? -1 : 0;
+}
+
+static int host_fetch(js_vm* vm, void* ctx, jsv url, jsv* source) {
+    (void) ctx;
+    static char path[8192];
+    path[js_str_to_utf8(url, path, sizeof path - 1)] = 0;
+    long len;
+    unsigned char* f = read_file(path, &len);
+    if (!f) return js_throw_error_v(vm, JS_ERR_TYPE, "Cannot load module ", url);
+    *source = js_str_from_utf8(vm, (const char*) f, (uint32_t) len);
+    free(f);
+    return *source == JSV_UNDEF ? -1 : 0;
+}
+
 // Runs the files concatenated as one script in a fresh realm with $262.
 // Prints "ok" or "exc <ctor>|<message>" (also for early errors).
-static int run_files(char** files, int nfiles, bool strict, uint64_t steps, bool quiet, bool async, char* line, uint32_t cap) {
+// module: the last file is a module (the others a script run first).
+static int run_files(char** files, int nfiles, bool strict, uint64_t steps, bool quiet, bool async, bool module, char* line,
+                     uint32_t cap) {
     g_async = 0;
     uint64_t total = 0;
     unsigned char* src = NULL;
-    for (int i = 0; i < nfiles; i++) {
+    for (int i = 0; i < nfiles - (module ? 1 : 0); i++) {
         long len;
         unsigned char* f = read_file(files[i], &len);
         if (!f) {
@@ -375,6 +427,10 @@ static int run_files(char** files, int nfiles, bool strict, uint64_t steps, bool
     vm->print = quiet ? print_none : print_out;
     vm->now = wall_ms;
     vm->step_limit = steps;
+    vm->module_resolve = host_resolve;
+    vm->module_fetch = host_fetch;
+    static char abs[8192];
+    if (nfiles && realpath(files[nfiles - 1], abs)) vm->script_url = js_str_from_utf8(vm, abs, (uint32_t) strlen(abs));
     js_object* host = js_obj_new(vm, vm->proto[JS_PROTO_OBJECT], JS_CLASS_OBJECT, sizeof(js_object));
     jsv hv = JSV_MK(JSV_TAG_OBJ, (uintptr_t) host);
     bool ok = host && js_lib_host_init(vm, host) &&
@@ -385,6 +441,21 @@ static int run_files(char** files, int nfiles, bool strict, uint64_t steps, bool
     } else {
         js_result r = js_eval_script(vm, src ? src : (const uint8_t*) "", (uint32_t) total, strict);
         if (r.ok && js_run_jobs(vm) < 0) r.ok = false;  // the microtasks after the script
+        if (r.ok && module) {
+            jsv p;
+            if (js_module_run(vm, JSV_UNDEF, vm->script_url, &p) < 0) {
+                r.ok = false;
+                r.value = vm->exc;
+            } else if (js_run_jobs(vm) < 0) {
+                r.ok = false;
+            } else {
+                js_promise* pr = (js_promise*) jsv_ptr(p);
+                if (pr->state == JS_PROMISE_REJECTED) {
+                    r.ok = false;
+                    r.value = pr->result;
+                }
+            }
+        }
         if (r.ok && async && g_async != 1) {
             snprintf(line, cap, "exc async|%s", g_async == 2 ? g_async_msg : "$DONE never called");
         } else if (r.ok) {
@@ -415,8 +486,10 @@ static int run_batch(uint64_t steps) {
         char* t;
         while (n < 64 && (t = strtok_r(NULL, " \n", &save))) files[n++] = t;
         char line[1024];
-        // modes: s / S sloppy / strict, a / A the same for an async test
-        run_files(files, n, mode[0] == 'S' || mode[0] == 'A', steps, true, mode[0] == 'a' || mode[0] == 'A', line, sizeof line);
+        // modes: s / S sloppy / strict, a / A the same for an async test, m / M a module test (sync / async)
+        char m = mode[0];
+        run_files(files, n, m == 'S' || m == 'A', steps, true, m == 'a' || m == 'A' || m == 'M', m == 'm' || m == 'M', line,
+                  sizeof line);
         printf("%s\n", line);
         fflush(stdout);
     }
@@ -428,10 +501,11 @@ int main(int argc, char** argv) {
     if (argc >= 2 && !strcmp(argv[1], "runbatch")) return run_batch(argc >= 3 ? strtoull(argv[2], 0, 10) : 100000000);
     if (argc >= 3 && !strcmp(argv[1], "run")) {
         int i = 2;
-        bool strict = false;
+        bool strict = false, module = false;
         if (!strcmp(argv[i], "-s")) strict = true, i++;
+        if (i < argc && !strcmp(argv[i], "-m")) module = true, i++;  // the last file is a module
         char line[1024];
-        int rc = run_files(argv + i, argc - i, strict, 0, false, false, line, sizeof line);
+        int rc = run_files(argv + i, argc - i, strict, 0, false, false, module, line, sizeof line);
         printf("%s\n", line);
         return rc ? rc : strcmp(line, "ok") ? 1 : 0;
     }

@@ -8,6 +8,8 @@
 
 #define DENSE_SLACK 64
 
+#define OBJ_CLS(v) (((js_object*) jsv_ptr(v))->h.cls)
+
 static inline jsv mk_obj(js_object* o) {
     return JSV_MK(JSV_TAG_OBJ, (uintptr_t) o);
 }
@@ -187,12 +189,17 @@ static bool is_mapped(js_object* o, uint32_t i) {
 
 int js_get_own(js_vm* vm, js_object* o, jsv key, js_desc* d) {
     uint32_t idx;
+    if (o->h.cls == JS_CLASS_PROXY) return js_proxy_get_own(vm, o, key, d);
+    if (o->h.cls == JS_CLASS_NAMESPACE) {
+        int r = js_ns_get_own(vm, o, key, d);
+        if (r != 2) return r;
+    }
     d->has = JS_D_VALUE | JS_D_WRITABLE | JS_D_ENUMERABLE | JS_D_CONFIGURABLE;
     d->get = d->set = JSV_UNDEF;
     double ti;
     if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
         if (!js_ta_valid(o, ti)) return 0;
-        d->value = js_ta_get(o, (uint64_t) ti);
+        d->value = js_ta_get(vm, o, (uint64_t) ti);
         d->attrs = JS_P_DEFAULT;
         return 1;
     }
@@ -348,6 +355,11 @@ static int ordinary_define(js_vm* vm, js_object* o, jsv key, const js_desc* d, b
 
 int js_define(js_vm* vm, js_object* o, jsv key, const js_desc* d, bool throw) {
     uint32_t idx;
+    if (o->h.cls == JS_CLASS_PROXY) return js_proxy_define(vm, o, key, d, throw);
+    if (o->h.cls == JS_CLASS_NAMESPACE) {
+        int r = js_ns_define(vm, o, key, d, throw);
+        if (r != 2) return r;
+    }
     double ti;
     if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
         if (!js_ta_valid(o, ti)) return reject(vm, throw, "invalid typed array index");
@@ -493,6 +505,8 @@ int js_get(js_vm* vm, jsv objv, jsv key, jsv receiver, jsv* out) {
             o = vm->proto[JS_PROTO_BOOLEAN];
         } else if (jsv_is_sym(objv)) {
             o = vm->proto[JS_PROTO_SYMBOL];
+        } else if (jsv_is_big(objv)) {
+            o = vm->proto[JS_PROTO_BIGINT];
         } else {
             jsv ks;
             if (js_to_string(vm, key, &ks) < 0) return -1;
@@ -504,8 +518,13 @@ int js_get(js_vm* vm, jsv objv, jsv key, jsv receiver, jsv* out) {
     for (uint32_t depth = 0; o; depth++) {
         uint32_t idx;
         double ti;
+        if (o->h.cls == JS_CLASS_PROXY) return js_proxy_get(vm, o, key, receiver, out);
+        if (o->h.cls == JS_CLASS_NAMESPACE) {
+            int r = js_ns_get(vm, o, key, out);
+            if (r != 2) return r;
+        }
         if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
-            *out = js_ta_valid(o, ti) ? js_ta_get(o, (uint64_t) ti) : JSV_UNDEF;
+            *out = js_ta_valid(o, ti) ? js_ta_get(vm, o, (uint64_t) ti) : JSV_UNDEF;
             return 0;
         }
         // fast paths
@@ -575,6 +594,8 @@ int js_set(js_vm* vm, jsv objv, jsv key, jsv v, jsv receiver, bool strict) {
         o = (js_object*) jsv_ptr(w);
     }
     double ti;
+    if (o->h.cls == JS_CLASS_PROXY) return js_proxy_set(vm, o, key, v, receiver, strict);
+    if (o->h.cls == JS_CLASS_NAMESPACE) return reject(vm, strict, "Cannot assign to a module namespace property");
     if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
         if (jsv_is_obj(receiver) && jsv_ptr(receiver) == (void*) o) return js_ta_set(vm, o, ti, v) < 0 ? -1 : 1;
         if (!js_ta_valid(o, ti)) return 1;
@@ -598,6 +619,8 @@ int js_set(js_vm* vm, jsv objv, jsv key, jsv v, jsv receiver, bool strict) {
     js_desc own;
     bool found = false;
     for (js_object* c = o; c; c = c->proto) {
+        if (c != o && c->h.cls == JS_CLASS_PROXY) return js_proxy_set(vm, c, key, v, receiver, strict);  // parent.[[Set]]
+        if (c != o && c->h.cls == JS_CLASS_NAMESPACE) return reject(vm, strict, "Cannot assign to a module namespace property");
         if (c != o && c->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
             // a typed array up the chain: its [[Set]] with another receiver
             if (!js_ta_valid(c, ti)) return 1;
@@ -640,6 +663,11 @@ int js_set(js_vm* vm, jsv objv, jsv key, jsv v, jsv receiver, bool strict) {
 int js_has(js_vm* vm, js_object* o, jsv key) {
     for (; o; o = o->proto) {
         double ti;
+        if (o->h.cls == JS_CLASS_PROXY) return js_proxy_has(vm, o, key);
+        if (o->h.cls == JS_CLASS_NAMESPACE) {
+            int r = js_ns_has(vm, o, key);
+            if (r != 2) return r;
+        }
         if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) return js_ta_valid(o, ti);
         js_desc d;
         int r = js_get_own(vm, o, key, &d);
@@ -652,6 +680,11 @@ int js_delete(js_vm* vm, js_object* o, jsv key, bool strict) {
     uint32_t idx;
     js_desc d;
     double ti;
+    if (o->h.cls == JS_CLASS_PROXY) return js_proxy_delete(vm, o, key, strict);
+    if (o->h.cls == JS_CLASS_NAMESPACE) {
+        int r = js_ns_delete(vm, o, key, strict);
+        if (r != 2) return r;
+    }
     if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti))
         return js_ta_valid(o, ti) ? reject(vm, strict, "typed array elements cannot be deleted") : 1;
     int r = js_get_own(vm, o, key, &d);
@@ -670,8 +703,47 @@ int js_delete(js_vm* vm, js_object* o, jsv key, bool strict) {
     return 1;
 }
 
+int js_is_extensible(js_vm* vm, js_object* o) {
+    if (o->h.cls == JS_CLASS_PROXY) return js_proxy_is_extensible(vm, o);
+    return (o->h.aux & JS_O_EXTENSIBLE) != 0;
+}
+
+int js_get_proto(js_vm* vm, js_object* o, js_object** out) {
+    if (o->h.cls == JS_CLASS_PROXY) return js_proxy_get_proto(vm, o, out);
+    if (o->h.cls == JS_CLASS_NAMESPACE) {
+        *out = 0;
+        return 0;
+    }
+    *out = o->proto;
+    return 0;
+}
+
+// OrdinarySetPrototypeOf
+int js_set_proto(js_vm* vm, js_object* o, js_object* p) {
+    if (o->h.cls == JS_CLASS_PROXY) return js_proxy_set_proto(vm, o, p);
+    if (o->h.cls == JS_CLASS_NAMESPACE) return p == 0;  // SetImmutablePrototype
+    if (o->proto == p) return 1;
+    if (!(o->h.aux & JS_O_EXTENSIBLE)) return 0;
+    for (js_object* q = p; q; q = q->proto) {
+        if (q == o) return 0;
+        if (q->h.cls == JS_CLASS_PROXY) break;  // its [[GetPrototypeOf]] isn't ordinary: the loop ends
+    }
+    o->proto = p;
+    return 1;
+}
+
+int js_is_array(js_vm* vm, jsv v) {
+    while (jsv_is_obj(v) && OBJ_CLS(v) == JS_CLASS_PROXY) {
+        js_proxy* p = (js_proxy*) jsv_ptr(v);
+        if (p->handler == JSV_NULL) return js_throw_error(vm, JS_ERR_TYPE, "Cannot perform 'IsArray' on a revoked proxy");
+        v = p->target;
+    }
+    return jsv_is_obj(v) && OBJ_CLS(v) == JS_CLASS_ARRAY;
+}
+
 int js_prevent_extensions(js_vm* vm, js_object* o) {
     (void) vm;
+    if (o->h.cls == JS_CLASS_PROXY) return js_proxy_prevent_extensions(vm, o);
     if (o->h.cls == JS_CLASS_TYPED_ARRAY && !js_ta_fixed(o)) return 0;  // a length that may still change
     o->h.aux &= ~(uint32_t) JS_O_EXTENSIBLE;
     return 1;
@@ -694,6 +766,47 @@ static void sort_u32(uint32_t* a, uint32_t n, uint32_t* tmp) {
 }
 
 int js_own_keys(js_vm* vm, js_object* o, jsv* out, uint32_t which) {
+    if (o->h.cls == JS_CLASS_NAMESPACE && (which & JS_KEYS_STRINGS)) {
+        // the export names (enumerable ones checked through [[GetOwnProperty]]: TDZ throws), then symbols
+        jsv names = js_array_new(vm, 0), arr = js_array_new(vm, 0), syms;
+        if (names == JSV_UNDEF || arr == JSV_UNDEF) return js_throw_error(vm, JS_ERR_RANGE, "out of memory");
+        if (js_ns_own_keys(vm, o, names) < 0) return -1;
+        js_object* na = (js_object*) jsv_ptr(names);
+        for (uint32_t i = 0; i < na->elen; i++) {
+            if (which & JS_KEYS_ENUM_ONLY) {
+                js_desc d;
+                if (js_get_own(vm, o, na->elems[i], &d) < 0) return -1;
+            }
+            js_array_push(vm, (js_object*) jsv_ptr(arr), na->elems[i]);
+        }
+        if (which & JS_KEYS_SYMBOLS) {
+            if (js_own_keys(vm, o, &syms, which & ~(uint32_t) JS_KEYS_STRINGS) < 0) return -1;
+            js_object* sa = (js_object*) jsv_ptr(syms);
+            for (uint32_t i = 0; i < sa->elen; i++) js_array_push(vm, (js_object*) jsv_ptr(arr), sa->elems[i]);
+        }
+        *out = arr;
+        return 0;
+    }
+    if (o->h.cls == JS_CLASS_PROXY) {
+        // the trap's keys, filtered (enumerable ones through [[GetOwnProperty]])
+        jsv all;
+        if (js_proxy_own_keys(vm, o, &all) < 0) return -1;
+        jsv arr = js_array_new(vm, 0);
+        if (arr == JSV_UNDEF) return js_throw_error(vm, JS_ERR_RANGE, "out of memory");
+        for (uint32_t i = 0; i < ((js_object*) jsv_ptr(all))->elen; i++) {
+            jsv k = ((js_object*) jsv_ptr(all))->elems[i];
+            if (!(which & (jsv_is_sym(k) ? JS_KEYS_SYMBOLS : JS_KEYS_STRINGS))) continue;
+            if (which & JS_KEYS_ENUM_ONLY) {
+                js_desc d;
+                int r = js_get_own(vm, o, k, &d);
+                if (r < 0) return -1;
+                if (!r || !(d.attrs & JS_P_ENUMERABLE)) continue;
+            }
+            js_array_push(vm, (js_object*) jsv_ptr(arr), k);
+        }
+        *out = arr;
+        return 0;
+    }
     jsv arr = js_array_new(vm, 0);
     if (arr == JSV_UNDEF) return js_throw_error(vm, JS_ERR_RANGE, "out of memory");
     js_object* a = (js_object*) jsv_ptr(arr);

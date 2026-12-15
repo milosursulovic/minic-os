@@ -79,6 +79,7 @@ enum {
     JS_CELL_CODE,
     JS_CELL_ENV,
     JS_CELL_SCOPE,  // a compiled scope's names (for dynamic lookup)
+    JS_CELL_BIGINT,
 };
 
 typedef struct js_vm js_vm;
@@ -129,6 +130,13 @@ enum {
     JS_CLASS_ARRAY_BUFFER,
     JS_CLASS_TYPED_ARRAY,   // integer-indexed exotic: elements live in its buffer
     JS_CLASS_DATA_VIEW,     // js_typed_array layout (kind unused)
+    JS_CLASS_BIGINT,        // js_wrapper
+    JS_CLASS_ITER_HELPER,   // js_iter_helper
+    JS_CLASS_ITER_WRAP,     // js_iter_helper: Iterator.from's wrapper
+    JS_CLASS_PROXY,         // js_proxy: every internal method goes to js_proxy.c
+    JS_CLASS_MODULE,        // js_module (a module record; never seen by scripts)
+    JS_CLASS_NAMESPACE,     // js_namespace: a module namespace exotic object
+    JS_CLASS_DISPOSABLE,    // js_for_in layout: keys = the resource list, pos = disposed, pad = async
 };
 
 // Property attributes.
@@ -341,6 +349,101 @@ int js_async_gen_request(js_vm* vm, jsv gen, int mode, jsv v, jsv* out);  // nex
 int js_async_gen_return_settled(js_vm* vm, jsv gen, bool reject, jsv v);  // a completed one's awaited return value
 jsv js_iter_result(js_vm* vm, jsv v, bool done);                     // CreateIterResultObject (undefined: out of memory)
 
+// ---- explicit resource management (js_lib_dispose.c) ----
+// A resource list: an array [needsAwait, hasAwaited, (value, method, kind)...]; kind 0 a sync
+// disposal, 1 async, 2 async from a sync method.
+jsv js_dispose_list(js_vm* vm);                                    // a new one (undefined: out of memory)
+int js_dispose_add(js_vm* vm, jsv list, jsv v, int hint);          // AddDisposableResource: hint 0 using, 1 await using
+void js_dispose_combine(js_vm* vm, jsv* err, jsv e);               // err: JSV_HOLE or the error so far
+// one step of DisposeResources: 1 an awaitable pushed to *aw, 0 done (errors combined into *err)
+int js_dispose_step(js_vm* vm, jsv list, jsv* err, jsv* aw);
+jsv js_suppressed_error(js_vm* vm, jsv error, jsv suppressed);
+
+// ---- modules (js_module.c) ----
+typedef struct {
+    js_object o;
+    jsv url;
+    js_code* init;           // runs at link time in env: function declarations, TDZ marks
+    js_code* body;           // the evaluation (an async function with top-level await)
+    jsv desc;                // the static part (js_compile_module)
+    js_env* env;
+    jsv requested;           // the requested modules, in desc's order
+    jsv imports;             // per import slot: (module, environment slot) - slot -1: a namespace value, -2: JSON
+    jsv ns, meta, error, cap, async_parents, cycle_root, json;
+    uint32_t status, dfs_index, dfs_anc, pending;
+    double async_order;      // [[AsyncEvaluationOrder]], 0 when not async
+    bool has_tla, has_error, synthetic;
+} js_module;
+typedef struct {
+    js_object o;
+    jsv module, names;       // names: the export names, sorted
+} js_namespace;
+js_env* js_env_new(js_vm* vm, uint32_t kind, uint32_t size, js_scope_names* names, js_env* parent);
+int js_run_module_code(js_vm* vm, js_code* code, js_env* env, jsv* out);
+int js_module_run(js_vm* vm, jsv referrer, jsv spec, jsv* out);   // load, link, evaluate: *out its promise
+int js_import_call(js_vm* vm, js_env* env, uint32_t hops, jsv spec, jsv* out);
+int js_import_meta(js_vm* vm, js_env* env, uint32_t hops, jsv* out);
+int js_get_import(js_vm* vm, js_env* env, uint32_t hops, uint32_t idx, jsv name, jsv* out);
+// namespace objects (2: a symbol key, the ordinary method applies)
+int js_ns_has(js_vm* vm, js_object* o, jsv key);
+int js_ns_get(js_vm* vm, js_object* o, jsv key, jsv* out);
+int js_ns_delete(js_vm* vm, js_object* o, jsv key, bool strict);
+int js_ns_own_keys(js_vm* vm, js_object* o, jsv arr);
+
+// ---- Proxy (js_proxy.c) ----
+typedef struct {
+    js_object o;
+    jsv target, handler;     // both null once revoked
+} js_proxy;
+int js_proxy_get_proto(js_vm* vm, js_object* o, js_object** out);
+int js_proxy_set_proto(js_vm* vm, js_object* o, js_object* p);
+int js_proxy_is_extensible(js_vm* vm, js_object* o);
+int js_proxy_prevent_extensions(js_vm* vm, js_object* o);
+int js_proxy_has(js_vm* vm, js_object* o, jsv key);
+int js_proxy_get(js_vm* vm, js_object* o, jsv key, jsv receiver, jsv* out);
+int js_proxy_set(js_vm* vm, js_object* o, jsv key, jsv v, jsv receiver, bool strict);
+int js_proxy_delete(js_vm* vm, js_object* o, jsv key, bool strict);
+int js_proxy_own_keys(js_vm* vm, js_object* o, jsv* out);
+int js_proxy_call(js_vm* vm, js_object* o, jsv this_val, uint32_t argc, const jsv* argv, jsv* out);
+int js_proxy_construct(js_vm* vm, js_object* o, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
+
+// ---- iterator helpers (js_lib_iter.c) ----
+typedef struct {
+    js_object o;
+    jsv iter, next;          // the underlying iterator record
+    jsv fn;                  // mapper / predicate (Iterator.concat: its (iterable, method) list)
+    jsv inner, inner_next;   // flatMap / concat: the current inner iterator
+    double counter, limit;
+    uint8_t kind, state;
+} js_iter_helper;
+
+// ---- BigInt (js_bigint.c) ----
+typedef struct {
+    js_cell h;
+    uint32_t n;          // limbs
+    uint32_t neg;
+    uint32_t d[];        // magnitude, least significant limb first, no leading zero limbs
+} js_bigint;
+enum { JS_BIG_ADD, JS_BIG_SUB, JS_BIG_MUL, JS_BIG_DIV, JS_BIG_MOD, JS_BIG_EXP, JS_BIG_SHL, JS_BIG_SAR, JS_BIG_SHR,
+       JS_BIG_AND, JS_BIG_OR, JS_BIG_XOR, JS_BIG_NEG, JS_BIG_NOT, JS_BIG_INC, JS_BIG_DEC };
+jsv js_big_from_u64(js_vm* vm, uint64_t v, bool neg);   // undefined: an exception is pending
+jsv js_big_from_i64(js_vm* vm, int64_t v);
+jsv js_big_from_double(js_vm* vm, double d);          // d integral
+jsv js_big_literal(js_vm* vm, const uint8_t* s, uint32_t len);
+int js_big_from_string(js_vm* vm, jsv str, jsv* out); // StringToBigInt: 1, 0 not one, -1 exception
+jsv js_big_to_string(js_vm* vm, jsv x, int radix);
+double js_big_to_double(jsv x);
+uint64_t js_big_to_u64(jsv x);                        // two's complement low 64 bits
+bool js_big_is_zero(jsv x);
+bool js_big_eq(jsv a, jsv b);
+int js_big_cmp(jsv a, jsv b);
+int js_big_cmp_num(js_vm* vm, jsv a, double d);       // 2 for NaN
+uint32_t js_big_hash(jsv x);
+int js_big_binop(js_vm* vm, int op, jsv a, jsv b, jsv* out);
+int js_big_unop(js_vm* vm, int op, jsv a, jsv* out);
+int js_big_as_n(js_vm* vm, uint64_t bits, jsv x, bool is_signed, jsv* out);
+int js_to_bigint(js_vm* vm, jsv v, jsv* out);         // ToBigInt
+
 // ---- Map / Set / WeakMap / WeakSet (js_lib_map.c) ----
 typedef struct {
     js_object o;
@@ -357,7 +460,7 @@ typedef struct {
 
 // ---- ArrayBuffer, typed arrays, DataView (js_lib_typed.c) ----
 enum { JS_TA_INT8, JS_TA_UINT8, JS_TA_UINT8C, JS_TA_INT16, JS_TA_UINT16, JS_TA_INT32, JS_TA_UINT32,
-       JS_TA_FLOAT16, JS_TA_FLOAT32, JS_TA_FLOAT64, JS_TA_COUNT };
+       JS_TA_FLOAT16, JS_TA_FLOAT32, JS_TA_FLOAT64, JS_TA_BIGINT64, JS_TA_BIGUINT64, JS_TA_COUNT };
 typedef struct {
     js_object o;
     uint8_t* data;          // buffer (max_len bytes for a resizable one)
@@ -375,7 +478,7 @@ typedef struct {
 // integer-indexed exotic objects: hooks for js_obj.c
 bool js_ta_numeric_key(js_vm* vm, jsv key, double* idx);   // CanonicalNumericIndexString
 bool js_ta_valid(js_object* ta, double idx);                // IsValidIntegerIndex
-jsv js_ta_get(js_object* ta, uint64_t i);
+jsv js_ta_get(js_vm* vm, js_object* ta, uint64_t i);     // undefined only when out of memory
 int js_ta_set(js_vm* vm, js_object* ta, double idx, jsv v);  // TypedArraySetElement
 uint64_t js_ta_length(js_object* ta);                       // 0 when out of bounds
 bool js_ta_fixed(js_object* ta);                            // IsTypedArrayFixedLength
@@ -393,6 +496,7 @@ typedef struct {
 jsv js_promise_new(js_vm* vm);                                  // a pending %Promise%, or undefined (out of memory)
 int js_promise_settle(js_vm* vm, jsv p, bool reject, jsv v);    // resolve (thenables followed) or reject
 int js_promise_await(js_vm* vm, jsv v, jsv gen);                // PromiseResolve + then resuming gen
+int js_promise_react(js_vm* vm, jsv v, jsv on_ok, jsv on_err);  // PromiseResolve(%Promise%, v) + PerformPromiseThen
 int js_run_jobs(js_vm* vm);                                     // drains the job queue; -1: an uncatchable stop
 int js_async_from_sync(js_vm* vm, jsv iter, jsv next, jsv* out_iter, jsv* out_next);  // CreateAsyncFromSyncIterator
 
@@ -436,8 +540,8 @@ struct js_vm {
     // realm
     js_object* global;
     js_env* global_env;     // let/const/class of scripts
-    js_object* proto[48];   // JS_PROTO_*
-    js_object* ctor[48];
+    js_object* proto[64];   // JS_PROTO_*
+    js_object* ctor[64];
     jsv sym[16];            // well-known symbols
     jsv atom_cache[256];    // common atoms (JS_ATOM_*)
     jsv eval_fn;
@@ -449,6 +553,13 @@ struct js_vm {
     // wall clock in ms since the epoch (UTC); NULL reads as 0
     double (*now)(void* ctx);
     void* now_ctx;
+    // modules: the host resolves a specifier against its referrer's URL and fetches a URL's text
+    int (*module_resolve)(js_vm* vm, void* ctx, jsv referrer, jsv specifier, jsv* url);
+    int (*module_fetch)(js_vm* vm, void* ctx, jsv url, jsv* source);
+    void* module_ctx;
+    jsv modules;            // the registry: URL -> module record
+    jsv script_url;         // the referrer of import() in scripts
+    double async_order;     // the last [[AsyncEvaluationOrder]]
     jsv jobs;               // the job queue: (kind, a, b, c, d) records from job_head on
     uint32_t job_head;
     uint64_t steps;         // instructions executed
@@ -472,13 +583,17 @@ enum {
     JS_PROTO_ASYNC_FROM_SYNC,     // %AsyncFromSyncIteratorPrototype%
     JS_PROTO_MAP, JS_PROTO_SET, JS_PROTO_WEAKMAP, JS_PROTO_WEAKSET, JS_PROTO_MAP_ITERATOR, JS_PROTO_SET_ITERATOR,
     JS_PROTO_ARRAY_BUFFER, JS_PROTO_DATA_VIEW, JS_PROTO_TYPED_ARRAY,  // %TypedArray.prototype%
+    JS_PROTO_BIGINT,
+    JS_PROTO_ITER_HELPER, JS_PROTO_ITER_WRAP,
+    JS_PROTO_SUPPRESSED_ERROR, JS_PROTO_DISPOSABLE_STACK, JS_PROTO_ASYNC_DISPOSABLE_STACK,
     JS_PROTO_TA_FIRST,      // Int8Array.prototype .. (JS_TA_COUNT of them)
     JS_PROTO_COUNT
 };
 enum { JS_ERR_ERROR, JS_ERR_EVAL, JS_ERR_RANGE, JS_ERR_REFERENCE, JS_ERR_SYNTAX, JS_ERR_TYPE, JS_ERR_URI };
 enum { JS_SYM_ITERATOR, JS_SYM_HAS_INSTANCE, JS_SYM_TO_PRIMITIVE, JS_SYM_TO_STRING_TAG,
        JS_SYM_UNSCOPABLES, JS_SYM_SPECIES, JS_SYM_IS_CONCAT_SPREADABLE, JS_SYM_ASYNC_ITERATOR,
-       JS_SYM_MATCH, JS_SYM_MATCH_ALL, JS_SYM_REPLACE, JS_SYM_SEARCH, JS_SYM_SPLIT, JS_SYM_COUNT };
+       JS_SYM_MATCH, JS_SYM_MATCH_ALL, JS_SYM_REPLACE, JS_SYM_SEARCH, JS_SYM_SPLIT, JS_SYM_DISPOSE,
+       JS_SYM_ASYNC_DISPOSE, JS_SYM_COUNT };
 
 // ---- js_mem.c ----
 bool js_mem_init(js_vm* vm);
@@ -552,7 +667,17 @@ int js_own_keys(js_vm* vm, js_object* o, jsv* out_array, uint32_t which);  // ar
 #define JS_KEYS_ENUM_ONLY 4
 int js_set_length(js_vm* vm, js_object* a, jsv len, bool strict);
 bool js_array_push(js_vm* vm, js_object* a, jsv v);   // dense append, no checks
-int js_prevent_extensions(js_vm* vm, js_object* o);
+int js_prevent_extensions(js_vm* vm, js_object* o);     // 1 / 0 / -1
+int js_is_extensible(js_vm* vm, js_object* o);         // 1 / 0 / -1
+int js_get_proto(js_vm* vm, js_object* o, js_object** out);  // [[GetPrototypeOf]]: 0 / -1
+int js_set_proto(js_vm* vm, js_object* o, js_object* p);     // [[SetPrototypeOf]]: 1 / 0 / -1
+int js_is_array(js_vm* vm, jsv v);                     // IsArray (through proxies): 1 / 0 / -1
+int js_to_desc(js_vm* vm, jsv o, js_desc* d);          // ToPropertyDescriptor
+int js_ns_get_own(js_vm* vm, js_object* o, jsv key, js_desc* d);
+int js_ns_define(js_vm* vm, js_object* o, jsv key, const js_desc* d, bool throw);
+int js_proxy_get_own(js_vm* vm, js_object* o, jsv key, js_desc* d);
+int js_proxy_define(js_vm* vm, js_object* o, jsv key, const js_desc* d, bool throw);
+int js_from_desc_partial(js_vm* vm, const js_desc* d, jsv* out);  // FromPropertyDescriptor (only its fields)
 jsv js_get_simple(js_vm* vm, jsv obj, jsv key);       // no exceptions expected: returns undefined on any
 
 // ---- js_vm.c / conversions ----
@@ -585,6 +710,7 @@ int js_call(js_vm* vm, jsv f, jsv this_val, uint32_t argc, const jsv* argv, jsv*
 int js_construct(js_vm* vm, jsv f, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
 int js_instance_of(js_vm* vm, jsv v, jsv target);        // 1/0/-1
 int js_ordinary_has_instance(js_vm* vm, jsv c, jsv v);
+int js_set_integrity(js_vm* vm, js_object* o, bool frozen);   // SetIntegrityLevel (sealed / frozen)
 // iteration (GetIterator / IteratorStep / IteratorClose)
 int js_get_iterator(js_vm* vm, jsv v, jsv* iter, jsv* next);
 int js_iter_step(js_vm* vm, jsv iter, jsv next, jsv* value, bool* done);
@@ -631,6 +757,8 @@ typedef struct {
     bool in_method;
     bool in_derived_ctor;
 } js_compile_opts;
+js_code* js_compile_module(js_vm* vm, const js_program* prog, const uint8_t* src, uint32_t len, jsv source,
+                           js_code** body_out, jsv* desc_out, const char** err);
 js_code* js_compile(js_vm* vm, const js_program* prog, const uint8_t* src, uint32_t len, jsv source,
                     const js_compile_opts* opts, const char** err);
 

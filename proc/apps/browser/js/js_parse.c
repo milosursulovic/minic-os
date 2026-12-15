@@ -1851,12 +1851,13 @@ static bool is_using(js_parser* p, bool in_for) {
     if (t.type != JT_NAME || t.nl_before) return false;
     if (tok_is_kw(&t, JK_IN) || tok_is_kw(&t, JK_INSTANCEOF)) return false;
     if (in_for && tok_is_kw(&t, JK_OF)) {
-        // `for (using of x)`: an identifier; `for (using of of x)` / `= ...`: a declaration
+        // `for (using of ...)` is the identifier using ([lookahead != using of]), unless
+        // `for (using of = ...;;)` declares of
         lexsave s;
         save(p, &s);
         next(p);
         next(p);
-        bool decl = is_kw(p, JK_OF) || at(p, JT_ASSIGN);
+        bool decl = at(p, JT_ASSIGN);
         restore(p, &s);
         return decl;
     }

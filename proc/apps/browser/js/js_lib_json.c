@@ -454,7 +454,7 @@ static int serialize(js_vm* vm, jctx* x, jsv holder, jsv key, uint32_t depth, bo
         case JS_CLASS_STRING:
             if (js_to_string(vm, v, &v) < 0) return -1;
             break;
-        case JS_CLASS_BOOLEAN: v = ((js_wrapper*) OBJ(v))->value; break;
+        case JS_CLASS_BOOLEAN: case JS_CLASS_BIGINT: v = ((js_wrapper*) OBJ(v))->value; break;
         }
     }
     if (v == JSV_NULL) {

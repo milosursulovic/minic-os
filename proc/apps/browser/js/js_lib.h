@@ -27,7 +27,11 @@ enum {
     NF_PROMISE = 1300, // js_lib_promise.c: Promise, AggregateError, await's reactions
     NF_MAP = 1400,     // js_lib_map.c: Map, Set, WeakMap, WeakSet
     NF_TYPED = 1500,   // js_lib_typed.c: ArrayBuffer, typed arrays, DataView
-    NF_END = 1700,
+    NF_ITER = 1700,    // js_lib_iter.c: Iterator, the iterator helpers
+    NF_PROXY = 1800,   // js_proxy.c: Proxy
+    NF_MODULE = 1900,  // js_module.c: the reactions of module evaluation and import()
+    NF_DISPOSE = 2000, // js_lib_dispose.c: SuppressedError, DisposableStack, AsyncDisposableStack
+    NF_END = 2100,
 };
 
 // js_lib.c helpers
@@ -74,6 +78,13 @@ int js_lib_map_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const 
 bool js_lib_typed_init(js_vm* vm);
 bool js_lib_typed_host_init(js_vm* vm, js_object* target);  // $262.detachArrayBuffer
 int js_lib_typed_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
+bool js_lib_iter_init(js_vm* vm);
+int js_lib_iter_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
+bool js_lib_proxy_init(js_vm* vm);
+int js_lib_proxy_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
+int js_lib_module_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
+bool js_lib_dispose_init(js_vm* vm);
+int js_lib_dispose_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
 bool js_lib_date_init(js_vm* vm);
 int js_lib_date_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
 // GetSubstitution: captures an array of strings / undefined (or undefined), named an object or undefined

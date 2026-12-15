@@ -179,6 +179,12 @@ int js_promise_await(js_vm* vm, jsv v, jsv gen) {
     return perform_then(vm, as_promise(p), ok, err, 0);
 }
 
+int js_promise_react(js_vm* vm, jsv v, jsv on_ok, jsv on_err) {
+    jsv p;
+    if (promise_resolve(vm, mk_obj(vm->ctor[JS_PROTO_PROMISE]), v, &p) < 0) return -1;
+    return perform_then(vm, as_promise(p), on_ok, on_err, 0);
+}
+
 // ---- jobs ----
 
 static int run_job(js_vm* vm, int kind, jsv a, jsv b, jsv c, jsv d) {

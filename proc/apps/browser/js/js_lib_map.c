@@ -26,6 +26,7 @@ static js_map* as_map(jsv v, uint32_t cls) {
 // ---- the table ----
 
 static uint32_t hash_key(jsv k) {
+    if (jsv_is_big(k)) return js_big_hash(k);
     if (jsv_is_str(k)) {
         js_string* s = (js_string*) jsv_ptr(k);
         return js_str_hash(s->u, s->len);

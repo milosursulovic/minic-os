@@ -93,6 +93,7 @@ bool js_to_bool(jsv v) {
     }
     if (jsv_is_str(v)) return ((js_string*) jsv_ptr(v))->len != 0;
     if (jsv_is_obj(v) || jsv_is_sym(v)) return true;
+    if (jsv_is_big(v)) return !js_big_is_zero(v);
     return v == JSV_TRUE;
 }
 
@@ -174,9 +175,16 @@ int js_to_number(js_vm* vm, jsv v, double* out) {
 }
 
 int js_to_numeric(js_vm* vm, jsv v, jsv* out) {
-    if (jsv_is_num(v)) {
+    if (jsv_is_num(v) || jsv_is_big(v)) {
         *out = v;
         return 0;
+    }
+    if (jsv_is_obj(v)) {
+        if (js_to_primitive(vm, v, 1, &v) < 0) return -1;
+        if (jsv_is_big(v)) {
+            *out = v;
+            return 0;
+        }
     }
     double d;
     if (js_to_number(vm, v, &d) < 0) return -1;
@@ -193,6 +201,12 @@ int js_to_string(js_vm* vm, jsv v, jsv* out) {
         if (jsv_is_num(v)) {
             jsv s = js_num_to_str(vm, jsv_num(v));
             if (s == JSV_UNDEF) return oom(vm);
+            *out = s;
+            return 0;
+        }
+        if (jsv_is_big(v)) {
+            jsv s = js_big_to_string(vm, v, 10);
+            if (s == JSV_UNDEF) return -1;
             *out = s;
             return 0;
         }
@@ -235,6 +249,7 @@ int js_to_object(js_vm* vm, jsv v, jsv* out) {
     else if (jsv_is_str(v)) r = wrap(vm, JS_PROTO_STRING, JS_CLASS_STRING, v);
     else if (jsv_is_sym(v)) r = wrap(vm, JS_PROTO_SYMBOL, JS_CLASS_SYMBOL, v);
     else if (jsv_is_bool(v)) r = wrap(vm, JS_PROTO_BOOLEAN, JS_CLASS_BOOLEAN, v);
+    else if (jsv_is_big(v)) r = wrap(vm, JS_PROTO_BIGINT, JS_CLASS_BIGINT, v);
     else return js_throw_error(vm, JS_ERR_TYPE, "Cannot convert value to object");
     if (r == JSV_UNDEF) return oom(vm);
     *out = r;
@@ -346,6 +361,7 @@ jsv js_typeof(js_vm* vm, jsv v) {
 bool js_strict_eq(jsv a, jsv b) {
     if (jsv_is_num(a) && jsv_is_num(b)) return jsv_num(a) == jsv_num(b);
     if (jsv_is_str(a) && jsv_is_str(b)) return a == b || js_str_eq(a, b);
+    if (jsv_is_big(a) && jsv_is_big(b)) return js_big_eq(a, b);
     return a == b;
 }
 
@@ -394,6 +410,19 @@ int js_loose_eq(js_vm* vm, jsv a, jsv b) {
             double d;
             js_to_number(vm, a, &d);
             return d == jsv_num(b);
+        }
+        if (ta == 6 && (tb == 3 || tb == 4)) {  // a BigInt and a number or a string
+            if (tb == 3) return js_big_cmp_num(vm, a, jsv_num(b)) == 0;
+            jsv n;
+            int r = js_big_from_string(vm, b, &n);
+            if (r <= 0) return r;
+            return js_big_eq(a, n);
+        }
+        if (tb == 6 && (ta == 3 || ta == 4)) {
+            jsv t = a;
+            a = b;
+            b = t;
+            continue;
         }
         if (ta == 2) {
             a = jsv_from_num(a == JSV_TRUE ? 1 : 0);
@@ -505,9 +534,12 @@ int js_ordinary_has_instance(js_vm* vm, jsv c, jsv v) {
     jsv p;
     if (js_get(vm, c, JS_A(vm, JS_ATOM_PROTOTYPE), c, &p) < 0) return -1;
     if (!jsv_is_obj(p)) return js_throw_error(vm, JS_ERR_TYPE, "Function has non-object prototype in instanceof check");
-    for (js_object* o = OBJ(v)->proto; o; o = o->proto)
+    js_object* o = OBJ(v);
+    for (;;) {
+        if (js_get_proto(vm, o, &o) < 0) return -1;
+        if (!o) return 0;
         if (o == OBJ(p)) return 1;
-    return 0;
+    }
 }
 
 int js_instance_of(js_vm* vm, jsv v, jsv target) {
@@ -526,7 +558,8 @@ int js_instance_of(js_vm* vm, jsv v, jsv target) {
 
 // ================= environments and names =================
 
-static js_env* new_env(js_vm* vm, uint32_t kind, uint32_t size, js_scope_names* names, js_env* parent) {
+#define new_env js_env_new
+js_env* js_env_new(js_vm* vm, uint32_t kind, uint32_t size, js_scope_names* names, js_env* parent) {
     js_env* e = (js_env*) js_cell_alloc(vm, JS_CELL_ENV, sizeof(js_env) + (uint64_t) size * 8);
     if (!e) return 0;
     e->h.cls = (uint16_t) kind;
@@ -860,6 +893,12 @@ static int call_value(js_vm* vm, jsv f, jsv this_val, uint32_t argc, const jsv* 
     js_object* o = OBJ(f);
     if (vm->native_depth >= JS_MAX_NATIVE_DEPTH) return stack_overflow(vm);
     switch (o->h.cls) {
+    case JS_CLASS_PROXY: {
+        vm->native_depth++;
+        int r = construct ? js_proxy_construct(vm, o, argc, argv, new_target, out) : js_proxy_call(vm, o, this_val, argc, argv, out);
+        vm->native_depth--;
+        return r;
+    }
     case JS_CLASS_NATIVE: {
         vm->native_depth++;
         int r = js_native_call(vm, (js_native*) o, this_val, argc, argv, construct ? new_target : JSV_UNDEF, out);
@@ -920,6 +959,12 @@ int js_construct(js_vm* vm, jsv f, uint32_t argc, const jsv* argv, jsv new_targe
         this_val = mk_obj(o);
     }
     return call_value(vm, f, this_val, argc, argv, new_target, true, out);
+}
+
+static int run_code(js_vm* vm, js_code* code, js_env* env, jsv this_val, jsv* out);
+
+int js_run_module_code(js_vm* vm, js_code* code, js_env* env, jsv* out) {
+    return run_code(vm, code, env, JSV_UNDEF, out);
 }
 
 // Runs script or eval code in env with this.
@@ -997,13 +1042,48 @@ static int op_add(js_vm* vm, jsv a, jsv b, jsv* out) {
         *out = r;
         return 0;
     }
-    double x, y;
-    if (js_to_number(vm, a, &x) < 0 || js_to_number(vm, b, &y) < 0) return -1;
-    *out = jsv_from_num(x + y);
+    if (js_to_numeric(vm, a, &a) < 0 || js_to_numeric(vm, b, &b) < 0) return -1;
+    if (jsv_is_big(a) || jsv_is_big(b)) {
+        if (!jsv_is_big(a) || !jsv_is_big(b))
+            return js_throw_error(vm, JS_ERR_TYPE, "Cannot mix BigInt and other types, use explicit conversions");
+        return js_big_binop(vm, JS_BIG_ADD, a, b, out);
+    }
+    *out = jsv_from_num(jsv_num(a) + jsv_num(b));
     return 0;
 }
 
+int js_to_bigint(js_vm* vm, jsv v, jsv* out) {
+    if (js_to_primitive(vm, v, 1, &v) < 0) return -1;
+    if (jsv_is_big(v)) {
+        *out = v;
+        return 0;
+    }
+    if (jsv_is_bool(v)) {
+        *out = js_big_from_u64(vm, v == JSV_TRUE, false);
+        return *out == JSV_UNDEF ? -1 : 0;
+    }
+    if (jsv_is_str(v)) {
+        int r = js_big_from_string(vm, v, out);
+        if (r < 0) return -1;
+        if (!r) return js_throw_error(vm, JS_ERR_SYNTAX, "Cannot convert string to a BigInt");
+        return 0;
+    }
+    return js_throw_error_v(vm, JS_ERR_TYPE, "Cannot convert to a BigInt: ", js_typeof(vm, v));
+}
+
 static int op_arith(js_vm* vm, uint8_t op, jsv a, jsv b, jsv* out) {
+    if (!jsv_is_num(a) || !jsv_is_num(b)) {
+        if (js_to_numeric(vm, a, &a) < 0 || js_to_numeric(vm, b, &b) < 0) return -1;
+        if (jsv_is_big(a) || jsv_is_big(b)) {
+            if (!jsv_is_big(a) || !jsv_is_big(b))
+                return js_throw_error(vm, JS_ERR_TYPE, "Cannot mix BigInt and other types, use explicit conversions");
+            int bo = op == OP_SUB ? JS_BIG_SUB : op == OP_MUL ? JS_BIG_MUL : op == OP_DIV ? JS_BIG_DIV
+                   : op == OP_MOD ? JS_BIG_MOD : op == OP_EXP ? JS_BIG_EXP : op == OP_SHL ? JS_BIG_SHL
+                   : op == OP_SAR ? JS_BIG_SAR : op == OP_SHR ? JS_BIG_SHR : op == OP_BAND ? JS_BIG_AND
+                   : op == OP_BOR ? JS_BIG_OR : JS_BIG_XOR;
+            return js_big_binop(vm, bo, a, b, out);
+        }
+    }
     double x, y;
     if (jsv_is_num(a)) x = jsv_num(a);
     else if (js_to_number(vm, a, &x) < 0) return -1;
@@ -1047,8 +1127,23 @@ static int less_than(js_vm* vm, jsv a, jsv b, bool left_first) {
         if (js_to_primitive(vm, b, 1, &b) < 0 || js_to_primitive(vm, a, 1, &a) < 0) return -1;
     }
     if (jsv_is_str(a) && jsv_is_str(b)) return js_str_cmp(a, b) < 0;
-    double x, y;
-    if (js_to_number(vm, a, &x) < 0 || js_to_number(vm, b, &y) < 0) return -1;
+    if ((jsv_is_big(a) && jsv_is_str(b)) || (jsv_is_str(a) && jsv_is_big(b))) {
+        jsv n;
+        int r = js_big_from_string(vm, jsv_is_str(a) ? a : b, &n);
+        if (r <= 0) return r < 0 ? -1 : 2;
+        return jsv_is_str(a) ? js_big_cmp(n, b) < 0 : js_big_cmp(a, n) < 0;
+    }
+    if (js_to_numeric(vm, a, &a) < 0 || js_to_numeric(vm, b, &b) < 0) return -1;
+    if (jsv_is_big(a) && jsv_is_big(b)) return js_big_cmp(a, b) < 0;
+    if (jsv_is_big(a)) {
+        int c = js_big_cmp_num(vm, a, jsv_num(b));
+        return c == 2 ? 2 : c < 0;
+    }
+    if (jsv_is_big(b)) {
+        int c = js_big_cmp_num(vm, b, jsv_num(a));
+        return c == 2 ? 2 : c > 0;
+    }
+    double x = jsv_num(a), y = jsv_num(b);
     if (x != x || y != y) return 2;
     return x < y;
 }
@@ -1064,7 +1159,8 @@ static int for_in_next(js_vm* vm, js_for_in* it, jsv* key) {
         }
         js_object* ka = OBJ(it->keys);
         if (it->pos >= ka->length) {
-            js_object* p = OBJ(it->obj)->proto;
+            js_object* p;
+            if (js_get_proto(vm, OBJ(it->obj), &p) < 0) return -1;
             it->obj = p ? mk_obj(p) : JSV_UNDEF;
             it->keys = JSV_UNDEF;
             continue;
@@ -1079,7 +1175,7 @@ static int for_in_next(js_vm* vm, js_for_in* it, jsv* key) {
         int r = js_get_own(vm, OBJ(it->obj), k, &d);
         if (r < 0) return -1;
         if (!r) continue;  // deleted meanwhile
-        if (OBJ(it->obj)->proto) {
+        if (OBJ(it->obj)->proto || OBJ(it->obj)->h.cls == JS_CLASS_PROXY) {
             if (it->visited == JSV_UNDEF) {
                 js_object* v = js_obj_new(vm, 0, JS_CLASS_OBJECT, sizeof(js_object));
                 if (!v) return oom(vm);
@@ -1886,6 +1982,15 @@ static int run(js_vm* vm, jsv* out) {
         case OP_NEG: case OP_PLUS: case OP_INC: case OP_DEC: {
             double d;
             jsv v = TOP;
+            if (op != OP_PLUS && !jsv_is_num(v)) {
+                CHECK(js_to_numeric(vm, v, &v));
+                if (jsv_is_big(v)) {
+                    jsv r;
+                    CHECK(js_big_unop(vm, op == OP_NEG ? JS_BIG_NEG : op == OP_INC ? JS_BIG_INC : JS_BIG_DEC, v, &r));
+                    TOP = r;
+                    break;
+                }
+            }
             if (jsv_is_num(v)) d = jsv_num(v);
             else CHECK(js_to_number(vm, v, &d));
             if (op == OP_NEG) d = -d;
@@ -1897,7 +2002,15 @@ static int run(js_vm* vm, jsv* out) {
         case OP_NOT: TOP = jsv_bool(!js_to_bool(TOP)); break;
         case OP_BNOT: {
             int32_t i;
-            CHECK(js_to_int32(vm, TOP, &i));
+            jsv v;
+            CHECK(js_to_numeric(vm, TOP, &v));
+            if (jsv_is_big(v)) {
+                jsv r;
+                CHECK(js_big_unop(vm, JS_BIG_NOT, v, &r));
+                TOP = r;
+                break;
+            }
+            CHECK(js_to_int32(vm, v, &i));
             TOP = jsv_from_num(~i);
             break;
         }
@@ -1929,6 +2042,12 @@ static int run(js_vm* vm, jsv* out) {
             uint32_t t = U32();
             if (!jsv_is_nullish(TOP)) pc = t;
             else SP--;
+            break;
+        }
+        case OP_JNULLISH_AT: {
+            uint8_t kk = bc[pc++];
+            uint32_t t = U32();
+            if (jsv_is_nullish(S[SP - 1 - kk])) pc = t;
             break;
         }
         case OP_JNULLISH: {
@@ -2665,6 +2784,72 @@ static int run(js_vm* vm, jsv* out) {
             *out = v;
             return 0;
         }
+        case OP_USING_INIT: {
+            uint32_t l = U32();
+            L[l] = js_dispose_list(vm);
+            if (L[l] == JSV_UNDEF) {
+                oom(vm);
+                goto except;
+            }
+            break;
+        }
+        case OP_USING_ADD: {
+            uint32_t l = U32();
+            int hint = bc[pc++];
+            CHECK(js_dispose_add(vm, L[l], TOP, hint));
+            break;
+        }
+        case OP_DISPOSE_BEGIN: {
+            uint32_t e = U32();
+            L[e] = jsv_num(TOP) == 1 ? S[SP - 2] : JSV_HOLE;
+            break;
+        }
+        case OP_DISPOSE_STEP: {
+            uint32_t l = U32(), e = U32(), done = U32();
+            jsv aw;
+            int r = js_dispose_step(vm, L[l], &L[e], &aw);
+            CHECK(r);
+            if (r) PUSH(aw);
+            else pc = done;
+            break;
+        }
+        case OP_DISPOSE_AWAITED: {
+            uint32_t e = U32();
+            double m = jsv_num(POP());
+            jsv v = POP();
+            if (m == 1) js_dispose_combine(vm, &L[e], v);
+            break;
+        }
+        case OP_DISPOSE_FINISH: {
+            uint32_t e = U32();
+            if (L[e] != JSV_HOLE) {
+                S[SP - 2] = L[e];
+                S[SP - 1] = jsv_from_num(1);
+            }
+            break;
+        }
+        case OP_GET_IMPORT: {
+            uint32_t hops = U16(), idx = U32();
+            jsv name = consts[U32()], v;
+            CHECK(js_get_import(vm, fr->env, hops, idx, name, &v));
+            PUSH(v);
+            break;
+        }
+        case OP_IMPORT_META: {
+            uint32_t hops = U16();
+            jsv v;
+            CHECK(js_import_meta(vm, fr->env, hops, &v));
+            PUSH(v);
+            break;
+        }
+        case OP_IMPORT_CALL: {
+            uint32_t hops = U16();
+            jsv p;
+            fr->pc = pc;
+            CHECK(js_import_call(vm, fr->env, hops, TOP, &p));
+            TOP = p;
+            break;
+        }
         case OP_ASYNC_START: {  // an async function's frame: its promise and its suspension record
             js_generator* g = (js_generator*) js_obj_new(vm, 0, JS_CLASS_GENERATOR, sizeof(js_generator));
             if (!g) {
@@ -3003,7 +3188,7 @@ static const char g_atom_names[] =
 static const char g_sym_names[] =
     "Symbol.iterator\0Symbol.hasInstance\0Symbol.toPrimitive\0Symbol.toStringTag\0Symbol.unscopables\0"
     "Symbol.species\0Symbol.isConcatSpreadable\0Symbol.asyncIterator\0Symbol.match\0Symbol.matchAll\0"
-    "Symbol.replace\0Symbol.search\0Symbol.split";
+    "Symbol.replace\0Symbol.search\0Symbol.split\0Symbol.dispose\0Symbol.asyncDispose";
 
 bool js_vm_init(js_vm* vm) {
     uint8_t* z = (uint8_t*) vm;

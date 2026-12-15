@@ -65,6 +65,8 @@ js_object* lib_ctor(js_vm* vm, const char* name, uint32_t id, uint32_t length, i
 }
 
 bool lib_is_array(jsv v) {
+    while (jsv_is_obj(v) && OBJ(v)->h.cls == JS_CLASS_PROXY && ((js_proxy*) OBJ(v))->handler != JSV_NULL)
+        v = ((js_proxy*) OBJ(v))->target;
     return jsv_is_obj(v) && OBJ(v)->h.cls == JS_CLASS_ARRAY;
 }
 
@@ -78,7 +80,7 @@ int lib_index_key(js_vm* vm, double i, jsv* key) {
 
 int lib_length(js_vm* vm, jsv o, double* out) {
     jsv v;
-    if (lib_is_array(o)) {
+    if (jsv_is_obj(o) && OBJ(o)->h.cls == JS_CLASS_ARRAY) {
         *out = OBJ(o)->length;
         return 0;
     }
@@ -177,7 +179,7 @@ enum {
 
 // ================= descriptors =================
 
-static int to_desc(js_vm* vm, jsv o, js_desc* d) {
+int js_to_desc(js_vm* vm, jsv o, js_desc* d) {
     if (!jsv_is_obj(o)) return lib_type_error(vm, "Property description must be an object");
     d->has = 0;
     d->attrs = 0;
@@ -210,6 +212,25 @@ static int to_desc(js_vm* vm, jsv o, js_desc* d) {
     }
     if ((d->has & (JS_D_GET | JS_D_SET)) && (d->has & (JS_D_VALUE | JS_D_WRITABLE)))
         return lib_type_error(vm, "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+    return 0;
+}
+
+int js_from_desc_partial(js_vm* vm, const js_desc* d, jsv* out) {
+    jsv o = js_obj_plain(vm);
+    if (o == JSV_UNDEF) return lib_oom(vm);
+    js_object* ob = OBJ(o);
+    bool ok = true;
+    if (d->has & JS_D_VALUE) ok = ok && js_define_value(vm, ob, JS_A(vm, JS_ATOM_VALUE), d->value, JS_P_DEFAULT);
+    if (d->has & JS_D_WRITABLE)
+        ok = ok && js_define_value(vm, ob, JS_A(vm, JS_ATOM_WRITABLE), jsv_bool(d->attrs & JS_P_WRITABLE), JS_P_DEFAULT);
+    if (d->has & JS_D_GET) ok = ok && js_define_value(vm, ob, JS_A(vm, JS_ATOM_GET), d->get, JS_P_DEFAULT);
+    if (d->has & JS_D_SET) ok = ok && js_define_value(vm, ob, JS_A(vm, JS_ATOM_SET), d->set, JS_P_DEFAULT);
+    if (d->has & JS_D_ENUMERABLE)
+        ok = ok && js_define_value(vm, ob, JS_A(vm, JS_ATOM_ENUMERABLE), jsv_bool(d->attrs & JS_P_ENUMERABLE), JS_P_DEFAULT);
+    if (d->has & JS_D_CONFIGURABLE)
+        ok = ok && js_define_value(vm, ob, JS_A(vm, JS_ATOM_CONFIGURABLE), jsv_bool(d->attrs & JS_P_CONFIGURABLE), JS_P_DEFAULT);
+    if (!ok) return lib_oom(vm);
+    *out = o;
     return 0;
 }
 
@@ -248,14 +269,6 @@ static int own_keys_list(js_vm* vm, js_object* o, uint32_t which, jsv* out) {
     return 0;
 }
 
-static int set_proto(js_object* o, js_object* p) {
-    if (o->proto == p) return 1;
-    if (!(o->h.aux & JS_O_EXTENSIBLE)) return 0;
-    for (js_object* q = p; q; q = q->proto)
-        if (q == o) return 0;
-    o->proto = p;
-    return 1;
-}
 
 static int define_props(js_vm* vm, js_object* o, jsv props) {
     jsv po, keys;
@@ -272,21 +285,22 @@ static int define_props(js_vm* vm, js_object* o, jsv props) {
         jsv dv;
         if (js_get(vm, po, ka->elems[i], po, &dv) < 0) return -1;
         js_desc d;
-        if (to_desc(vm, dv, &d) < 0) return -1;
+        if (js_to_desc(vm, dv, &d) < 0) return -1;
         if (!js_array_push(vm, OBJ(descs), ka->elems[i]) || !js_array_push(vm, OBJ(descs), dv)) return lib_oom(vm);
     }
     js_object* da = OBJ(descs);
     for (uint32_t i = 0; i + 1 < da->elen; i += 2) {
         js_desc d;
-        if (to_desc(vm, da->elems[i + 1], &d) < 0) return -1;
+        if (js_to_desc(vm, da->elems[i + 1], &d) < 0) return -1;
         if (js_define(vm, o, da->elems[i], &d, true) < 0) return -1;
     }
     return 0;
 }
 
 // SetIntegrityLevel / TestIntegrityLevel; frozen: also not writable.
-static int set_integrity(js_vm* vm, js_object* o, bool frozen) {
-    if (!js_prevent_extensions(vm, o)) return lib_type_error(vm, "cannot prevent extensions");
+int js_set_integrity(js_vm* vm, js_object* o, bool frozen) {
+    int pe = js_prevent_extensions(vm, o);
+    if (pe <= 0) return pe < 0 ? -1 : lib_type_error(vm, "cannot prevent extensions");
     jsv keys;
     if (js_own_keys(vm, o, &keys, JS_KEYS_STRINGS | JS_KEYS_SYMBOLS) < 0) return -1;
     js_object* ka = OBJ(keys);
@@ -305,7 +319,8 @@ static int set_integrity(js_vm* vm, js_object* o, bool frozen) {
 }
 
 static int test_integrity(js_vm* vm, js_object* o, bool frozen) {
-    if (o->h.aux & JS_O_EXTENSIBLE) return 0;
+    int ext = js_is_extensible(vm, o);
+    if (ext) return ext < 0 ? -1 : 0;
     jsv keys;
     if (js_own_keys(vm, o, &keys, JS_KEYS_STRINGS | JS_KEYS_SYMBOLS) < 0) return -1;
     js_object* ka = OBJ(keys);
@@ -410,15 +425,20 @@ static int create_dynamic_function(js_vm* vm, uint32_t argc, const jsv* argv, js
 static int bind(js_vm* vm, jsv target, uint32_t argc, const jsv* argv, jsv* out) {
     if (!js_is_callable(target)) return lib_type_error(vm, "Bind must be called on a function");
     js_object* t = OBJ(target);
-    js_bound* b = (js_bound*) js_obj_new(vm, t->proto, JS_CLASS_BOUND, sizeof(js_bound));
+    js_object* tp;
+    if (js_get_proto(vm, t, &tp) < 0) return -1;
+    js_bound* b = (js_bound*) js_obj_new(vm, tp, JS_CLASS_BOUND, sizeof(js_bound));
     if (!b) return lib_oom(vm);
     b->target = target;
     b->this_val = argc ? argv[0] : JSV_UNDEF;
-    b->argc = argc > 1 ? argc - 1 : 0;
-    if (b->argc) {
-        b->argv = (jsv*) js_buf_alloc(vm, (uint64_t) b->argc * 8);
-        if (!b->argv) return lib_oom(vm);
-        for (uint32_t i = 0; i < b->argc; i++) b->argv[i] = argv[i + 1];
+    uint32_t n = argc > 1 ? argc - 1 : 0;
+    if (n) {
+        // filled before argc says so: an allocation may collect, and b is traced
+        jsv* a = (jsv*) js_buf_alloc(vm, (uint64_t) n * 8);
+        if (!a) return lib_oom(vm);
+        for (uint32_t i = 0; i < n; i++) a[i] = argv[i + 1];
+        b->argv = a;
+        b->argc = n;
     }
     b->o.h.aux |= JS_O_CALLABLE | (t->h.aux & JS_O_CONSTRUCTOR);
     double len = 0;
@@ -470,6 +490,7 @@ static jsv builtin_tag(js_vm* vm, jsv o) {
         case JS_CLASS_STRING: t = "String"; break;
         case JS_CLASS_DATE: t = "Date"; break;
         case JS_CLASS_REGEXP: t = "RegExp"; break;
+        case JS_CLASS_PROXY: t = lib_is_array(o) ? "Array" : (ob->h.aux & JS_O_CALLABLE) ? "Function" : "Object"; break;
         default:
             if (ob->h.aux & JS_O_CALLABLE) t = "Function";
         }
@@ -574,7 +595,8 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
     case F_OBJ_GET_PROTO: case F_REF_GET_PROTO: {
         if (f->id == F_REF_GET_PROTO && !jsv_is_obj(a0)) return lib_type_error(vm, "Reflect.getPrototypeOf called on non-object");
         if (js_to_object(vm, a0, &tmp) < 0) return -1;
-        js_object* p = OBJ(tmp)->proto;
+        js_object* p;
+        if (js_get_proto(vm, OBJ(tmp), &p) < 0) return -1;
         *out = p ? mk_obj(p) : JSV_NULL;
         return 0;
     }
@@ -586,7 +608,8 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
             *out = a0;
             return 0;
         }
-        int r = set_proto(OBJ(a0), a1 == JSV_NULL ? 0 : OBJ(a1));
+        int r = js_set_proto(vm, OBJ(a0), a1 == JSV_NULL ? 0 : OBJ(a1));
+        if (r < 0) return -1;
         if (reflect) {
             *out = jsv_bool(r);
             return 0;
@@ -607,7 +630,7 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
         if (!jsv_is_obj(a0)) return lib_type_error(vm, "Object.defineProperty called on non-object");
         jsv key;
         js_desc d;
-        if (js_to_key(vm, a1, &key) < 0 || to_desc(vm, ARG(2), &d) < 0) return -1;
+        if (js_to_key(vm, a1, &key) < 0 || js_to_desc(vm, ARG(2), &d) < 0) return -1;
         int r = js_define(vm, OBJ(a0), key, &d, f->id == F_OBJ_DEFINE_PROP);
         if (r < 0) return -1;
         *out = f->id == F_REF_DEFINE ? jsv_bool(r) : a0;
@@ -684,7 +707,7 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
     case F_OBJ_FREEZE: case F_OBJ_SEAL:
         *out = a0;
         if (!jsv_is_obj(a0)) return 0;
-        return set_integrity(vm, OBJ(a0), f->id == F_OBJ_FREEZE);
+        return js_set_integrity(vm, OBJ(a0), f->id == F_OBJ_FREEZE);
     case F_OBJ_IS_FROZEN: case F_OBJ_IS_SEALED: {
         if (!jsv_is_obj(a0)) {
             *out = JSV_TRUE;
@@ -697,11 +720,18 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
     }
     case F_OBJ_PREVENT_EXT:
         *out = a0;
-        if (jsv_is_obj(a0) && !js_prevent_extensions(vm, OBJ(a0))) return lib_type_error(vm, "cannot prevent extensions");
+        if (jsv_is_obj(a0)) {
+            int pe = js_prevent_extensions(vm, OBJ(a0));
+            if (pe <= 0) return pe < 0 ? -1 : lib_type_error(vm, "cannot prevent extensions");
+        }
         return 0;
     case F_REF_PREVENT_EXT:
         if (!jsv_is_obj(a0)) return lib_type_error(vm, "Reflect.preventExtensions called on non-object");
-        *out = jsv_bool(js_prevent_extensions(vm, OBJ(a0)) == 1);
+        {
+            int pe = js_prevent_extensions(vm, OBJ(a0));
+            if (pe < 0) return -1;
+            *out = jsv_bool(pe == 1);
+        }
         return 0;
     case F_OBJ_IS_EXT: case F_REF_IS_EXT:
         if (!jsv_is_obj(a0)) {
@@ -709,7 +739,11 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
             *out = JSV_FALSE;
             return 0;
         }
-        *out = jsv_bool(OBJ(a0)->h.aux & JS_O_EXTENSIBLE);
+        {
+            int ext = js_is_extensible(vm, OBJ(a0));
+            if (ext < 0) return -1;
+            *out = jsv_bool(ext);
+        }
         return 0;
     case F_OBJ_IS: *out = jsv_bool(js_same_value(a0, a1)); return 0;
     case F_OBJ_HAS_OWN: case F_OP_HAS_OWN: {
@@ -749,8 +783,14 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
         }
         if (js_to_object(vm, this_val, &tmp) < 0) return -1;
         *out = JSV_FALSE;
-        for (js_object* p = OBJ(a0)->proto; p; p = p->proto)
-            if (p == OBJ(tmp)) *out = JSV_TRUE;
+        for (js_object* p = OBJ(a0);;) {
+            if (js_get_proto(vm, p, &p) < 0) return -1;
+            if (!p) break;
+            if (p == OBJ(tmp)) {
+                *out = JSV_TRUE;
+                break;
+            }
+        }
         return 0;
     }
     case F_OP_PROP_IS_ENUM: {
@@ -771,14 +811,17 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
     case F_OP_VALUE_OF: return js_to_object(vm, this_val, out);
     case F_OP_PROTO_GET: {
         if (js_to_object(vm, this_val, &tmp) < 0) return -1;
-        js_object* p = OBJ(tmp)->proto;
+        js_object* p;
+        if (js_get_proto(vm, OBJ(tmp), &p) < 0) return -1;
         *out = p ? mk_obj(p) : JSV_NULL;
         return 0;
     }
     case F_OP_PROTO_SET: {
         if (jsv_is_nullish(this_val)) return lib_type_error(vm, "__proto__ setter called on null or undefined");
         if ((!jsv_is_obj(a0) && a0 != JSV_NULL) || !jsv_is_obj(this_val)) return 0;
-        if (!set_proto(OBJ(this_val), a0 == JSV_NULL ? 0 : OBJ(a0))) return lib_type_error(vm, "Cannot set prototype");
+        int sp = js_set_proto(vm, OBJ(this_val), a0 == JSV_NULL ? 0 : OBJ(a0));
+        if (sp < 0) return -1;
+        if (!sp) return lib_type_error(vm, "Cannot set prototype");
         return 0;
     }
     case F_OP_DEFINE_GETTER: case F_OP_DEFINE_SETTER: {
@@ -799,7 +842,7 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
     case F_OP_LOOKUP_GETTER: case F_OP_LOOKUP_SETTER: {
         jsv key;
         if (js_to_object(vm, this_val, &tmp) < 0 || js_to_key(vm, a0, &key) < 0) return -1;
-        for (js_object* o = OBJ(tmp); o; o = o->proto) {
+        for (js_object* o = OBJ(tmp); o;) {
             js_desc d;
             int r = js_get_own(vm, o, key, &d);
             if (r < 0) return -1;
@@ -807,6 +850,7 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
                 if (d.has & JS_D_GET) *out = f->id == F_OP_LOOKUP_GETTER ? d.get : d.set;
                 return 0;
             }
+            if (js_get_proto(vm, o, &o) < 0) return -1;
         }
         return 0;
     }
@@ -1047,7 +1091,11 @@ int js_native_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const j
     if (f->id < NF_PROMISE) return js_lib_date_call(vm, f, this_val, argc, argv, new_target, out);
     if (f->id < NF_MAP) return js_lib_promise_call(vm, f, this_val, argc, argv, new_target, out);
     if (f->id < NF_TYPED) return js_lib_map_call(vm, f, this_val, argc, argv, new_target, out);
-    return js_lib_typed_call(vm, f, this_val, argc, argv, new_target, out);
+    if (f->id < NF_ITER) return js_lib_typed_call(vm, f, this_val, argc, argv, new_target, out);
+    if (f->id < NF_PROXY) return js_lib_iter_call(vm, f, this_val, argc, argv, new_target, out);
+    if (f->id < NF_MODULE) return js_lib_proxy_call(vm, f, this_val, argc, argv, new_target, out);
+    if (f->id < NF_DISPOSE) return js_lib_module_call(vm, f, this_val, argc, argv, new_target, out);
+    return js_lib_dispose_call(vm, f, this_val, argc, argv, new_target, out);
 }
 
 // ================= setup =================
@@ -1194,7 +1242,8 @@ bool js_lib_init(js_vm* vm) {
         FN(sc, "for", F_SYM_FOR, 1);
         FN(sc, "keyFor", F_SYM_KEY_FOR, 1);
         static const char wk[] = "iterator\0hasInstance\0toPrimitive\0toStringTag\0unscopables\0species\0"
-                                 "isConcatSpreadable\0asyncIterator\0match\0matchAll\0replace\0search\0split";
+                                 "isConcatSpreadable\0asyncIterator\0match\0matchAll\0replace\0search\0split\0dispose\0"
+                                 "asyncDispose";
         const char* n = wk;
         for (int i = 0; i < JS_SYM_COUNT; i++) {
             if (!lib_val(vm, sc, n, vm->sym[i], 0)) return false;
@@ -1267,7 +1316,8 @@ bool js_lib_init(js_vm* vm) {
 
     return js_lib_array_init(vm) && js_lib_string_init(vm) && js_lib_number_init(vm) && js_lib_json_init(vm) &&
            js_lib_regexp_init(vm) && js_lib_date_init(vm) && js_lib_promise_init(vm) && js_lib_map_init(vm) &&
-           js_lib_typed_init(vm);
+           js_lib_typed_init(vm) && js_lib_iter_init(vm) && js_lib_proxy_init(vm) &&
+           js_lib_dispose_init(vm);
 }
 
 // Host hooks for the test harness ($262): gc and evalScript.

@@ -9,7 +9,21 @@ enum {
     M_ABS, M_ACOS, M_ACOSH, M_ASIN, M_ASINH, M_ATAN, M_ATANH, M_ATAN2, M_CBRT, M_CEIL, M_CLZ32, M_COS, M_COSH,
     M_EXP, M_EXPM1, M_FLOOR, M_FROUND, M_HYPOT, M_IMUL, M_LOG, M_LOG1P, M_LOG10, M_LOG2, M_MAX, M_MIN, M_POW,
     M_RANDOM, M_ROUND, M_SIGN, M_SIN, M_SINH, M_SQRT, M_TAN, M_TANH, M_TRUNC,
+    B_BIGINT, B_AS_INT_N, B_AS_UINT_N, B_TO_STRING, B_TO_LOCALE_STRING, B_VALUE_OF,
 };
+
+// thisBigIntValue
+static int this_bigint(js_vm* vm, jsv t, jsv* out) {
+    if (jsv_is_big(t)) {
+        *out = t;
+        return 0;
+    }
+    if (jsv_is_obj(t) && OBJ(t)->h.cls == JS_CLASS_BIGINT) {
+        *out = ((js_wrapper*) OBJ(t))->value;
+        return 0;
+    }
+    return lib_type_error(vm, "BigInt.prototype method called on an incompatible receiver");
+}
 
 #define INF (1.0 / 0.0)
 
@@ -245,7 +259,11 @@ int js_lib_number_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, con
     switch (id) {
     case N_NUMBER: {
         double d = 0;
-        if (argc && js_to_number(vm, a0, &d) < 0) return -1;
+        if (argc) {
+            jsv nv;
+            if (js_to_numeric(vm, a0, &nv) < 0) return -1;
+            d = jsv_is_big(nv) ? js_big_to_double(nv) : jsv_num(nv);
+        }
         if (new_target == JSV_UNDEF) {
             *out = jsv_from_num(d);
             return 0;
@@ -275,6 +293,39 @@ int js_lib_number_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, con
         return 0;
     }
     case N_PARSE_FLOAT: return parse_float(vm, a0, out);
+    case B_BIGINT: {
+        if (new_target != JSV_UNDEF) return lib_type_error(vm, "BigInt is not a constructor");
+        jsv p;
+        if (js_to_primitive(vm, a0, 1, &p) < 0) return -1;
+        if (jsv_is_num(p)) {
+            double d = jsv_num(p);
+            if (!is_fin(d) || js_trunc(d) != d) return js_throw_error(vm, JS_ERR_RANGE, "The number cannot be converted to a BigInt because it is not an integer");
+            *out = js_big_from_double(vm, d);
+            return *out == JSV_UNDEF ? -1 : 0;
+        }
+        return js_to_bigint(vm, p, out);
+    }
+    case B_AS_INT_N: case B_AS_UINT_N: {
+        double bits;
+        jsv b;
+        if (js_to_integer(vm, a0, &bits) < 0) return -1;
+        if (bits < 0 || bits > 9007199254740991.0) return js_throw_error(vm, JS_ERR_RANGE, "Invalid bit count");
+        if (js_to_bigint(vm, ARG(1), &b) < 0) return -1;
+        return js_big_as_n(vm, (uint64_t) bits, b, id == B_AS_INT_N, out);
+    }
+    case B_TO_STRING: case B_TO_LOCALE_STRING: case B_VALUE_OF: {
+        jsv x = JSV_UNDEF;
+        if (this_bigint(vm, this_val, &x) < 0) return -1;
+        if (id == B_VALUE_OF) {
+            *out = x;
+            return 0;
+        }
+        double r = 10;
+        if (id == B_TO_STRING && a0 != JSV_UNDEF && js_to_integer(vm, a0, &r) < 0) return -1;
+        if (r < 2 || r > 36) return js_throw_error(vm, JS_ERR_RANGE, "toString() radix must be between 2 and 36");
+        *out = js_big_to_string(vm, x, (int) r);
+        return *out == JSV_UNDEF ? -1 : 0;
+    }
     case N_PARSE_INT: return parse_int(vm, a0, ARG(1), out);
     case N_VALUE_OF: {
         double d;
@@ -467,5 +518,17 @@ bool js_lib_number_init(js_vm* vm) {
         while (*n) n++;
         n++;
     }
-    return true;
+
+    // BigInt
+    js_object* bp = js_obj_new(vm, vm->proto[JS_PROTO_OBJECT], JS_CLASS_OBJECT, sizeof(js_object));
+    if (!bp) return false;
+    vm->proto[JS_PROTO_BIGINT] = bp;
+    js_object* bc = lib_ctor(vm, "BigInt", B_BIGINT, 1, JS_PROTO_BIGINT);
+    if (!bc) return false;
+    FN(bc, "asIntN", B_AS_INT_N, 2);
+    FN(bc, "asUintN", B_AS_UINT_N, 2);
+    FN(bp, "toString", B_TO_STRING, 0);
+    FN(bp, "toLocaleString", B_TO_LOCALE_STRING, 0);
+    FN(bp, "valueOf", B_VALUE_OF, 0);
+    return js_define_value(vm, bp, vm->sym[JS_SYM_TO_STRING_TAG], lib_str(vm, "BigInt"), JS_P_CONFIGURABLE);
 }

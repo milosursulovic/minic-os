@@ -234,6 +234,8 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
     double len = 0;
     uint32_t id = f->id;
     // the prototype methods start with ToObject(this) and the length
+    if ((id == A_SORT || id == A_TO_SORTED) && a0 != JSV_UNDEF && !js_is_callable(a0))  // before ToObject(this)
+        return lib_type_error(vm, "The comparison function must be either a function or undefined");
     if (id >= A_AT && id <= A_WITH && id != A_ENTRIES && id != A_KEYS && id != A_VALUES) {
         if (js_to_object(vm, this_val, &o) < 0 || lib_length(vm, o, &len) < 0) return -1;
     }
@@ -256,7 +258,12 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
         *out = a;
         return 0;
     }
-    case A_IS_ARRAY: *out = jsv_bool(lib_is_array(a0)); return 0;
+    case A_IS_ARRAY: {
+        int r = js_is_array(vm, a0);
+        if (r < 0) return -1;
+        *out = jsv_bool(r);
+        return 0;
+    }
     case A_OF: {
         jsv a;
         if (js_is_constructor(this_val)) {
@@ -556,7 +563,7 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
     }
     case A_PUSH: {
         if (len + argc > 9007199254740991.0) return lib_type_error(vm, "array too long");
-        if (lib_is_array(o) && !(OBJ(o)->h.aux & (JS_O_SPARSE | JS_O_LENGTH_RO)) && OBJ(o)->elen == len &&
+        if (jsv_is_obj(o) && OBJ(o)->h.cls == JS_CLASS_ARRAY && !(OBJ(o)->h.aux & (JS_O_SPARSE | JS_O_LENGTH_RO)) && OBJ(o)->elen == len &&
             (OBJ(o)->h.aux & JS_O_EXTENSIBLE) && len + argc < 4294967295.0) {
             bool fast = true;
             for (js_object* p = OBJ(o)->proto; p && fast; p = p->proto)
@@ -700,11 +707,8 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
         uint32_t n = OBJ(vals)->elen;
         for (uint32_t i = 0; i < n; i++)
             if (lib_set_index(vm, o, i, OBJ(vals)->elems[i]) < 0) return -1;
-        for (double k = n; k < len; k++) {
-            int h = lib_has_index(vm, o, k);
-            if (h < 0) return -1;
-            if (h && lib_delete_index(vm, o, k) < 0) return -1;
-        }
+        for (double k = n; k < len; k++)  // the holes: DeletePropertyOrThrow, no HasProperty first
+            if (lib_delete_index(vm, o, k) < 0) return -1;
         *out = o;
         return 0;
     }
