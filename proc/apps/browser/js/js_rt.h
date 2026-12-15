@@ -121,7 +121,14 @@ enum {
     JS_CLASS_ARRAY_ITERATOR,   // js_for_in layout: obj = the target, pos = next index, pad = kind
     JS_CLASS_STRING_ITERATOR,  // js_for_in layout: obj = the string, pos = next index
     JS_CLASS_REGEXP_STRING_ITERATOR,  // js_for_in layout: obj = the matcher, keys = the string, pos = flags
-    JS_CLASS_GENERATOR,
+    JS_CLASS_GENERATOR,  // also an async function's suspended frame (no prototype, never exposed)
+    JS_CLASS_PROMISE,
+    JS_CLASS_ASYNC_FROM_SYNC,  // js_for_in layout: obj = the sync iterator, keys = its next method
+    JS_CLASS_MAP, JS_CLASS_SET, JS_CLASS_WEAKMAP, JS_CLASS_WEAKSET,  // js_map
+    JS_CLASS_MAP_ITERATOR,  // js_for_in layout: obj = the map (undefined once done), keys = its clear count, pos, pad = kind
+    JS_CLASS_ARRAY_BUFFER,
+    JS_CLASS_TYPED_ARRAY,   // integer-indexed exotic: elements live in its buffer
+    JS_CLASS_DATA_VIEW,     // js_typed_array layout (kind unused)
 };
 
 // Property attributes.
@@ -314,17 +321,80 @@ typedef struct {
 // A generator: while suspended, its frame's stack region (arguments,
 // locals, operands) and try records live here, positions relative to the
 // region's start; resuming copies them back on top of the stack.
-enum { JS_GEN_START, JS_GEN_YIELD, JS_GEN_RUNNING, JS_GEN_DONE };
+enum { JS_GEN_START, JS_GEN_YIELD, JS_GEN_RUNNING, JS_GEN_DONE, JS_GEN_AWAIT_RETURN };
 typedef struct {
     js_object o;
     uint32_t state;      // JS_GEN_*
     bool raw;            // the last yield was a yield*'s: next() returns the inner result as it is
+    bool async_fn;       // an async function's frame: its result promise
+    bool async_gen;      // an async generator: requests (mode, value, promise) queue up
+    jsv promise;
+    jsv queue;
     uint32_t nstack, stack_cap, ntries;
     js_frame frame;
     jsv* stack;          // buffer
     js_try* tries;       // buffer
 } js_generator;
 int js_gen_resume(js_vm* vm, jsv gen, int mode, jsv v, jsv* out);  // mode 0 next, 1 throw, 2 return
+int js_async_resume(js_vm* vm, jsv gen, int mode, jsv v);           // after an await: 0 fulfilled, 1 rejected
+int js_async_gen_request(js_vm* vm, jsv gen, int mode, jsv v, jsv* out);  // next / throw / return: a promise
+int js_async_gen_return_settled(js_vm* vm, jsv gen, bool reject, jsv v);  // a completed one's awaited return value
+jsv js_iter_result(js_vm* vm, jsv v, bool done);                     // CreateIterResultObject (undefined: out of memory)
+
+// ---- Map / Set / WeakMap / WeakSet (js_lib_map.c) ----
+typedef struct {
+    js_object o;
+    jsv* keys;           // buffer: entries in insertion order, JSV_HOLE for a deleted one
+    jsv* vals;           // buffer (maps only)
+    uint32_t len, cap;   // entries used / allocated
+    uint32_t size;       // live entries
+    uint32_t icap;       // index slots (a power of 2)
+    uint32_t* index;     // buffer: entry + 1, 0 empty
+    uint32_t clears;     // clear() count: iterators from before it start over
+    uint32_t niters;     // live iterators: no compaction while any runs
+    bool kind_map;
+} js_map;
+
+// ---- ArrayBuffer, typed arrays, DataView (js_lib_typed.c) ----
+enum { JS_TA_INT8, JS_TA_UINT8, JS_TA_UINT8C, JS_TA_INT16, JS_TA_UINT16, JS_TA_INT32, JS_TA_UINT32,
+       JS_TA_FLOAT16, JS_TA_FLOAT32, JS_TA_FLOAT64, JS_TA_COUNT };
+typedef struct {
+    js_object o;
+    uint8_t* data;          // buffer (max_len bytes for a resizable one)
+    uint64_t len, max_len;
+    bool detached, resizable;
+} js_array_buffer;
+typedef struct {
+    js_object o;
+    jsv buffer;             // the ArrayBuffer
+    uint64_t offset;        // in bytes
+    uint64_t length;        // elements (typed arrays) / bytes (DataView); unused when tracking
+    uint32_t kind;          // JS_TA_*
+    bool tracking;          // length follows a resizable buffer
+} js_typed_array;
+// integer-indexed exotic objects: hooks for js_obj.c
+bool js_ta_numeric_key(js_vm* vm, jsv key, double* idx);   // CanonicalNumericIndexString
+bool js_ta_valid(js_object* ta, double idx);                // IsValidIntegerIndex
+jsv js_ta_get(js_object* ta, uint64_t i);
+int js_ta_set(js_vm* vm, js_object* ta, double idx, jsv v);  // TypedArraySetElement
+uint64_t js_ta_length(js_object* ta);                       // 0 when out of bounds
+bool js_ta_fixed(js_object* ta);                            // IsTypedArrayFixedLength
+bool js_ta_length_oob(js_object* ta);                       // IsTypedArrayOutOfBounds
+
+// ---- promises (js_lib_promise.c) ----
+enum { JS_PROMISE_PENDING, JS_PROMISE_FULFILLED, JS_PROMISE_REJECTED };
+typedef struct {
+    js_object o;
+    uint32_t state;      // JS_PROMISE_*
+    bool handled;
+    jsv result;
+    jsv reactions;       // array of (capability promise, resolve, reject, on fulfilled, on rejected), pending only
+} js_promise;
+jsv js_promise_new(js_vm* vm);                                  // a pending %Promise%, or undefined (out of memory)
+int js_promise_settle(js_vm* vm, jsv p, bool reject, jsv v);    // resolve (thenables followed) or reject
+int js_promise_await(js_vm* vm, jsv v, jsv gen);                // PromiseResolve + then resuming gen
+int js_run_jobs(js_vm* vm);                                     // drains the job queue; -1: an uncatchable stop
+int js_async_from_sync(js_vm* vm, jsv iter, jsv next, jsv* out_iter, jsv* out_next);  // CreateAsyncFromSyncIterator
 
 // Chunked heap (js_mem.c).
 typedef struct js_chunk js_chunk;
@@ -366,8 +436,8 @@ struct js_vm {
     // realm
     js_object* global;
     js_env* global_env;     // let/const/class of scripts
-    js_object* proto[24];   // JS_PROTO_*
-    js_object* ctor[24];
+    js_object* proto[48];   // JS_PROTO_*
+    js_object* ctor[48];
     jsv sym[16];            // well-known symbols
     jsv atom_cache[256];    // common atoms (JS_ATOM_*)
     jsv eval_fn;
@@ -379,6 +449,8 @@ struct js_vm {
     // wall clock in ms since the epoch (UTC); NULL reads as 0
     double (*now)(void* ctx);
     void* now_ctx;
+    jsv jobs;               // the job queue: (kind, a, b, c, d) records from job_head on
+    uint32_t job_head;
     uint64_t steps;         // instructions executed
     uint64_t step_limit;    // 0 = none; reaching it throws (an uncatchable stop)
     bool interrupted;
@@ -391,6 +463,16 @@ enum {
     JS_PROTO_TYPE_ERROR, JS_PROTO_URI_ERROR, JS_PROTO_ITERATOR, JS_PROTO_ARRAY_ITERATOR,
     JS_PROTO_GENERATOR,           // %GeneratorPrototype%
     JS_PROTO_GENERATOR_FUNCTION,  // %GeneratorFunction.prototype%
+    JS_PROTO_PROMISE,
+    JS_PROTO_AGGREGATE_ERROR,
+    JS_PROTO_ASYNC_FUNCTION,      // %AsyncFunction.prototype%
+    JS_PROTO_ASYNC_ITERATOR,      // %AsyncIteratorPrototype%
+    JS_PROTO_ASYNC_GENERATOR,     // %AsyncGeneratorPrototype%
+    JS_PROTO_ASYNC_GENERATOR_FUNCTION,
+    JS_PROTO_ASYNC_FROM_SYNC,     // %AsyncFromSyncIteratorPrototype%
+    JS_PROTO_MAP, JS_PROTO_SET, JS_PROTO_WEAKMAP, JS_PROTO_WEAKSET, JS_PROTO_MAP_ITERATOR, JS_PROTO_SET_ITERATOR,
+    JS_PROTO_ARRAY_BUFFER, JS_PROTO_DATA_VIEW, JS_PROTO_TYPED_ARRAY,  // %TypedArray.prototype%
+    JS_PROTO_TA_FIRST,      // Int8Array.prototype .. (JS_TA_COUNT of them)
     JS_PROTO_COUNT
 };
 enum { JS_ERR_ERROR, JS_ERR_EVAL, JS_ERR_RANGE, JS_ERR_REFERENCE, JS_ERR_SYNTAX, JS_ERR_TYPE, JS_ERR_URI };

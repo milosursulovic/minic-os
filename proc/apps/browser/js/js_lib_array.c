@@ -812,7 +812,13 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
         js_for_in* it = (js_for_in*) OBJ(this_val);
         if (it->obj == JSV_UNDEF) return iter_result(vm, JSV_UNDEF, true, out);
         double n;
-        if (lib_length(vm, it->obj, &n) < 0) return -1;
+        if (OBJ(it->obj)->h.cls == JS_CLASS_TYPED_ARRAY) {
+            // a typed array's own length; detached or out of bounds is an error
+            if (js_ta_length_oob(OBJ(it->obj))) return lib_type_error(vm, "typed array is detached or out of bounds");
+            n = (double) js_ta_length(OBJ(it->obj));
+        } else if (lib_length(vm, it->obj, &n) < 0) {
+            return -1;
+        }
         if (it->pos >= n) {
             it->obj = JSV_UNDEF;
             return iter_result(vm, JSV_UNDEF, true, out);

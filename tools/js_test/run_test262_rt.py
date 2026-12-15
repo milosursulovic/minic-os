@@ -4,8 +4,9 @@
 # plus the test, run as one script in a fresh realm, in every mode it runs in
 # (sloppy and strict unless flagged onlyStrict / noStrict / raw). A negative
 # test must throw its error type (an early error is a SyntaxError thrown
-# before anything runs). Module and async tests are skipped, so are tests of
-# features listed in SKIP_FEATURES.
+# before anything runs). An async test also gets doneprintHandle.js and passes
+# once it prints Test262:AsyncTestComplete (after the job queue drained).
+# Module tests are skipped, so are tests of features listed in SKIP_FEATURES.
 #
 #   run_test262_rt.py <js_host_test> <test262 dir> [--filter SUBSTR] [-j N]
 #                     [--steps N] [--fails FILE] [--min PCT] [-v]
@@ -60,7 +61,7 @@ def collect(root, filt):
             src = open(path, encoding='utf-8', errors='surrogateescape').read()
             md = meta(src)
             flags = set(listfield(md, 'flags'))
-            if set(listfield(md, 'features')) & SKIP_FEATURES or 'module' in flags or 'async' in flags:
+            if set(listfield(md, 'features')) & SKIP_FEATURES or 'module' in flags:
                 skipped += 1
                 continue
             neg = None
@@ -75,6 +76,8 @@ def collect(root, filt):
             if 'raw' not in flags:
                 files = [os.path.join(harness, 'assert.js'), os.path.join(harness, 'sta.js')]
                 files += [os.path.join(harness, i) for i in listfield(md, 'includes')]
+                if 'async' in flags:
+                    files.insert(2, os.path.join(harness, 'doneprintHandle.js'))
             files.append(path)
             parts = rel.split(os.sep)
             cat = '/'.join(parts[:min(3, len(parts) - 1)]) if parts[0] in ('language', 'built-ins', 'annexB') else parts[0]
@@ -83,6 +86,8 @@ def collect(root, filt):
                 modes = ['S']
             elif 'noStrict' in flags or 'raw' in flags:
                 modes = ['s']
+            if 'async' in flags:
+                modes = [m.replace('s', 'a').replace('S', 'A') for m in modes]
             for mode in modes:
                 jobs.append((cat, rel, mode, files, neg))
     return jobs, skipped

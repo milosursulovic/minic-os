@@ -380,8 +380,21 @@ static void trace(js_vm* vm, js_cell* c) {
             mark_v(vm, ((js_regexp_obj*) o)->source);
             mark_v(vm, ((js_regexp_obj*) o)->flags);
             break;
+        case JS_CLASS_MAP: case JS_CLASS_SET: case JS_CLASS_WEAKMAP: case JS_CLASS_WEAKSET: {
+            js_map* m = (js_map*) o;
+            mark_vs(vm, m->keys, m->len);
+            if (m->vals) mark_vs(vm, m->vals, m->len);
+            break;
+        }
+        case JS_CLASS_TYPED_ARRAY: case JS_CLASS_DATA_VIEW: mark_v(vm, ((js_typed_array*) o)->buffer); break;
+        case JS_CLASS_PROMISE:
+            mark_v(vm, ((js_promise*) o)->result);
+            mark_v(vm, ((js_promise*) o)->reactions);
+            break;
         case JS_CLASS_GENERATOR: {
             js_generator* g = (js_generator*) o;
+            mark_v(vm, g->promise);
+            mark_v(vm, g->queue);
             mark_vs(vm, g->stack, g->nstack);
             push_mark(vm, (js_cell*) g->frame.code);
             push_mark(vm, (js_cell*) g->frame.func);
@@ -392,7 +405,7 @@ static void trace(js_vm* vm, js_cell* c) {
             break;
         }
         case JS_CLASS_FOR_IN: case JS_CLASS_ARRAY_ITERATOR: case JS_CLASS_STRING_ITERATOR:
-        case JS_CLASS_REGEXP_STRING_ITERATOR: {
+        case JS_CLASS_REGEXP_STRING_ITERATOR: case JS_CLASS_ASYNC_FROM_SYNC: case JS_CLASS_MAP_ITERATOR: {
             js_for_in* f = (js_for_in*) o;
             mark_v(vm, f->obj);
             mark_v(vm, f->keys);
@@ -454,6 +467,12 @@ static void finalize(js_vm* vm, js_cell* c) {
         if (c->cls == JS_CLASS_BOUND) js_buf_free(vm, ((js_bound*) o)->argv);
         if (c->cls == JS_CLASS_MAPPED_ARGUMENTS) js_buf_free(vm, ((js_arguments*) o)->map);
         if (c->cls == JS_CLASS_REGEXP) js_buf_free(vm, ((js_regexp_obj*) o)->prog);
+        if (c->cls == JS_CLASS_MAP || c->cls == JS_CLASS_SET || c->cls == JS_CLASS_WEAKMAP || c->cls == JS_CLASS_WEAKSET) {
+            js_buf_free(vm, ((js_map*) o)->keys);
+            js_buf_free(vm, ((js_map*) o)->vals);
+            js_buf_free(vm, ((js_map*) o)->index);
+        }
+        if (c->cls == JS_CLASS_ARRAY_BUFFER) js_buf_free(vm, ((js_array_buffer*) o)->data);
         if (c->cls == JS_CLASS_GENERATOR) {
             js_buf_free(vm, ((js_generator*) o)->stack);
             js_buf_free(vm, ((js_generator*) o)->tries);
@@ -500,7 +519,7 @@ void js_gc(js_vm* vm) {
     push_mark(vm, (js_cell*) vm->global);
     push_mark(vm, (js_cell*) vm->global_env);
     push_mark(vm, (js_cell*) vm->symbol_registry);
-    for (uint32_t i = 0; i < 24; i++) {
+    for (uint32_t i = 0; i < 48; i++) {
         push_mark(vm, (js_cell*) vm->proto[i]);
         push_mark(vm, (js_cell*) vm->ctor[i]);
     }
@@ -508,6 +527,7 @@ void js_gc(js_vm* vm) {
     mark_vs(vm, vm->atom_cache, 256);
     mark_v(vm, vm->eval_fn);
     mark_v(vm, vm->throw_type_error);
+    mark_v(vm, vm->jobs);
     scan_c_stack(vm);
     drain(vm);
     while (vm->mark_overflow) {

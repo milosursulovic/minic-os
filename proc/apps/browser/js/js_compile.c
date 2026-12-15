@@ -86,6 +86,7 @@ typedef struct cctl {
     uint32_t finally_pc;  // CT_FINALLY_TRY: patch list of jumps into the finally (positions)
     hbuf fin_jumps;
     int32_t depth;     // operand stack depth at entry
+    bool aw;           // CT_FOR_OF: for await (closing awaits return()'s result)
 } cctl;
 
 // Annex B var names of a sloppy script or eval, with the local holding
@@ -900,7 +901,6 @@ static void an_function(comp* c, js_node* fn) {
     f->method = (fn->flags & JF_METHOD) != 0;
     f->ctor_kind = c->pending_ctor;
     c->pending_ctor = CK_NONE;
-    if (fn->flags & JF_ASYNC) fail(c, fn, "unsupported: async function");
     map_put(c, fn, f);
     cscope* saved = c->scope;
     cfunc* saved_fn = c->fn;
@@ -1009,7 +1009,7 @@ static int8_t op_effect(uint8_t op) {
     case OP_INSTANCEOF: case OP_JF: case OP_JT: case OP_RET: case OP_THROW: case OP_DEF_FIELD: case OP_SET_PROTO:
     case OP_APPEND: case OP_WITH: case OP_SET_VAR: case OP_SPREAD: case OP_OBJ_REST: case OP_COPY_DATA:
     case OP_NEW_SPREAD: case OP_GET_PRIVATE: case OP_HAS_PRIVATE: case OP_GET_SUPER: case OP_CLASS_FIELDS:
-    case OP_THROW_IF_INIT: case OP_YIELD: case OP_YIELD_RAW:
+    case OP_THROW_IF_INIT: case OP_YIELD: case OP_YIELD_RAW: case OP_AWAIT:
         return -1;
     case OP_SET_ELEM: case OP_DEF_ELEM: case OP_DEF_GETTER: case OP_DEF_SETTER: case OP_END_FINALLY: return -2;
     default: return 0;
@@ -1440,6 +1440,9 @@ static bool is_anon_fn(js_node* v) {
 static void cg_class(comp* c, js_node* n, js_atom* name);
 static void cg_super_call(comp* c, js_node* n);
 static void cg_yield(comp* c, js_node* n);
+static void cg_await(comp* c);
+static void cg_async_delegate(comp* c, js_node* n);
+static void emit_async_close(comp* c, uint32_t it);
 static void unwind_to(comp* c, struct cctl* upto);
 
 static void cg_value_named(comp* c, js_node* v, js_atom* name) {
@@ -1699,8 +1702,13 @@ static void cg_array_pattern(comp* c, js_node* p, int mode) {
     op(c, OP_GET_ITER);
     op_u32(c, OP_PUT_LOC, nx);
     op_u32(c, OP_PUT_LOC, it);
-    // an abrupt completion closes the iterator (unless it was the iterator's own)
+    // an abrupt completion closes the iterator (unless it was the iterator's own): a throw
+    // through the try record, a generator's return resumption (a yield in a target) through
+    // unwind_to like a for-of's
     uint32_t h = jump(c, OP_TRY);
+    cctl ctl;
+    push_ctl(c, &ctl, CT_FOR_OF);
+    ctl.finally_pc = it;
     for (js_node* e = p->a; e && !c->failed; e = e->next) {
         if (e->type == JN_HOLE) {
             emit_iter_op(c, OP_ITER_VALUE, it, nx);
@@ -1720,6 +1728,7 @@ static void cg_array_pattern(comp* c, js_node* p, int mode) {
         if (def) bind_default(c, def, t);
         bind_store(c, t, mode, refs);
     }
+    pop_ctl(c, &ctl);
     op(c, OP_TRY_END);
     op_u32(c, OP_ITER_CLOSE, it);
     uint32_t done = jump(c, OP_JMP);
@@ -2068,7 +2077,10 @@ static void cg_expr(comp* c, js_node* n) {
     case JN_CLASS: cg_class(c, n, 0); return;
     case JN_BIGINT: fail(c, n, "unsupported: BigInt"); return;
     case JN_YIELD: cg_yield(c, n); return;
-    case JN_AWAIT: fail(c, n, "unsupported: await"); return;
+    case JN_AWAIT:
+        cg_expr(c, n->a);
+        cg_await(c);
+        return;
     case JN_IMPORT_CALL: fail(c, n, "unsupported: import()"); return;
     default: fail(c, n, "unsupported expression"); return;
     }
@@ -2275,18 +2287,104 @@ static void cg_return_tail(comp* c) {
 
 // yield / yield*: resumed with (received, mode) - next continues, throw
 // throws, return returns through the finally blocks
+// await v: v -> its settled value (a rejection throws)
+static void cg_await(comp* c) {
+    op(c, OP_AWAIT);
+    adj(c, 2);
+    uint32_t j = jump(c, OP_GEN_RESUME);  // there is no return resumption
+    adj(c, -1);
+    land(c, j);
+}
+
+// yield* in an async generator (14.4.14): each inner result awaited, its
+// value yielded; a return resumption's value is awaited first and a
+// rejection there becomes a throw for the inner iterator
+static void cg_async_delegate(comp* c, js_node* n) {
+    uint32_t it = c->fn->nlocals++, nx = c->fn->nlocals++, rv = c->fn->nlocals++, rm = c->fn->nlocals++;
+    cg_expr(c, n->a);
+    op(c, OP_GET_ASYNC_ITER);
+    op_u32(c, OP_PUT_LOC, nx);
+    op_u32(c, OP_PUT_LOC, it);
+    op(c, OP_UNDEF);
+    op_u32(c, OP_PUT_LOC, rv);
+    op_u32(c, OP_INT, 0);
+    op_u32(c, OP_PUT_LOC, rm);
+    uint32_t top = pc(c);
+    emit_u8(c, OP_ADELEGATE);
+    emit_u32(c, it);
+    emit_u32(c, nx);
+    emit_u32(c, rv);
+    emit_u32(c, rm);
+    uint32_t noret = pc(c);
+    emit_u32(c, 0);
+    uint32_t nothrow = pc(c);
+    emit_u32(c, 0);
+    adj(c, 1);
+    cg_await(c);
+    emit_u8(c, OP_ADELEGATE_RES);
+    emit_u32(c, rm);
+    uint32_t done = pc(c);
+    emit_u32(c, 0);
+    uint32_t ret = pc(c);
+    emit_u32(c, 0);
+    op(c, OP_YIELD);
+    adj(c, 2);
+    op_u32(c, OP_PUT_LOC, rm);
+    op_u32(c, OP_PUT_LOC, rv);
+    emit_u8(c, OP_JMODE);
+    emit_u32(c, rm);
+    uint32_t skip = pc(c);
+    emit_u32(c, 0);
+    op_u32(c, OP_GET_LOC, rv);
+    op(c, OP_AWAIT);
+    adj(c, 2);
+    emit_u8(c, OP_UNWRAP);
+    emit_u32(c, rv);
+    emit_u32(c, rm);
+    adj(c, -2);
+    patch(c, skip, pc(c));
+    op_u32(c, OP_JMP, top);
+    // a return resumption the iterator has no return method for: the value awaited, returned
+    patch(c, noret, pc(c));
+    op_u32(c, OP_GET_LOC, rv);
+    cg_await(c);
+    cg_return_tail(c);
+    // the inner iterator finished a return: its value awaited, returned
+    patch(c, ret, pc(c));
+    adj(c, 1);
+    cg_await(c);
+    cg_return_tail(c);
+    // a throw resumption the iterator has no throw method for: closed, then a TypeError
+    patch(c, nothrow, pc(c));
+    emit_async_close(c, it);
+    op_u32(c, OP_THROW_TYPE, add_const(c, js_str_from_ascii(c->vm, "The iterator does not provide a 'throw' method")));
+    patch(c, done, pc(c));
+    adj(c, 1);
+}
+
+static bool in_async_gen(comp* c) {
+    return c->fn->node && (c->fn->node->flags & JF_ASYNC) && (c->fn->node->flags & JF_GENERATOR);
+}
+
 static void cg_yield(comp* c, js_node* n) {
+    bool ag = in_async_gen(c);
     if (!(n->flags & JF_DELEGATE)) {
         cg_expr(c, n->a);
+        if (ag) cg_await(c);  // AsyncGeneratorYield awaits the value first
         op(c, OP_YIELD);
         adj(c, 2);
         uint32_t ret = jump(c, OP_GEN_RESUME);
         adj(c, -1);
         uint32_t after = jump(c, OP_JMP);
         land(c, ret);
+        if (ag) cg_await(c);  // a return resumption awaits its value too
         cg_return_tail(c);
         adj(c, 1);
         land(c, after);
+        return;
+    }
+    if (ag) {
+        cg_async_delegate(c, n);
         return;
     }
     uint32_t it = c->fn->nlocals++, nx = c->fn->nlocals++;
@@ -2564,6 +2662,8 @@ static js_code* cg_function_code(comp* c, cfunc* f) {
         }
     }
     alloc_scope(c, s);
+    // an async function: errors from here on (parameters too) reject its promise
+    if ((fn->flags & JF_ASYNC) && !(fn->flags & JF_GENERATOR)) op(c, OP_ASYNC_START);
     if (ns && !ns->has_env && f->callee_bind) {
         // move the callee binding into the function as a local initialized from OP_CALLEE
         f->callee_bind->env = false;
@@ -2645,6 +2745,7 @@ static js_code* finish_code(comp* c, cfunc* f, js_node* fn) {
         else if (!f->method && !(fn->flags & (JF_GENERATOR | JF_ASYNC))) flags |= JS_CODE_CTOR;
         if (f->method && !f->ctor_kind) flags |= JS_CODE_METHOD;
         if (fn->flags & JF_GENERATOR) flags |= JS_CODE_GENERATOR;
+        if (fn->flags & JF_ASYNC) flags |= JS_CODE_ASYNC;
         uint32_t np = 0, slots = 0;
         bool counting = true;
         for (js_node* p = fn->b; p; p = p->next) {
@@ -2696,6 +2797,20 @@ static void put_patch(comp* c, hbuf* list, uint32_t at) {
     cb_push(c, list, &at, 4);
 }
 
+// AsyncIteratorClose for a normal completion: return()'s result awaited and
+// checked to be an object. Raw bytes, no net stack effect.
+static void emit_async_close(comp* c, uint32_t it) {
+    emit_u8(c, OP_ITER_RETURN);
+    emit_u32(c, it);
+    uint32_t skip = pc(c);
+    emit_u32(c, 0);
+    emit_u8(c, OP_AWAIT);
+    emit_u8(c, OP_GEN_RESUME);
+    emit_u32(c, pc(c) + 4);
+    emit_u8(c, OP_CHECK_OBJ);
+    patch(c, skip, pc(c));
+}
+
 // Leaves control entries from the innermost up to (not including) `upto`,
 // emitting what each needs: environments popped, try records dropped,
 // finally blocks run (through a trampoline), operand stack values dropped.
@@ -2707,8 +2822,12 @@ static void unwind_to(comp* c, cctl* upto) {
         case CT_FOR_IN: break;
         case CT_FOR_OF:  // the loop's iterator is closed (finally_pc: its local)
             emit_u8(c, OP_TRY_END);
-            emit_u8(c, OP_ITER_CLOSE);
-            emit_u32(c, t->finally_pc);
+            if (t->aw) {
+                emit_async_close(c, t->finally_pc);
+            } else {
+                emit_u8(c, OP_ITER_CLOSE);
+                emit_u32(c, t->finally_pc);
+            }
             break;
         case CT_FINALLY_BODY:
             emit_u8(c, OP_POP);
@@ -2829,27 +2948,49 @@ static void cg_for_in(comp* c, js_node* n, cctl* loop) {
         op(c, OP_POP_ENV);  // the head's environment ends before the loop (each iteration gets a new one)
         pop_ctl(c, &envctl);
     }
-    uint32_t it = c->fn->nlocals++, nx = 0, h = 0;
+    bool aw = (n->flags & JF_AWAIT) != 0;
+    uint32_t it = c->fn->nlocals++, nx = 0, h = 0, tmp = 0;
     cctl forof;
     if (of) {
         nx = c->fn->nlocals++;
-        op(c, OP_GET_ITER);
+        op(c, aw ? OP_GET_ASYNC_ITER : OP_GET_ITER);
         op_u32(c, OP_PUT_LOC, nx);
         op_u32(c, OP_PUT_LOC, it);
         h = jump(c, OP_TRY);
         push_ctl(c, &forof, CT_FOR_OF);
         forof.finally_pc = it;
+        forof.aw = aw;
     } else {
         op(c, OP_FOR_IN);
         op_u32(c, OP_PUT_LOC, it);
     }
-    uint32_t top = pc(c);
-    emit_u8(c, of ? OP_ITER_STEP : OP_FOR_IN_NEXT);
-    emit_u32(c, it);
-    if (of) emit_u32(c, nx);
-    uint32_t exit = pc(c);
-    emit_u32(c, 0);
-    adj(c, 1);
+    uint32_t top = pc(c), exit;
+    if (aw) {
+        // the iterator counts as done while next() and its await run: their errors don't close it
+        tmp = c->fn->nlocals++;
+        op_u32(c, OP_GET_LOC, it);
+        op_u32(c, OP_PUT_LOC, tmp);
+        op(c, OP_UNDEF);
+        op_u32(c, OP_PUT_LOC, it);
+        op_u32(c, OP_GET_LOC, nx);
+        op_u32(c, OP_GET_LOC, tmp);
+        cg_call_op(c, OP_CALL, 0);
+        op(c, OP_AWAIT);
+        adj(c, 2);
+        uint32_t j = jump(c, OP_GEN_RESUME);
+        adj(c, -1);
+        land(c, j);
+        exit = jump(c, OP_ITER_RESULT);
+        op_u32(c, OP_GET_LOC, tmp);
+        op_u32(c, OP_PUT_LOC, it);
+    } else {
+        emit_u8(c, of ? OP_ITER_STEP : OP_FOR_IN_NEXT);
+        emit_u32(c, it);
+        if (of) emit_u32(c, nx);
+        exit = pc(c);
+        emit_u32(c, 0);
+        adj(c, 1);
+    }
     // the value -> the target, in this iteration's environment
     cctl body_env;
     if (s->has_env) {
@@ -2865,14 +3006,40 @@ static void cg_for_in(comp* c, js_node* n, cctl* loop) {
     }
     uint32_t cont_target = pc(c);  // a continue has popped the body environment already
     op_u32(c, OP_JMP, top);
-    land(c, exit);
+    land(c, exit);  // ITER_RESULT leaves without its operand: the depth of the loop's top
     if (of) {
         pop_ctl(c, &forof);
         op(c, OP_TRY_END);
         uint32_t done = jump(c, OP_JMP);
         land(c, h);
         adj(c, 1);  // the exception
-        op_u32(c, OP_ITER_CLOSE_THROW, it);
+        if (aw) {
+            // AsyncIteratorClose with a throw completion: return() awaited, its errors ignored
+            uint32_t et = c->fn->nlocals++;
+            op_u32(c, OP_PUT_LOC, et);
+            uint32_t h2 = jump(c, OP_TRY);
+            emit_u8(c, OP_ITER_RETURN);
+            emit_u32(c, it);
+            uint32_t skip = pc(c);
+            emit_u32(c, 0);
+            adj(c, 1);
+            op(c, OP_AWAIT);
+            adj(c, 2);
+            uint32_t j = jump(c, OP_GEN_RESUME);
+            adj(c, -1);
+            land(c, j);
+            op(c, OP_POP);
+            patch(c, skip, pc(c));
+            op(c, OP_TRY_END);
+            uint32_t rethrow = jump(c, OP_JMP);
+            land(c, h2);
+            adj(c, 1);
+            op(c, OP_POP);
+            land(c, rethrow);
+            op_u32(c, OP_GET_LOC, et);
+        } else {
+            op_u32(c, OP_ITER_CLOSE_THROW, it);
+        }
         op(c, OP_THROW);
         land(c, done);
     }
@@ -3195,6 +3362,7 @@ static void cg_stmt(comp* c, js_node* n) {
         if (n->a) cg_expr(c, n->a);
         else op(c, OP_UNDEF);
         if (c->fn->ctor_kind == CK_DERIVED) cg_derived_return(c);
+        if (n->a && in_async_gen(c)) cg_await(c);
         cg_return_tail(c);
         return;
     }

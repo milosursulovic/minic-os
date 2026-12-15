@@ -431,10 +431,13 @@ jsv js_function_new(js_vm* vm, js_code* code, js_env* env) {
     f->o.h.aux |= JS_O_CALLABLE;
     if (code->flags & JS_CODE_CTOR) f->o.h.aux |= JS_O_CONSTRUCTOR;
     if (!define_name_length(vm, &f->o, code->name, code->nparams)) return JSV_UNDEF;
+    if (code->flags & JS_CODE_ASYNC) f->o.proto = vm->proto[JS_PROTO_ASYNC_FUNCTION];
     if (code->flags & JS_CODE_GENERATOR) {
         // its prototype property: the generator objects' prototype
-        f->o.proto = vm->proto[JS_PROTO_GENERATOR_FUNCTION];
-        js_object* p = js_obj_new(vm, vm->proto[JS_PROTO_GENERATOR], JS_CLASS_OBJECT, sizeof(js_object));
+        bool ag = (code->flags & JS_CODE_ASYNC) != 0;
+        f->o.proto = vm->proto[ag ? JS_PROTO_ASYNC_GENERATOR_FUNCTION : JS_PROTO_GENERATOR_FUNCTION];
+        js_object* p = js_obj_new(vm, vm->proto[ag ? JS_PROTO_ASYNC_GENERATOR : JS_PROTO_GENERATOR], JS_CLASS_OBJECT,
+                                  sizeof(js_object));
         if (!p || !js_define_value(vm, &f->o, JS_A(vm, JS_ATOM_PROTOTYPE), mk_obj(p), JS_P_WRITABLE)) return JSV_UNDEF;
     }
     if ((code->flags & JS_CODE_CTOR) && !(code->flags & JS_CODE_CLASS)) {  // OP_CLASS makes a class's
@@ -1341,13 +1344,93 @@ static int gen_save(js_vm* vm, js_generator* g) {
     return 0;
 }
 
-static jsv iter_result(js_vm* vm, jsv v, bool done) {
+jsv js_iter_result(js_vm* vm, jsv v, bool done) {
     jsv o = js_obj_plain(vm);
     if (o == JSV_UNDEF) return o;
     if (!js_define_value(vm, OBJ(o), JS_A(vm, JS_ATOM_VALUE), v, JS_P_DEFAULT) ||
         !js_define_value(vm, OBJ(o), JS_A(vm, JS_ATOM_DONE), jsv_bool(done), JS_P_DEFAULT))
         return JSV_UNDEF;
     return o;
+}
+
+static int gen_enter(js_vm* vm, js_generator* g, jsv v, int mode);
+#define iter_result js_iter_result
+
+// ---- async generators: a queue of requests, each settled by the body ----
+
+// AsyncGeneratorCompleteStep: the front request settled and removed
+static int ag_complete(js_vm* vm, js_generator* g, bool reject, jsv v, bool done) {
+    js_object* q = OBJ(g->queue);
+    if (q->elen < 3) return 0;
+    jsv p = q->elems[2];
+    for (uint32_t i = 3; i < q->elen; i++) q->elems[i - 3] = q->elems[i];
+    q->elen -= 3;
+    q->length = q->elen;
+    if (!reject) {
+        v = iter_result(vm, v, done);
+        if (v == JSV_UNDEF) return oom(vm);
+    }
+    return js_promise_settle(vm, p, reject, v);
+}
+
+// AsyncGeneratorResumeNext / AsyncGeneratorDrainQueue: runs requests while it may
+static int ag_drain(js_vm* vm, js_generator* g) {
+    for (;;) {
+        if (g->state == JS_GEN_RUNNING || g->state == JS_GEN_AWAIT_RETURN) return 0;
+        js_object* q = OBJ(g->queue);
+        if (q->elen < 3) return 0;
+        int mode = (int) jsv_num(q->elems[0]);
+        jsv v = q->elems[1];
+        if (mode != 0 && g->state == JS_GEN_START) g->state = JS_GEN_DONE;
+        if (g->state == JS_GEN_DONE) {
+            if (mode == 0) {
+                if (ag_complete(vm, g, false, JSV_UNDEF, true) < 0) return -1;
+            } else if (mode == 1) {
+                if (ag_complete(vm, g, true, v, true) < 0) return -1;
+            } else {
+                // AsyncGeneratorAwaitReturn
+                g->state = JS_GEN_AWAIT_RETURN;
+                if (js_promise_await(vm, v, mk_obj(g)) < 0) {
+                    if (vm->interrupted) return -1;
+                    jsv e = vm->exc;
+                    vm->exc = JSV_UNDEF;
+                    vm->has_exc = false;
+                    g->state = JS_GEN_DONE;
+                    if (ag_complete(vm, g, true, e, true) < 0) return -1;
+                    continue;
+                }
+                return 0;
+            }
+            continue;
+        }
+        if (gen_enter(vm, g, v, mode) < 0) return -1;
+        vm->native_depth++;
+        jsv r;
+        int st = run(vm, &r);
+        vm->native_depth--;
+        if (st < 0) return -1;
+    }
+}
+
+int js_async_gen_request(js_vm* vm, jsv gv, int mode, jsv v, jsv* out) {
+    jsv p = js_promise_new(vm);
+    if (p == JSV_UNDEF) return oom(vm);
+    *out = p;
+    if (!jsv_is_obj(gv) || OBJ(gv)->h.cls != JS_CLASS_GENERATOR || !((js_generator*) OBJ(gv))->async_gen) {
+        jsv e = js_make_error(vm, JS_ERR_TYPE, js_str_from_ascii(vm, "not an async generator"));
+        return js_promise_settle(vm, p, true, e);
+    }
+    js_generator* g = (js_generator*) OBJ(gv);
+    js_object* q = OBJ(g->queue);
+    if (!js_array_push(vm, q, jsv_from_num(mode)) || !js_array_push(vm, q, v) || !js_array_push(vm, q, p)) return oom(vm);
+    return ag_drain(vm, g);
+}
+
+int js_async_gen_return_settled(js_vm* vm, jsv gv, bool reject, jsv v) {
+    js_generator* g = (js_generator*) OBJ(gv);
+    g->state = JS_GEN_DONE;
+    if (ag_complete(vm, g, reject, v, true) < 0) return -1;
+    return ag_drain(vm, g);
 }
 
 // GeneratorResume / GeneratorResumeAbrupt
@@ -1362,6 +1445,39 @@ int js_gen_resume(js_vm* vm, jsv gv, int mode, jsv v, jsv* out) {
         *out = iter_result(vm, mode == 2 ? v : JSV_UNDEF, true);
         return *out == JSV_UNDEF ? oom(vm) : 0;
     }
+    if (gen_enter(vm, g, v, mode) < 0) return -1;
+    vm->native_depth++;
+    jsv r;
+    int st = run(vm, &r);
+    vm->native_depth--;
+    if (st < 0) {
+        g->state = JS_GEN_DONE;
+        return -1;
+    }
+    if (g->state == JS_GEN_YIELD && g->raw) {
+        *out = r;
+        return 0;
+    }
+    *out = iter_result(vm, r, g->state != JS_GEN_YIELD);
+    return *out == JSV_UNDEF ? oom(vm) : 0;
+}
+
+// an async function's frame after an await (it settles its promise itself)
+int js_async_resume(js_vm* vm, jsv gv, int mode, jsv v) {
+    js_generator* g = (js_generator*) OBJ(gv);
+    if (g->state == JS_GEN_AWAIT_RETURN) return js_async_gen_return_settled(vm, gv, mode == 1, v);
+    if (gen_enter(vm, g, v, mode) < 0) return -1;
+    vm->native_depth++;
+    jsv r;
+    int st = run(vm, &r);
+    vm->native_depth--;
+    if (st == 0 && g->async_gen) st = ag_drain(vm, g);
+    return st;
+}
+
+// GeneratorResume's half that puts the saved frame back on top of the stack
+// with (v, mode) pushed for the instruction after the suspension
+static int gen_enter(js_vm* vm, js_generator* g, jsv v, int mode) {
     if (vm->nframes >= JS_MAX_FRAMES || vm->native_depth >= JS_MAX_NATIVE_DEPTH) return stack_overflow(vm);
     uint32_t at = vm->sp;
     if ((uint64_t) at + g->nstack + g->frame.code->maxstack + 16 > JS_STACK_SLOTS) return stack_overflow(vm);
@@ -1386,20 +1502,7 @@ int js_gen_resume(js_vm* vm, jsv gv, int mode, jsv v, jsv* out) {
     vm->stack[vm->sp++] = v;
     vm->stack[vm->sp++] = jsv_from_num(mode);
     g->state = JS_GEN_RUNNING;
-    vm->native_depth++;
-    jsv r;
-    int st = run(vm, &r);
-    vm->native_depth--;
-    if (st < 0) {
-        g->state = JS_GEN_DONE;
-        return -1;
-    }
-    if (g->state == JS_GEN_YIELD && g->raw) {
-        *out = r;
-        return 0;
-    }
-    *out = iter_result(vm, r, g->state != JS_GEN_YIELD);
-    return *out == JSV_UNDEF ? oom(vm) : 0;
+    return 0;
 }
 
 // GetMethod(v, key): undefined for null / undefined
@@ -1937,7 +2040,15 @@ static int run(js_vm* vm, jsv* out) {
                 }
                 v = fr->this_val;
             }
-            if (fr->gen) ((js_generator*) fr->gen)->state = JS_GEN_DONE;
+            if (fr->gen) {
+                js_generator* g = (js_generator*) fr->gen;
+                g->state = JS_GEN_DONE;
+                if (g->async_fn) {
+                    CHECK(js_promise_settle(vm, g->promise, false, v));
+                    v = g->promise;
+                }
+                if (g->async_gen) CHECK(ag_complete(vm, g, false, v, true));
+            }
             uint32_t fi = vm->nframes - 1;
             while (vm->ntries && vm->tries[vm->ntries - 1].frame >= fi) vm->ntries--;
             bool boundary = fr->native_boundary;
@@ -2510,11 +2621,21 @@ static int run(js_vm* vm, jsv* out) {
             jsv pp;
             fr->pc = pc;
             CHECK(js_get(vm, mk_obj(fr->func), JS_A(vm, JS_ATOM_PROTOTYPE), mk_obj(fr->func), &pp));
-            js_object* proto = jsv_is_obj(pp) ? OBJ(pp) : vm->proto[JS_PROTO_GENERATOR];
+            bool ag = (k->flags & JS_CODE_ASYNC) != 0;
+            js_object* proto = jsv_is_obj(pp) ? OBJ(pp) : vm->proto[ag ? JS_PROTO_ASYNC_GENERATOR : JS_PROTO_GENERATOR];
             js_generator* g = (js_generator*) js_obj_new(vm, proto, JS_CLASS_GENERATOR, sizeof(js_generator));
             if (!g) {
                 oom(vm);
                 goto except;
+            }
+            g->promise = g->queue = JSV_UNDEF;
+            if (ag) {
+                g->async_gen = true;
+                g->queue = js_array_new(vm, 0);
+                if (g->queue == JSV_UNDEF) {
+                    oom(vm);
+                    goto except;
+                }
             }
             g->state = JS_GEN_START;
             fr->gen = &g->o;
@@ -2534,6 +2655,7 @@ static int run(js_vm* vm, jsv* out) {
         case OP_YIELD: case OP_YIELD_RAW: {  // v -> (suspends; resumed with: received mode)
             jsv v = POP();
             js_generator* g = (js_generator*) fr->gen;
+            if (g->async_gen) CHECK(ag_complete(vm, g, false, v, false));  // the front request gets it
             fr->pc = pc;
             CHECK(gen_save(vm, g));
             g->state = JS_GEN_YIELD;
@@ -2543,6 +2665,151 @@ static int run(js_vm* vm, jsv* out) {
             *out = v;
             return 0;
         }
+        case OP_ASYNC_START: {  // an async function's frame: its promise and its suspension record
+            js_generator* g = (js_generator*) js_obj_new(vm, 0, JS_CLASS_GENERATOR, sizeof(js_generator));
+            if (!g) {
+                oom(vm);
+                goto except;
+            }
+            g->promise = JSV_UNDEF;
+            g->async_fn = true;
+            g->state = JS_GEN_RUNNING;
+            fr->gen = &g->o;
+            g->promise = js_promise_new(vm);
+            if (g->promise == JSV_UNDEF) {
+                oom(vm);
+                goto except;
+            }
+            break;
+        }
+        case OP_AWAIT: {  // v -> (suspends; resumed with: value mode)
+            jsv v = POP();
+            js_generator* g = (js_generator*) fr->gen;
+            CHECK(js_promise_await(vm, v, mk_obj(g)));
+            fr->pc = pc;
+            CHECK(gen_save(vm, g));
+            g->state = JS_GEN_RUNNING;  // still running: an async generator queues requests meanwhile
+            jsv p = g->promise;
+            bool boundary = fr->native_boundary;
+            SP = fr->ret_sp;
+            vm->nframes--;
+            if (boundary) {
+                *out = p;
+                return 0;
+            }
+            LOAD_FRAME();
+            PUSH(p);
+            break;
+        }
+        case OP_GET_ASYNC_ITER: {  // v -> iter next (GetIterator(v, async))
+            jsv v = TOP, m, it, nx;
+            if (jsv_is_nullish(v)) {
+                js_throw_error_v(vm, JS_ERR_TYPE, "not async iterable: ", js_typeof(vm, v));
+                goto except;
+            }
+            CHECK(js_get(vm, v, vm->sym[JS_SYM_ASYNC_ITERATOR], v, &m));
+            if (jsv_is_nullish(m)) {
+                jsv si, sn;
+                CHECK(js_get_iterator(vm, v, &si, &sn));
+                CHECK(js_async_from_sync(vm, si, sn, &it, &nx));
+            } else {
+                if (!js_is_callable(m)) {
+                    js_throw_error(vm, JS_ERR_TYPE, "Symbol.asyncIterator is not a function");
+                    goto except;
+                }
+                CHECK(js_call(vm, m, v, 0, 0, &it));
+                if (!jsv_is_obj(it)) {
+                    js_throw_error(vm, JS_ERR_TYPE, "Result of the Symbol.asyncIterator method is not an object");
+                    goto except;
+                }
+                CHECK(js_get(vm, it, JS_A(vm, JS_ATOM_NEXT), it, &nx));
+            }
+            TOP = it;
+            PUSH(nx);
+            break;
+        }
+        case OP_ITER_RESULT: {  // u32 exit: r -> value | (jumps when done)
+            uint32_t exit = U32();
+            jsv r = TOP, d;
+            if (!jsv_is_obj(r)) {
+                js_throw_error(vm, JS_ERR_TYPE, "Iterator result is not an object");
+                goto except;
+            }
+            CHECK(js_get(vm, r, JS_A(vm, JS_ATOM_DONE), r, &d));
+            if (js_to_bool(d)) {
+                SP--;
+                pc = exit;
+            } else {
+                CHECK(js_get(vm, r, JS_A(vm, JS_ATOM_VALUE), r, &TOP));
+            }
+            break;
+        }
+        case OP_ITER_RETURN: {  // u32 it, u32 skip: -> the return() result | (jumps when there is none)
+            uint32_t it = U32(), skip = U32();
+            jsv iter = L[it], m, r;
+            L[it] = JSV_UNDEF;
+            if (iter == JSV_UNDEF) {
+                pc = skip;
+                break;
+            }
+            CHECK(get_method(vm, iter, JS_A(vm, JS_ATOM_RETURN), &m));
+            if (m == JSV_UNDEF) {
+                pc = skip;
+                break;
+            }
+            CHECK(js_call(vm, m, iter, 0, 0, &r));
+            PUSH(r);
+            break;
+        }
+        case OP_ADELEGATE: {
+            uint32_t it = U32(), nx = U32(), rv = U32(), rm = U32(), noret = U32(), nothrow = U32();
+            jsv iter = L[it], recv = L[rv], f, r;
+            double m = jsv_num(L[rm]);
+            STEP();
+            if (m == 0) {
+                CHECK(js_call(vm, L[nx], iter, 1, &recv, &r));
+            } else {
+                CHECK(get_method(vm, iter, JS_A(vm, m == 1 ? JS_ATOM_THROW : JS_ATOM_RETURN), &f));
+                if (f == JSV_UNDEF) {
+                    pc = m == 2 ? noret : nothrow;
+                    break;
+                }
+                CHECK(js_call(vm, f, iter, 1, &recv, &r));
+            }
+            PUSH(r);
+            break;
+        }
+        case OP_ADELEGATE_RES: {
+            uint32_t rm = U32(), dn = U32(), rt = U32();
+            jsv r = TOP, d;
+            if (!jsv_is_obj(r)) {
+                js_throw_error(vm, JS_ERR_TYPE, "Iterator result is not an object");
+                goto except;
+            }
+            CHECK(js_get(vm, r, JS_A(vm, JS_ATOM_DONE), r, &d));
+            bool done = js_to_bool(d);
+            CHECK(js_get(vm, r, JS_A(vm, JS_ATOM_VALUE), r, &TOP));
+            if (done) pc = jsv_num(L[rm]) == 2 ? rt : dn;
+            break;
+        }
+        case OP_JMODE: {
+            uint32_t rm = U32(), t = U32();
+            if (jsv_num(L[rm]) != 2) pc = t;
+            break;
+        }
+        case OP_UNWRAP: {
+            uint32_t rv = U32(), rm = U32();
+            double m = jsv_num(POP());
+            L[rv] = POP();
+            L[rm] = jsv_from_num(m == 1 ? 1 : 2);
+            break;
+        }
+        case OP_CHECK_OBJ:
+            if (!jsv_is_obj(POP())) {
+                js_throw_error(vm, JS_ERR_TYPE, "Iterator result is not an object");
+                goto except;
+            }
+            break;
         case OP_GEN_RESUME: {  // u32 return path: received mode -> received
             uint32_t t = U32();
             double m = jsv_num(POP());
@@ -2613,6 +2880,27 @@ static int run(js_vm* vm, jsv* out) {
             }
             while (vm->ntries && vm->tries[vm->ntries - 1].frame >= fi) vm->ntries--;
             if (fr->gen) ((js_generator*) fr->gen)->state = JS_GEN_DONE;
+            if (fr->gen && (((js_generator*) fr->gen)->async_fn || ((js_generator*) fr->gen)->async_gen) &&
+                !vm->interrupted) {
+                // an async function's throw rejects its promise (the caller gets the promise), an
+                // async generator's its front request
+                js_generator* g = (js_generator*) fr->gen;
+                jsv p = g->promise, e = vm->exc;
+                vm->exc = JSV_UNDEF;
+                vm->has_exc = false;
+                bool boundary = fr->native_boundary;
+                SP = fr->ret_sp;
+                vm->nframes--;
+                int st = g->async_gen ? ag_complete(vm, g, true, e, true) : js_promise_settle(vm, p, true, e);
+                if (st < 0) continue;  // out of memory: unwind on
+                if (boundary) {
+                    *out = p;
+                    return 0;
+                }
+                LOAD_FRAME();
+                PUSH(p);
+                break;
+            }
             bool boundary = fr->native_boundary;
             SP = fr->ret_sp;
             vm->nframes--;

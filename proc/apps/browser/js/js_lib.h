@@ -24,7 +24,10 @@ enum {
     NF_JSON = 800,     // js_lib_json.c
     NF_REGEXP = 1000,  // js_lib_regexp.c: RegExp, String match / matchAll / search
     NF_DATE = 1200,    // js_lib_date.c
-    NF_END = 1300,
+    NF_PROMISE = 1300, // js_lib_promise.c: Promise, AggregateError, await's reactions
+    NF_MAP = 1400,     // js_lib_map.c: Map, Set, WeakMap, WeakSet
+    NF_TYPED = 1500,   // js_lib_typed.c: ArrayBuffer, typed arrays, DataView
+    NF_END = 1700,
 };
 
 // js_lib.c helpers
@@ -64,6 +67,13 @@ bool js_lib_json_init(js_vm* vm);
 int js_lib_json_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
 bool js_lib_regexp_init(js_vm* vm);
 int js_lib_regexp_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
+bool js_lib_promise_init(js_vm* vm);
+int js_lib_promise_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
+bool js_lib_map_init(js_vm* vm);
+int js_lib_map_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
+bool js_lib_typed_init(js_vm* vm);
+bool js_lib_typed_host_init(js_vm* vm, js_object* target);  // $262.detachArrayBuffer
+int js_lib_typed_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
 bool js_lib_date_init(js_vm* vm);
 int js_lib_date_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
 // GetSubstitution: captures an array of strings / undefined (or undefined), named an object or undefined

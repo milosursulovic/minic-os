@@ -286,7 +286,7 @@ static int define_props(js_vm* vm, js_object* o, jsv props) {
 
 // SetIntegrityLevel / TestIntegrityLevel; frozen: also not writable.
 static int set_integrity(js_vm* vm, js_object* o, bool frozen) {
-    js_prevent_extensions(vm, o);
+    if (!js_prevent_extensions(vm, o)) return lib_type_error(vm, "cannot prevent extensions");
     jsv keys;
     if (js_own_keys(vm, o, &keys, JS_KEYS_STRINGS | JS_KEYS_SYMBOLS) < 0) return -1;
     js_object* ka = OBJ(keys);
@@ -697,12 +697,11 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
     }
     case F_OBJ_PREVENT_EXT:
         *out = a0;
-        if (jsv_is_obj(a0)) js_prevent_extensions(vm, OBJ(a0));
+        if (jsv_is_obj(a0) && !js_prevent_extensions(vm, OBJ(a0))) return lib_type_error(vm, "cannot prevent extensions");
         return 0;
     case F_REF_PREVENT_EXT:
         if (!jsv_is_obj(a0)) return lib_type_error(vm, "Reflect.preventExtensions called on non-object");
-        js_prevent_extensions(vm, OBJ(a0));
-        *out = JSV_TRUE;
+        *out = jsv_bool(js_prevent_extensions(vm, OBJ(a0)) == 1);
         return 0;
     case F_OBJ_IS_EXT: case F_REF_IS_EXT:
         if (!jsv_is_obj(a0)) {
@@ -1045,7 +1044,10 @@ int js_native_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const j
     if (f->id < NF_JSON) return js_lib_number_call(vm, f, this_val, argc, argv, new_target, out);
     if (f->id < NF_REGEXP) return js_lib_json_call(vm, f, this_val, argc, argv, new_target, out);
     if (f->id < NF_DATE) return js_lib_regexp_call(vm, f, this_val, argc, argv, new_target, out);
-    return js_lib_date_call(vm, f, this_val, argc, argv, new_target, out);
+    if (f->id < NF_PROMISE) return js_lib_date_call(vm, f, this_val, argc, argv, new_target, out);
+    if (f->id < NF_MAP) return js_lib_promise_call(vm, f, this_val, argc, argv, new_target, out);
+    if (f->id < NF_TYPED) return js_lib_map_call(vm, f, this_val, argc, argv, new_target, out);
+    return js_lib_typed_call(vm, f, this_val, argc, argv, new_target, out);
 }
 
 // ================= setup =================
@@ -1264,10 +1266,12 @@ bool js_lib_init(js_vm* vm) {
     FN(g, "print", F_PRINT, 1);
 
     return js_lib_array_init(vm) && js_lib_string_init(vm) && js_lib_number_init(vm) && js_lib_json_init(vm) &&
-           js_lib_regexp_init(vm) && js_lib_date_init(vm);
+           js_lib_regexp_init(vm) && js_lib_date_init(vm) && js_lib_promise_init(vm) && js_lib_map_init(vm) &&
+           js_lib_typed_init(vm);
 }
 
 // Host hooks for the test harness ($262): gc and evalScript.
 bool js_lib_host_init(js_vm* vm, js_object* target) {
-    return lib_fn(vm, target, "gc", F_GC, 0) != JSV_UNDEF && lib_fn(vm, target, "evalScript", F_EVAL_SCRIPT, 1) != JSV_UNDEF;
+    return lib_fn(vm, target, "gc", F_GC, 0) != JSV_UNDEF && lib_fn(vm, target, "evalScript", F_EVAL_SCRIPT, 1) != JSV_UNDEF &&
+           js_lib_typed_host_init(vm, target);
 }

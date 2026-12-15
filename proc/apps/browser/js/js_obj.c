@@ -189,6 +189,13 @@ int js_get_own(js_vm* vm, js_object* o, jsv key, js_desc* d) {
     uint32_t idx;
     d->has = JS_D_VALUE | JS_D_WRITABLE | JS_D_ENUMERABLE | JS_D_CONFIGURABLE;
     d->get = d->set = JSV_UNDEF;
+    double ti;
+    if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
+        if (!js_ta_valid(o, ti)) return 0;
+        d->value = js_ta_get(o, (uint64_t) ti);
+        d->attrs = JS_P_DEFAULT;
+        return 1;
+    }
     if (js_key_index(key, &idx)) {
         if (o->h.cls == JS_CLASS_STRING) {
             jsv s = ((js_wrapper*) o)->value;
@@ -341,6 +348,16 @@ static int ordinary_define(js_vm* vm, js_object* o, jsv key, const js_desc* d, b
 
 int js_define(js_vm* vm, js_object* o, jsv key, const js_desc* d, bool throw) {
     uint32_t idx;
+    double ti;
+    if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
+        if (!js_ta_valid(o, ti)) return reject(vm, throw, "invalid typed array index");
+        if (((d->has & JS_D_CONFIGURABLE) && !(d->attrs & JS_P_CONFIGURABLE)) ||
+            ((d->has & JS_D_ENUMERABLE) && !(d->attrs & JS_P_ENUMERABLE)) || (d->has & (JS_D_GET | JS_D_SET)) ||
+            ((d->has & JS_D_WRITABLE) && !(d->attrs & JS_P_WRITABLE)))
+            return reject(vm, throw, "typed array elements are writable, enumerable, configurable data");
+        if ((d->has & JS_D_VALUE) && js_ta_set(vm, o, ti, d->value) < 0) return -1;
+        return 1;
+    }
     if (o->h.cls == JS_CLASS_ARRAY) {
         if (key == JS_A(vm, JS_ATOM_LENGTH)) return array_set_length(vm, o, d, throw);
         if (js_key_index(key, &idx)) {
@@ -486,6 +503,11 @@ int js_get(js_vm* vm, jsv objv, jsv key, jsv receiver, jsv* out) {
     }
     for (uint32_t depth = 0; o; depth++) {
         uint32_t idx;
+        double ti;
+        if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
+            *out = js_ta_valid(o, ti) ? js_ta_get(o, (uint64_t) ti) : JSV_UNDEF;
+            return 0;
+        }
         // fast paths
         if (js_key_index(key, &idx) && idx < o->elen && o->elems[idx] != JSV_HOLE) {
             *out = o->elems[idx];
@@ -552,6 +574,11 @@ int js_set(js_vm* vm, jsv objv, jsv key, jsv v, jsv receiver, bool strict) {
         if (js_to_object(vm, objv, &w) < 0) return -1;
         o = (js_object*) jsv_ptr(w);
     }
+    double ti;
+    if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
+        if (jsv_is_obj(receiver) && jsv_ptr(receiver) == (void*) o) return js_ta_set(vm, o, ti, v) < 0 ? -1 : 1;
+        if (!js_ta_valid(o, ti)) return 1;
+    }
     // fast path: an existing writable own data property of an ordinary object, receiver == o
     if (jsv_is_obj(receiver) && jsv_ptr(receiver) == (void*) o) {
         uint32_t idx;
@@ -571,6 +598,10 @@ int js_set(js_vm* vm, jsv objv, jsv key, jsv v, jsv receiver, bool strict) {
     js_desc own;
     bool found = false;
     for (js_object* c = o; c; c = c->proto) {
+        if (c != o && c->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
+            // a typed array up the chain: its [[Set]] with another receiver
+            if (!js_ta_valid(c, ti)) return 1;
+        }
         int r = js_get_own(vm, c, key, &own);
         if (r < 0) return -1;
         if (r) {
@@ -608,6 +639,8 @@ int js_set(js_vm* vm, jsv objv, jsv key, jsv v, jsv receiver, bool strict) {
 
 int js_has(js_vm* vm, js_object* o, jsv key) {
     for (; o; o = o->proto) {
+        double ti;
+        if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) return js_ta_valid(o, ti);
         js_desc d;
         int r = js_get_own(vm, o, key, &d);
         if (r) return r;
@@ -618,6 +651,9 @@ int js_has(js_vm* vm, js_object* o, jsv key) {
 int js_delete(js_vm* vm, js_object* o, jsv key, bool strict) {
     uint32_t idx;
     js_desc d;
+    double ti;
+    if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti))
+        return js_ta_valid(o, ti) ? reject(vm, strict, "typed array elements cannot be deleted") : 1;
     int r = js_get_own(vm, o, key, &d);
     if (r <= 0) return r < 0 ? -1 : 1;
     if (!(d.attrs & JS_P_CONFIGURABLE)) return reject(vm, strict, "property is not configurable");
@@ -636,6 +672,7 @@ int js_delete(js_vm* vm, js_object* o, jsv key, bool strict) {
 
 int js_prevent_extensions(js_vm* vm, js_object* o) {
     (void) vm;
+    if (o->h.cls == JS_CLASS_TYPED_ARRAY && !js_ta_fixed(o)) return 0;  // a length that may still change
     o->h.aux &= ~(uint32_t) JS_O_EXTENSIBLE;
     return 1;
 }
@@ -668,6 +705,7 @@ int js_own_keys(js_vm* vm, js_object* o, jsv* out, uint32_t which) {
             for (uint32_t i = 0; i < o->pcount; i++)
                 if (jsv_is_num(o->props[i].key)) nsparse++;
         uint32_t slen = o->h.cls == JS_CLASS_STRING ? str_len(((js_wrapper*) o)->value) : 0;
+        if (o->h.cls == JS_CLASS_TYPED_ARRAY) slen = (uint32_t) js_ta_length(o);
         for (uint32_t i = 0; i < slen; i++) js_array_push(vm, a, jsv_from_num(i));
         if (nsparse == 0) {
             for (uint32_t i = 0; i < o->elen; i++)

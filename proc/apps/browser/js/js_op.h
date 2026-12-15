@@ -142,6 +142,18 @@ enum js_op {
     OP_YIELD_RAW,    // inner result -> (yield*: next() returns it as it is)
     OP_GEN_RESUME,   // u32 return path: received mode -> received (throws for mode 1, jumps for 2)
     OP_DELEGATE,     // u32 it, nx, done, ret: received mode -> inner result | value (jumps when done)
+    OP_ASYNC_START,  // an async function's first instruction: its promise
+    OP_AWAIT,        // v -> (suspends, the caller gets the promise; resumed with: value mode)
+    // for await
+    OP_GET_ASYNC_ITER, // v -> iter next
+    OP_ITER_RESULT,  // u32 exit: r -> value | (jumps when done)
+    OP_ITER_RETURN,  // u32 it, u32 skip: -> return()'s result | (jumps when none), the iterator marked done
+    OP_CHECK_OBJ,    // r -> (TypeError unless an object)
+    // yield* in an async generator: the received completion in two locals (value, mode)
+    OP_ADELEGATE,    // u32 it, nx, rv, rm, no-return, no-throw: -> the inner call's result | (jumps)
+    OP_ADELEGATE_RES,// u32 rm, done, ret: r -> value (jumps when done: to ret for a return)
+    OP_JMODE,        // u32 rm, target: jumps unless the received mode is return
+    OP_UNWRAP,       // u32 rv, rm: value mode -> (an awaited return value: a return, or a throw)
     OP_DEBUGGER,
     OP_COUNT
 };

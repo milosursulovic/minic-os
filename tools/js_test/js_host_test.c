@@ -307,8 +307,24 @@ static void print_out(void* ctx, const char* s, uint32_t len) {
     fwrite(s, 1, len, stdout);
 }
 
+// test262 async tests report through print() (harness/doneprintHandle.js)
+static int g_async;            // 0 nothing yet, 1 complete, 2 failure
+static char g_async_msg[256];
+
 static void print_none(void* ctx, const char* s, uint32_t len) {
-    (void) ctx, (void) s, (void) len;
+    (void) ctx;
+    static const char ok[] = "Test262:AsyncTestComplete", bad[] = "Test262:AsyncTestFailure:";
+    if (len >= sizeof ok - 1 && !memcmp(s, ok, sizeof ok - 1)) {
+        if (!g_async) g_async = 1;
+    } else if (len >= sizeof bad - 1 && !memcmp(s, bad, sizeof bad - 1)) {
+        g_async = 2;
+        uint32_t n = len - (sizeof bad - 1);
+        if (n >= sizeof g_async_msg) n = sizeof g_async_msg - 1;
+        memcpy(g_async_msg, s + sizeof bad - 1, n);
+        g_async_msg[n] = 0;
+        for (uint32_t i = 0; i < n; i++)
+            if (g_async_msg[i] == '\n') g_async_msg[i] = ' ';
+    }
 }
 
 // "<ctor name>: <ToString>" of an exception, for reports
@@ -331,7 +347,8 @@ static void describe_exc(js_vm* vm, jsv exc, char* out, uint32_t cap) {
 
 // Runs the files concatenated as one script in a fresh realm with $262.
 // Prints "ok" or "exc <ctor>|<message>" (also for early errors).
-static int run_files(char** files, int nfiles, bool strict, uint64_t steps, bool quiet, char* line, uint32_t cap) {
+static int run_files(char** files, int nfiles, bool strict, uint64_t steps, bool quiet, bool async, char* line, uint32_t cap) {
+    g_async = 0;
     uint64_t total = 0;
     unsigned char* src = NULL;
     for (int i = 0; i < nfiles; i++) {
@@ -367,7 +384,10 @@ static int run_files(char** files, int nfiles, bool strict, uint64_t steps, bool
         snprintf(line, cap, "init failed");
     } else {
         js_result r = js_eval_script(vm, src ? src : (const uint8_t*) "", (uint32_t) total, strict);
-        if (r.ok) {
+        if (r.ok && js_run_jobs(vm) < 0) r.ok = false;  // the microtasks after the script
+        if (r.ok && async && g_async != 1) {
+            snprintf(line, cap, "exc async|%s", g_async == 2 ? g_async_msg : "$DONE never called");
+        } else if (r.ok) {
             snprintf(line, cap, "ok");
         } else if (vm->interrupted) {
             snprintf(line, cap, "timeout");
@@ -395,7 +415,8 @@ static int run_batch(uint64_t steps) {
         char* t;
         while (n < 64 && (t = strtok_r(NULL, " \n", &save))) files[n++] = t;
         char line[1024];
-        run_files(files, n, mode[0] == 'S', steps, true, line, sizeof line);
+        // modes: s / S sloppy / strict, a / A the same for an async test
+        run_files(files, n, mode[0] == 'S' || mode[0] == 'A', steps, true, mode[0] == 'a' || mode[0] == 'A', line, sizeof line);
         printf("%s\n", line);
         fflush(stdout);
     }
@@ -410,7 +431,7 @@ int main(int argc, char** argv) {
         bool strict = false;
         if (!strcmp(argv[i], "-s")) strict = true, i++;
         char line[1024];
-        int rc = run_files(argv + i, argc - i, strict, 0, false, line, sizeof line);
+        int rc = run_files(argv + i, argc - i, strict, 0, false, false, line, sizeof line);
         printf("%s\n", line);
         return rc ? rc : strcmp(line, "ok") ? 1 : 0;
     }
