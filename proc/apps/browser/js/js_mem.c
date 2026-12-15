@@ -380,6 +380,17 @@ static void trace(js_vm* vm, js_cell* c) {
             mark_v(vm, ((js_regexp_obj*) o)->source);
             mark_v(vm, ((js_regexp_obj*) o)->flags);
             break;
+        case JS_CLASS_GENERATOR: {
+            js_generator* g = (js_generator*) o;
+            mark_vs(vm, g->stack, g->nstack);
+            push_mark(vm, (js_cell*) g->frame.code);
+            push_mark(vm, (js_cell*) g->frame.func);
+            push_mark(vm, (js_cell*) g->frame.env);
+            mark_v(vm, g->frame.this_val);
+            mark_v(vm, g->frame.new_target);
+            for (uint32_t i = 0; i < g->ntries; i++) push_mark(vm, (js_cell*) g->tries[i].env);
+            break;
+        }
         case JS_CLASS_FOR_IN: case JS_CLASS_ARRAY_ITERATOR: case JS_CLASS_STRING_ITERATOR:
         case JS_CLASS_REGEXP_STRING_ITERATOR: {
             js_for_in* f = (js_for_in*) o;
@@ -443,6 +454,10 @@ static void finalize(js_vm* vm, js_cell* c) {
         if (c->cls == JS_CLASS_BOUND) js_buf_free(vm, ((js_bound*) o)->argv);
         if (c->cls == JS_CLASS_MAPPED_ARGUMENTS) js_buf_free(vm, ((js_arguments*) o)->map);
         if (c->cls == JS_CLASS_REGEXP) js_buf_free(vm, ((js_regexp_obj*) o)->prog);
+        if (c->cls == JS_CLASS_GENERATOR) {
+            js_buf_free(vm, ((js_generator*) o)->stack);
+            js_buf_free(vm, ((js_generator*) o)->tries);
+        }
     } else if (c->type == JS_CELL_CODE) {
         js_code* k = (js_code*) c;
         js_buf_free(vm, k->bc);

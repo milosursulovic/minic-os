@@ -25,6 +25,7 @@ typedef struct cbind {
     bool captured;
     bool env;          // lives in the scope's environment
     bool annexb;       // a block function also copied to a var binding
+    bool tdz;          // a parameter of a non-simple list: in TDZ until its turn
     uint32_t slot;     // local slot or environment slot
     uint32_t pslot;    // parameters: the frame slot holding the argument
     struct cbind* next;
@@ -55,6 +56,9 @@ struct cfunc {
     js_node* node;     // JN_FUNCTION, or NULL for script/eval
     cscope* scope;     // var scope
     bool strict, arrow, has_eval, uses_args, uses_this, global, eval, method, ctor;
+    bool complex;      // parameters with defaults, a rest or patterns
+    uint8_t ctor_kind; // a class constructor: CK_BASE / CK_DERIVED
+    bool default_ctor; // ... the implicit one
     cbind* args_bind;
     cbind* callee_bind;
     // code
@@ -72,7 +76,7 @@ struct cfunc {
 };
 
 // Control entries: loops, switches, labels, try/finally, environments.
-enum { CT_LOOP, CT_SWITCH, CT_LABEL, CT_BLOCK_LABEL, CT_ENV, CT_TRY, CT_FINALLY_TRY, CT_FINALLY_BODY, CT_FOR_IN };
+enum { CT_LOOP, CT_SWITCH, CT_LABEL, CT_BLOCK_LABEL, CT_ENV, CT_TRY, CT_FINALLY_TRY, CT_FINALLY_BODY, CT_FOR_IN, CT_FOR_OF };
 typedef struct cctl {
     struct cctl* prev;
     uint8_t type;
@@ -86,6 +90,16 @@ typedef struct cctl {
 
 // Annex B var names of a sloppy script or eval, with the local holding
 // whether the binding could be made (OP_DECL_ANNEXB)
+// private names (#x) and the hidden bindings of derived constructors are
+// bindings with made-up atoms no identifier can spell
+typedef struct fatom {
+    js_atom* src;      // the parser atom (private names: without the #)
+    js_atom* fake;
+    struct fatom* next;
+} fatom;
+
+enum { CK_NONE, CK_BASE, CK_DERIVED };
+
 typedef struct abname {
     js_atom* name;
     uint32_t slot;
@@ -114,6 +128,10 @@ typedef struct {
     const js_compile_opts* opts;
     uint32_t depth;
     abname* annexb;
+    fatom* privs;
+    js_atom* atom_this;   // a derived constructor's this (TDZ until super())
+    js_atom* atom_ctor;   // ... and the constructor itself (super())
+    uint8_t pending_ctor; // CK_*: the next an_function analyzes a class constructor
 } comp;
 
 static uint32_t u16_pos(comp* c, uint32_t pos);
@@ -233,6 +251,44 @@ static bool atom_is(js_atom* a, const char* s) {
     return i == a->len && !s[i];
 }
 
+static js_atom* fake_atom(comp* c, const char* pre, js_atom* src) {
+    uint32_t pl = 0;
+    while (pre[pl]) pl++;
+    uint32_t len = pl + (src ? src->len : 0);
+    js_atom* a = (js_atom*) calloc_c(c, sizeof(js_atom) + len + 1);
+    if (!a) return 0;
+    a->len = len;
+    for (uint32_t i = 0; i < pl; i++) a->s[i] = pre[i];
+    for (uint32_t i = 0; src && i < src->len; i++) a->s[pl + i] = src->s[i];
+    return a;
+}
+
+// the binding name of private name #x: one atom per name in the compilation
+static js_atom* priv_atom(comp* c, js_atom* x) {
+    for (fatom* f = c->privs; f; f = f->next)
+        if (f->src == x) return f->fake;
+    fatom* f = (fatom*) calloc_c(c, sizeof(fatom));
+    js_atom* a = fake_atom(c, "#", x);
+    if (!f || !a) return x;
+    f->src = x;
+    f->fake = a;
+    f->next = c->privs;
+    c->privs = f;
+    return a;
+}
+
+// the function whose this a this expression means (arrows have none)
+static cfunc* this_func(comp* c) {
+    cfunc* f = c->fn;
+    while (f && f->arrow) f = f->parent;
+    return f;
+}
+
+static bool in_derived_ctor(comp* c) {
+    cfunc* f = this_func(c);
+    return f && f->ctor_kind == CK_DERIVED;
+}
+
 // ================= analysis =================
 
 static cscope* new_scope(comp* c, uint8_t type, js_node* node) {
@@ -281,6 +337,7 @@ static bool is_lexical(uint8_t k) {
 static void an_expr(comp* c, js_node* n);
 static void an_stmt(comp* c, js_node* n);
 static void an_function(comp* c, js_node* fn);
+static void an_class(comp* c, js_node* n);
 
 // Bound names of a binding target (identifiers only for now; patterns walk).
 static void declare_target(comp* c, cscope* s, js_node* t, uint8_t kind) {
@@ -512,6 +569,76 @@ static void annexb_stmt(comp* c, cscope* fs, js_node* n, alevel* up) {
     }
 }
 
+// A synthetic function node: a field initializer (an expression body), a
+// static block (a block body) or an implicit constructor (an empty one).
+static js_node* synth_fn(comp* c, js_node* at, js_node* body, bool expr) {
+    js_node* f = (js_node*) calloc_c(c, sizeof(js_node));
+    if (!f) return 0;
+    f->type = JN_FUNCTION;
+    f->flags = JF_METHOD | JF_STRICT | (expr ? JF_EXPR_BODY : 0);
+    f->pos = at->pos;
+    f->end = at->end;
+    if (!body) {
+        body = (js_node*) calloc_c(c, sizeof(js_node));
+        if (!body) return 0;
+        body->type = JN_BLOCK;
+    }
+    f->c = body;
+    return f;
+}
+
+// Classes: a block scope holds the inner name and the private names;
+// methods, field initializers (each a method of its own, as the spec has
+// it) and static blocks are functions analyzed in it.
+static void an_class(comp* c, js_node* n) {
+    cscope* s = new_scope(c, CS_BLOCK, n);
+    if (!s) return;
+    c->scope = s;
+    if (n->a) declare(c, s, n->a->v.atom, BK_CONST);
+    js_node* ctor = 0;
+    for (js_node* e = n->c; e; e = e->next) {
+        if (e->a && e->a->type == JN_PRIVATE_NAME) declare(c, s, priv_atom(c, e->a->v.atom), BK_CONST);
+        if (e->op == JC_CONSTRUCTOR) ctor = e->b;
+    }
+    if (n->b) an_expr(c, n->b);
+    for (js_node* e = n->c; e && !c->failed; e = e->next) {
+        if ((e->flags & JF_COMPUTED) && e->a) an_expr(c, e->a);
+        switch (e->op) {
+        case JC_CONSTRUCTOR:
+            c->pending_ctor = n->b ? CK_DERIVED : CK_BASE;
+            an_function(c, e->b);
+            break;
+        case JC_METHOD: case JC_GET: case JC_SET: an_function(c, e->b); break;
+        case JC_FIELD:
+            if (e->b) {
+                js_node* f = synth_fn(c, e, e->b, true);
+                if (!f) return;
+                map_put(c, e, f);
+                an_function(c, f);
+            }
+            break;
+        case JC_STATIC_BLOCK: {
+            js_node* f = synth_fn(c, e, e->b, false);
+            if (!f) return;
+            map_put(c, e, f);
+            an_function(c, f);
+            break;
+        }
+        default: fail(c, e, "unsupported: accessor fields"); return;
+        }
+    }
+    if (!ctor) {
+        js_node* f = synth_fn(c, n, 0, false);
+        if (!f) return;
+        map_put(c, (js_node*) ((uintptr_t) n + 1), f);
+        c->pending_ctor = n->b ? CK_DERIVED : CK_BASE;
+        an_function(c, f);
+        cfunc* cf = (cfunc*) map_get(c, f);
+        if (cf) cf->default_ctor = true;
+    }
+    c->scope = s->parent;
+}
+
 // Resolution during analysis: marks captures.
 static void an_ref(comp* c, js_atom* name) {
     bool crossed_fn = false, crossed_with = false;
@@ -577,22 +704,26 @@ static void an_expr(comp* c, js_node* n) {
         js_node* next = 0;
         switch (n->type) {
         case JN_IDENT: an_ref(c, n->v.atom); break;
-        case JN_THIS:
+        case JN_THIS: case JN_SUPER:
             for (cfunc* f = c->fn; f; f = f->parent) {
                 f->uses_this = true;
                 if (!f->arrow) break;
             }
+            if (in_derived_ctor(c)) {
+                an_ref(c, c->atom_this);
+                an_ref(c, c->atom_ctor);
+            }
             break;
+        case JN_PRIVATE_NAME: an_ref(c, priv_atom(c, n->v.atom)); break;
         case JN_FUNCTION: an_function(c, n); break;
-        case JN_CLASS:
-            fail(c, n, "unsupported: class");
-            break;
+        case JN_CLASS: an_class(c, n); break;
         case JN_BINARY: case JN_LOGICAL:
             an_expr(c, n->b);
             next = n->a;
             break;
         case JN_MEMBER:
             if (n->flags & JF_COMPUTED) an_expr(c, n->b);
+            if (n->b && n->b->type == JN_PRIVATE_NAME) an_expr(c, n->b);
             next = n->a;
             break;
         case JN_CALL:
@@ -674,7 +805,7 @@ static void an_stmt(comp* c, js_node* n) {
         }
         break;
     case JN_FUNCTION: an_function(c, n); break;
-    case JN_CLASS: fail(c, n, "unsupported: class"); break;
+    case JN_CLASS: an_class(c, n); break;
     case JN_BLOCK: an_block_body(c, n, n->a); break;
     case JN_IF:
         an_expr(c, n->a);
@@ -767,7 +898,9 @@ static void an_function(comp* c, js_node* fn) {
     f->strict = (fn->flags & JF_STRICT) != 0 || (c->fn && c->fn->strict);
     f->arrow = (fn->flags & JF_ARROW) != 0;
     f->method = (fn->flags & JF_METHOD) != 0;
-    if (fn->flags & (JF_GENERATOR | JF_ASYNC)) fail(c, fn, "unsupported: generator or async function");
+    f->ctor_kind = c->pending_ctor;
+    c->pending_ctor = CK_NONE;
+    if (fn->flags & JF_ASYNC) fail(c, fn, "unsupported: async function");
     map_put(c, fn, f);
     cscope* saved = c->scope;
     cfunc* saved_fn = c->fn;
@@ -791,7 +924,14 @@ static void an_function(comp* c, js_node* fn) {
         if (p->type != JN_IDENT) simple = false;
         declare_target(c, s, p, BK_PARAM);
     }
-    if (!simple) fail(c, fn, "unsupported: parameter patterns or defaults");
+    if (!simple) {
+        f->complex = true;
+        for (cbind* b = s->binds; b; b = b->next) b->tdz = true;
+    }
+    if (f->ctor_kind == CK_DERIVED) {
+        declare(c, s, c->atom_this, BK_LET);
+        declare(c, s, c->atom_ctor, BK_VAR);
+    }
     js_node* body = (fn->flags & JF_EXPR_BODY) ? 0 : fn->c->a;
     hoist_vars(c, s, body);
     declare_lexicals(c, s, body, true);
@@ -805,6 +945,9 @@ static void an_function(comp* c, js_node* fn) {
             f->args_bind = 0;  // declared lazily below when referenced
         }
     }
+    // parameter defaults and computed keys of parameter patterns
+    if (!simple)
+        for (js_node* p = fn->b; p; p = p->next) an_target(c, p);
     if (fn->flags & JF_EXPR_BODY) an_expr(c, fn->c);
     else an_list(c, body, true);
     if (f->args_bind && (f->args_bind->kind == BK_PARAM || f->args_bind->kind == BK_FUNC || is_lexical(f->args_bind->kind)))
@@ -853,14 +996,20 @@ static int8_t op_effect(uint8_t op) {
     case OP_DELETE_NAME: case OP_GET_FIELD_KEEP: case OP_GET_ELEM_KEEP: case OP_CLOSURE: case OP_OBJECT:
     case OP_ARRAY: case OP_REGEXP: case OP_ARGUMENTS:
         return 1;
-    case OP_DECL_ANNEXB: return 1;
+    case OP_DECL_ANNEXB: case OP_GET_ITER: case OP_REST: case OP_NEW_PRIVATE: return 1;
+    case OP_SET_PRIVATE: case OP_SET_SUPER: case OP_SUPER_CALL_SPREAD: case OP_INIT_ELEMENTS: case OP_RUN_FIELDS:
+        return -2;
+    case OP_CLASS_METHOD: return -3;
+    case OP_CLASS_ADD: return -4;
     case OP_DUP2: case OP_GET_NAME_CALL: return 2;
     case OP_POP: case OP_PUT_LOC: case OP_PUT_ENV: case OP_INIT_NAME: case OP_DECL_FUNC: case OP_SET_FIELD:
     case OP_GET_ELEM: case OP_DELETE_ELEM: case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD:
     case OP_EXP: case OP_SHL: case OP_SAR: case OP_SHR: case OP_BAND: case OP_BOR: case OP_BXOR: case OP_EQ:
     case OP_NE: case OP_SEQ: case OP_SNE: case OP_LT: case OP_GT: case OP_LE: case OP_GE: case OP_IN:
     case OP_INSTANCEOF: case OP_JF: case OP_JT: case OP_RET: case OP_THROW: case OP_DEF_FIELD: case OP_SET_PROTO:
-    case OP_APPEND: case OP_WITH: case OP_SET_VAR:
+    case OP_APPEND: case OP_WITH: case OP_SET_VAR: case OP_SPREAD: case OP_OBJ_REST: case OP_COPY_DATA:
+    case OP_NEW_SPREAD: case OP_GET_PRIVATE: case OP_HAS_PRIVATE: case OP_GET_SUPER: case OP_CLASS_FIELDS:
+    case OP_THROW_IF_INIT: case OP_YIELD: case OP_YIELD_RAW:
         return -1;
     case OP_SET_ELEM: case OP_DEF_ELEM: case OP_DEF_GETTER: case OP_DEF_SETTER: case OP_END_FINALLY: return -2;
     default: return 0;
@@ -966,7 +1115,7 @@ static cref resolve(comp* c, js_atom* name) {
 }
 
 static bool needs_tdz(cbind* b) {
-    return b && is_lexical(b->kind);
+    return b && (is_lexical(b->kind) || b->tdz);
 }
 
 static void emit_get(comp* c, js_atom* name) {
@@ -1052,7 +1201,10 @@ static void alloc_scope(comp* c, cscope* s) {
     s->env_size = env;
     s->has_env = env > 0 || (s->type == CS_FUNC && s->fn->has_eval) || (s->type == CS_EVAL);
     for (cbind* b = s->binds; b; b = b->next) {
-        if (s->type == CS_FUNC && b->kind == BK_PARAM) {
+        if (s->type == CS_FUNC && b->kind == BK_PARAM && s->fn->complex) {
+            // bound from the argument slots by the prologue, in order
+            if (!b->env) b->slot = c->fn->nlocals++;
+        } else if (s->type == CS_FUNC && b->kind == BK_PARAM) {
             // the frame slot of the last parameter with the name
             uint32_t i = 0;
             for (js_node* p = s->fn->node->b; p; p = p->next, i++)
@@ -1196,6 +1348,39 @@ static bool static_key(comp* c, js_node* k, jsv* out) {
 }
 
 // key on the stack (computed) or as an atom operand
+static void cg_this(comp* c) {
+    if (in_derived_ctor(c)) emit_get(c, c->atom_this);  // ReferenceError before super()
+    else op(c, OP_THIS);
+}
+
+// a member whose property is a private name or whose object is super
+static bool special_member(js_node* m) {
+    return m->type == JN_MEMBER && (m->a->type == JN_SUPER || (m->b && m->b->type == JN_PRIVATE_NAME));
+}
+
+// special member: pushes its base (object, or this for super) and key
+static void cg_special_ref(comp* c, js_node* m) {
+    if (m->a->type == JN_SUPER) cg_this(c);
+    else cg_expr(c, m->a);
+    if (m->b->type == JN_PRIVATE_NAME) {
+        emit_get(c, priv_atom(c, m->b->v.atom));
+    } else if (m->flags & JF_COMPUTED) {
+        cg_expr(c, m->b);
+        op(c, OP_TO_PROPKEY);
+    } else {
+        op_const(c, ratom(c, m->b->v.atom));
+    }
+}
+
+static uint8_t special_get(js_node* m, bool keep) {
+    if (m->a->type == JN_SUPER) return keep ? OP_GET_SUPER_KEEP : OP_GET_SUPER;
+    return keep ? OP_GET_PRIVATE_KEEP : OP_GET_PRIVATE;
+}
+
+static uint8_t special_set(js_node* m) {
+    return m->a->type == JN_SUPER ? OP_SET_SUPER : OP_SET_PRIVATE;
+}
+
 static void emit_get_prop(comp* c, js_node* m, bool keep) {
     // object already on the stack
     if (m->flags & JF_COMPUTED) {
@@ -1248,18 +1433,34 @@ static uint8_t binop(uint8_t tok) {
 }
 
 static bool is_anon_fn(js_node* v) {
-    return v && v->type == JN_FUNCTION && !v->a;  // also parenthesized (IsAnonymousFunctionDefinition)
+    // also parenthesized (IsAnonymousFunctionDefinition)
+    return v && (v->type == JN_FUNCTION || v->type == JN_CLASS) && !v->a;
 }
 
+static void cg_class(comp* c, js_node* n, js_atom* name);
+static void cg_super_call(comp* c, js_node* n);
+static void cg_yield(comp* c, js_node* n);
+static void unwind_to(comp* c, struct cctl* upto);
+
 static void cg_value_named(comp* c, js_node* v, js_atom* name) {
-    if (is_anon_fn(v)) emit_closure(c, v, name);
+    if (is_anon_fn(v) && v->type == JN_CLASS) cg_class(c, v, name);
+    else if (is_anon_fn(v)) emit_closure(c, v, name);
     else cg_expr(c, v);
 }
+
+enum { BM_ASSIGN, BM_VAR, BM_LET };  // how a pattern binds: assignment, var, let / const / parameter
+static void cg_bind(comp* c, js_node* t, int mode);
 
 static void cg_assign(comp* c, js_node* n, bool keep) {
     js_node* t = n->a;
     uint8_t o = n->op;
     bool logical = o == JT_LAND_ASSIGN || o == JT_LOR_ASSIGN || o == JT_COALESCE_ASSIGN;
+    if (o == JT_ASSIGN && (t->type == JN_ARRAY_PATTERN || t->type == JN_OBJECT_PATTERN)) {
+        cg_expr(c, n->b);
+        if (keep) op(c, OP_DUP);
+        cg_bind(c, t, BM_ASSIGN);
+        return;
+    }
     if (t->type == JN_IDENT) {
         if (o == JT_ASSIGN) {
             if (t->flags & JF_PAREN) cg_expr(c, n->b);  // (fn) = function () {}: no name
@@ -1283,25 +1484,24 @@ static void cg_assign(comp* c, js_node* n, bool keep) {
         return;
     }
     if (t->type == JN_MEMBER) {
-        if (t->b && t->b->type == JN_PRIVATE_NAME) {
-            fail(c, t, "unsupported: private names");
-            return;
-        }
-        cg_expr(c, t->a);
-        if (t->flags & JF_COMPUTED) {
-            cg_expr(c, t->b);
+        bool sp = special_member(t);
+        uint8_t get_op = sp ? special_get(t, false) : OP_GET_ELEM, set_op = sp ? special_set(t) : OP_SET_ELEM;
+        if (sp) cg_special_ref(c, t);
+        else cg_expr(c, t->a);
+        if (sp || (t->flags & JF_COMPUTED)) {
+            if (!sp) cg_expr(c, t->b);
             if (o == JT_ASSIGN) {
                 cg_expr(c, n->b);
-                op(c, OP_SET_ELEM);
+                op(c, set_op);
             } else {
-                op(c, OP_TO_KEY);
+                if (!sp) op(c, OP_TO_KEY);
                 op(c, OP_DUP2);
-                op(c, OP_GET_ELEM);  // o k v
+                op(c, get_op);  // o k v
                 if (logical) {
                     uint32_t j = jump(c, o == JT_LAND_ASSIGN ? OP_JF_KEEP : o == JT_LOR_ASSIGN ? OP_JT_KEEP : OP_JNN_KEEP);
                     adj(c, -1);
                     cg_expr(c, n->b);
-                    op(c, OP_SET_ELEM);
+                    op(c, set_op);
                     uint32_t e = jump(c, OP_JMP);
                     adj(c, 2);
                     land(c, j);
@@ -1313,7 +1513,7 @@ static void cg_assign(comp* c, js_node* n, bool keep) {
                 } else {
                     cg_expr(c, n->b);
                     op(c, binop(o));
-                    op(c, OP_SET_ELEM);
+                    op(c, set_op);
                 }
             }
         } else {
@@ -1353,7 +1553,7 @@ static void cg_assign(comp* c, js_node* n, bool keep) {
         if (keep) op(c, OP_UNDEF);
         return;
     }
-    fail(c, t, "unsupported: destructuring assignment");
+    fail(c, t, "invalid assignment target");
 }
 
 static void cg_update(comp* c, js_node* n, bool keep) {
@@ -1374,15 +1574,20 @@ static void cg_update(comp* c, js_node* n, bool keep) {
         return;
     }
     if (t->type == JN_MEMBER) {
-        cg_expr(c, t->a);
-        if (t->flags & JF_COMPUTED) {
-            cg_expr(c, t->b);
-            op(c, OP_TO_KEY);
+        bool sp = special_member(t);
+        uint8_t get_op = sp ? special_get(t, false) : OP_GET_ELEM, set_op = sp ? special_set(t) : OP_SET_ELEM;
+        if (sp) cg_special_ref(c, t);
+        else cg_expr(c, t->a);
+        if (sp || (t->flags & JF_COMPUTED)) {
+            if (!sp) {
+                cg_expr(c, t->b);
+                op(c, OP_TO_KEY);
+            }
             op(c, OP_DUP2);
-            op(c, OP_GET_ELEM);  // o k v
+            op(c, get_op);  // o k v
             if (prefix) {
                 op(c, o);
-                op(c, OP_SET_ELEM);
+                op(c, set_op);
                 if (!keep) op(c, OP_POP);
             } else {
                 op(c, OP_TO_NUMERIC);  // o k n
@@ -1391,7 +1596,7 @@ static void cg_update(comp* c, js_node* n, bool keep) {
                     op(c, OP_ROT4);  // n o k n
                 }
                 op(c, o);
-                op(c, OP_SET_ELEM);
+                op(c, set_op);
                 op(c, OP_POP);
             }
         } else {
@@ -1425,17 +1630,218 @@ static void cg_update(comp* c, js_node* n, bool keep) {
     fail(c, t, "invalid update target");
 }
 
-static void cg_args(comp* c, js_node* a, uint32_t* argc) {
-    *argc = 0;
-    for (; a; a = a->next) {
-        if (a->type == JN_SPREAD) {
-            fail(c, a, "unsupported: spread arguments");
+// ---- destructuring (binding and assignment patterns) ----
+// A value on the stack is bound to a target: an identifier, a member
+// (assignment only), or an array / object pattern. Sources live in locals
+// (the iterator record, the object, a computed key), so element code never
+// digs into the stack.
+
+// An assignment target's reference is evaluated before its value:
+// pushes the member's object (and key). Returns how many values.
+static uint32_t bind_prep(comp* c, js_node* t, int mode) {
+    if (mode != BM_ASSIGN || t->type != JN_MEMBER) return 0;
+    if (special_member(t)) {
+        cg_special_ref(c, t);
+        return 2;
+    }
+    cg_expr(c, t->a);
+    if (t->flags & JF_COMPUTED) {
+        cg_expr(c, t->b);
+        op(c, OP_TO_KEY);
+        return 2;
+    }
+    return 1;
+}
+
+// [reference] v ->
+static void bind_store(comp* c, js_node* t, int mode, uint32_t refs) {
+    switch (t->type) {
+    case JN_IDENT: emit_set(c, t->v.atom, mode == BM_LET, false); return;
+    case JN_MEMBER:
+        if (special_member(t)) op(c, special_set(t));
+        else if (refs == 2) op(c, OP_SET_ELEM);
+        else op_u32(c, OP_SET_FIELD, add_const(c, ratom(c, t->b->v.atom)));
+        op(c, OP_POP);
+        return;
+    case JN_ARRAY_PATTERN: case JN_OBJECT_PATTERN: cg_bind(c, t, mode); return;
+    case JN_CALL:
+        if (!c->fn->strict) {  // Annex B: a ReferenceError at run time
+            op(c, OP_POP);
+            cg_expr(c, t);
+            op(c, OP_POP);
+            op_u32(c, OP_THROW_REF, add_const(c, JS_A(c->vm, JS_ATOM_EMPTY)));
             return;
         }
+        break;
+    default: break;
+    }
+    fail(c, t, "invalid destructuring target");
+}
+
+// v -> v, or the default's value when v is undefined
+static void bind_default(comp* c, js_node* def, js_node* t) {
+    uint32_t j = jump(c, OP_JNUNDEF_KEEP);
+    adj(c, -1);
+    if (t->type == JN_IDENT) cg_value_named(c, def, t->v.atom);
+    else cg_expr(c, def);
+    land(c, j);
+}
+
+static void emit_iter_op(comp* c, uint8_t o, uint32_t it, uint32_t nx) {
+    emit_u8(c, o);
+    emit_u32(c, it);
+    emit_u32(c, nx);
+    adj(c, 1);
+}
+
+static void cg_array_pattern(comp* c, js_node* p, int mode) {
+    uint32_t it = c->fn->nlocals++, nx = c->fn->nlocals++;
+    op(c, OP_GET_ITER);
+    op_u32(c, OP_PUT_LOC, nx);
+    op_u32(c, OP_PUT_LOC, it);
+    // an abrupt completion closes the iterator (unless it was the iterator's own)
+    uint32_t h = jump(c, OP_TRY);
+    for (js_node* e = p->a; e && !c->failed; e = e->next) {
+        if (e->type == JN_HOLE) {
+            emit_iter_op(c, OP_ITER_VALUE, it, nx);
+            op(c, OP_POP);
+            continue;
+        }
+        js_node* t = e;
+        js_node* def = 0;
+        bool rest = e->type == JN_REST;
+        if (rest) t = e->a;
+        else if (e->type == JN_ASSIGN_PATTERN) {
+            t = e->a;
+            def = e->b;
+        }
+        uint32_t refs = bind_prep(c, t, mode);
+        emit_iter_op(c, rest ? OP_ITER_REST : OP_ITER_VALUE, it, nx);
+        if (def) bind_default(c, def, t);
+        bind_store(c, t, mode, refs);
+    }
+    op(c, OP_TRY_END);
+    op_u32(c, OP_ITER_CLOSE, it);
+    uint32_t done = jump(c, OP_JMP);
+    land(c, h);
+    adj(c, 1);  // the exception
+    op_u32(c, OP_ITER_CLOSE_THROW, it);
+    op(c, OP_THROW);
+    land(c, done);
+}
+
+static void cg_object_pattern(comp* c, js_node* p, int mode) {
+    op(c, OP_REQ_COERCIBLE);
+    bool has_rest = false;
+    for (js_node* e = p->a; e; e = e->next)
+        if (e->type == JN_REST) has_rest = true;
+    uint32_t src = c->fn->nlocals++, kt = c->fn->nlocals++, ex = 0;
+    op_u32(c, OP_PUT_LOC, src);
+    if (has_rest) {
+        ex = c->fn->nlocals++;  // the keys taken, for the rest
+        op(c, OP_ARRAY);
+        op_u32(c, OP_PUT_LOC, ex);
+    }
+    for (js_node* e = p->a; e && !c->failed; e = e->next) {
+        if (e->type == JN_REST) {
+            uint32_t refs = bind_prep(c, e->a, mode);
+            op_u32(c, OP_GET_LOC, src);
+            op_u32(c, OP_GET_LOC, ex);
+            op(c, OP_OBJ_REST);
+            bind_store(c, e->a, mode, refs);
+            continue;
+        }
+        js_node* t = e->b;
+        js_node* def = 0;
+        if (t->type == JN_ASSIGN_PATTERN) {
+            def = t->b;
+            t = t->a;
+        }
+        jsv key = JSV_UNDEF;
+        bool st = !(e->flags & JF_COMPUTED) && static_key(c, e->a, &key);
+        if (!st) {
+            cg_expr(c, e->a);
+            op(c, OP_TO_PROPKEY);
+            op_u32(c, OP_PUT_LOC, kt);
+        }
+        if (has_rest) {
+            op_u32(c, OP_GET_LOC, ex);
+            if (st) op_const(c, key);
+            else op_u32(c, OP_GET_LOC, kt);
+            op(c, OP_APPEND);
+            op(c, OP_POP);
+        }
+        uint32_t refs = bind_prep(c, t, mode);
+        op_u32(c, OP_GET_LOC, src);
+        if (st && !jsv_is_num(key)) {
+            op_u32(c, OP_GET_FIELD, add_const(c, key));
+        } else {
+            if (st) op_const(c, key);
+            else op_u32(c, OP_GET_LOC, kt);
+            op(c, OP_GET_ELEM);
+        }
+        if (def) bind_default(c, def, t);
+        bind_store(c, t, mode, refs);
+    }
+}
+
+// v ->
+static void cg_bind(comp* c, js_node* t, int mode) {
+    switch (t->type) {
+    case JN_ARRAY_PATTERN: cg_array_pattern(c, t, mode); return;
+    case JN_OBJECT_PATTERN: cg_object_pattern(c, t, mode); return;
+    case JN_MEMBER:
+        if (mode == BM_ASSIGN && special_member(t)) {
+            // a for-in/of head: the value comes first, then the reference
+            uint32_t tmp = c->fn->nlocals++;
+            op_u32(c, OP_PUT_LOC, tmp);
+            cg_special_ref(c, t);
+            op_u32(c, OP_GET_LOC, tmp);
+            op(c, special_set(t));
+            op(c, OP_POP);
+            return;
+        }
+        if (mode == BM_ASSIGN) {
+            // a for-in/of head: the value comes first, then the reference
+            cg_expr(c, t->a);
+            op(c, OP_SWAP);
+            if (t->flags & JF_COMPUTED) {
+                cg_expr(c, t->b);
+                op(c, OP_SWAP);
+                op(c, OP_SET_ELEM);
+            } else {
+                op_u32(c, OP_SET_FIELD, add_const(c, ratom(c, t->b->v.atom)));
+            }
+            op(c, OP_POP);
+            return;
+        }
+        break;
+    default: break;
+    }
+    bind_store(c, t, mode, 0);
+}
+
+// Pushes the arguments; with a spread among them, one array of them all
+// (returns true: the call is OP_CALL_SPREAD / OP_NEW_SPREAD).
+static bool cg_args(comp* c, js_node* a, uint32_t* argc) {
+    *argc = 0;
+    bool spread = false;
+    for (js_node* x = a; x; x = x->next)
+        if (x->type == JN_SPREAD) spread = true;
+    if (spread) {
+        op(c, OP_ARRAY);
+        for (; a; a = a->next) {
+            cg_expr(c, a->type == JN_SPREAD ? a->a : a);
+            op(c, a->type == JN_SPREAD ? OP_SPREAD : OP_APPEND);
+        }
+        return true;
+    }
+    for (; a; a = a->next) {
         cg_expr(c, a);
         (*argc)++;
     }
     if (*argc > 65535) fail(c, 0, "too many arguments");
+    return false;
 }
 
 static void cg_call_op(comp* c, uint8_t o, uint32_t argc) {
@@ -1448,8 +1854,9 @@ static void cg_object(comp* c, js_node* n) {
     op(c, OP_OBJECT);
     for (js_node* p = n->a; p; p = p->next) {
         if (p->type == JN_SPREAD) {
-            fail(c, p, "unsupported: object spread");
-            return;
+            cg_expr(c, p->a);
+            op(c, OP_COPY_DATA);
+            continue;
         }
         jsv key = JSV_UNDEF;
         bool st = !(p->flags & JF_COMPUTED) && static_key(c, p->a, &key);
@@ -1461,6 +1868,8 @@ static void cg_object(comp* c, js_node* n) {
                 op(c, OP_TO_KEY);  // o k -> o key: TO_KEY wants (obj, key); we have obj below
             }
             emit_closure(c, p->b, 0);
+            op(c, OP_SET_HOME);
+            emit_u8(c, 1);
             op(c, p->op == JP_GET ? OP_DEF_GETTER : OP_DEF_SETTER);
             continue;
         }
@@ -1486,8 +1895,13 @@ static void cg_object(comp* c, js_node* n) {
             continue;
         }
         if (st) {
-            if (p->flags & JF_METHOD) emit_closure(c, p->b, hint);
-            else cg_value_named(c, p->b, hint);
+            if (p->flags & JF_METHOD) {
+                emit_closure(c, p->b, hint);
+                op(c, OP_SET_HOME);
+                emit_u8(c, 0);
+            } else {
+                cg_value_named(c, p->b, hint);
+            }
             if (jsv_is_num(key)) {
                 op_const(c, key);
                 op(c, OP_SWAP);
@@ -1499,7 +1913,12 @@ static void cg_object(comp* c, js_node* n) {
             cg_expr(c, p->a);
             op(c, OP_TO_KEY);
             if (is_anon_fn(p->b) || (p->flags & JF_METHOD)) {
-                emit_closure(c, p->b, 0);
+                if (p->b->type == JN_CLASS) cg_class(c, p->b, 0);
+                else emit_closure(c, p->b, 0);
+                if (p->flags & JF_METHOD) {
+                    op(c, OP_SET_HOME);
+                    emit_u8(c, 1);
+                }
                 op(c, OP_SET_NAME_FN_KEY);
             } else {
                 cg_expr(c, p->b);
@@ -1542,7 +1961,8 @@ static void cg_expr(comp* c, js_node* n) {
     case JN_NULL: op(c, OP_NULL); return;
     case JN_TRUE: op(c, OP_TRUE); return;
     case JN_FALSE: op(c, OP_FALSE); return;
-    case JN_THIS: op(c, OP_THIS); return;
+    case JN_THIS: cg_this(c); return;
+    case JN_PRIVATE_NAME: emit_get(c, priv_atom(c, n->v.atom)); return;  // #x in o
     case JN_IDENT:
         if (atom_is(n->v.atom, "undefined") && resolve(c, n->v.atom).where == 2) {
             op_u32(c, OP_GET_NAME, name_const(c, n->v.atom));
@@ -1562,8 +1982,8 @@ static void cg_expr(comp* c, js_node* n) {
         for (js_node* e = n->a; e; e = e->next) {
             if (e->type == JN_HOLE) op(c, OP_APPEND_HOLE);
             else if (e->type == JN_SPREAD) {
-                fail(c, e, "unsupported: array spread");
-                return;
+                cg_expr(c, e->a);
+                op(c, OP_SPREAD);
             } else {
                 cg_expr(c, e);
                 op(c, OP_APPEND);
@@ -1645,9 +2065,10 @@ static void cg_expr(comp* c, js_node* n) {
     case JN_TAGGED: fail(c, n, "unsupported: tagged template"); return;
     case JN_CHAIN: fail(c, n, "unsupported: optional chaining"); return;
     case JN_SUPER: fail(c, n, "unsupported: super"); return;
-    case JN_CLASS: fail(c, n, "unsupported: class"); return;
+    case JN_CLASS: cg_class(c, n, 0); return;
     case JN_BIGINT: fail(c, n, "unsupported: BigInt"); return;
-    case JN_YIELD: case JN_AWAIT: fail(c, n, "unsupported: generators"); return;
+    case JN_YIELD: cg_yield(c, n); return;
+    case JN_AWAIT: fail(c, n, "unsupported: await"); return;
     case JN_IMPORT_CALL: fail(c, n, "unsupported: import()"); return;
     default: fail(c, n, "unsupported expression"); return;
     }
@@ -1676,7 +2097,7 @@ static void cg_expr(comp* c, js_node* n) {
         js_node* lvl = sp[i];
         js_node* parent = i > 0 ? sp[i - 1] : 0;
         if (lvl == bottom) {
-            if (lvl->type == JN_CALL || lvl->type == JN_NEW) {
+            if (lvl->type == JN_CALL || lvl->type == JN_NEW || special_member(lvl)) {
                 cg_chain_level(c, lvl, parent);
             } else {
                 cg_expr(c, lvl->a);
@@ -1713,7 +2134,8 @@ static void cg_chain_level(comp* c, js_node* n, js_node* parent) {
     switch (n->type) {
     case JN_BINARY:
         cg_expr(c, n->b);
-        op(c, binop(n->op));
+        if (n->op == JT_IN && n->a->type == JN_PRIVATE_NAME) op(c, OP_HAS_PRIVATE);  // #x in o
+        else op(c, binop(n->op));
         return;
     case JN_LOGICAL: {
         uint32_t j = jump(c, n->op == JT_AND ? OP_JF_KEEP : n->op == JT_OR ? OP_JT_KEEP : OP_JNN_KEEP);
@@ -1727,8 +2149,12 @@ static void cg_chain_level(comp* c, js_node* n, js_node* parent) {
             fail(c, n, "unsupported: optional chaining");
             return;
         }
-        if (n->b->type == JN_PRIVATE_NAME) {
-            fail(c, n, "unsupported: private names");
+        if (special_member(n)) {
+            // the base was not compiled below: this level is the whole member
+            bool call = parent && parent->type == JN_CALL && parent->a == n;
+            cg_special_ref(c, n);
+            op(c, special_get(n, call));
+            if (call) op(c, OP_SWAP);
             return;
         }
         // a method call applies the member with the object kept
@@ -1741,6 +2167,10 @@ static void cg_chain_level(comp* c, js_node* n, js_node* parent) {
             return;
         }
         js_node* callee = n->a;
+        if (callee->type == JN_SUPER) {
+            cg_super_call(c, n);
+            return;
+        }
         bool method = callee->type == JN_MEMBER && !(callee->flags & JF_PAREN && 0);
         // the callee was applied by the level below when it is a member (f this on the stack)
         bool below = callee->type == JN_BINARY || callee->type == JN_LOGICAL || callee->type == JN_MEMBER ||
@@ -1751,16 +2181,22 @@ static void cg_chain_level(comp* c, js_node* n, js_node* parent) {
             op(c, OP_UNDEF);  // a computed callee value: this is undefined
         }
         uint32_t argc;
-        cg_args(c, n->b, &argc);
+        bool spread = cg_args(c, n->b, &argc);
         bool direct_eval = callee->type == JN_IDENT && atom_is(callee->v.atom, "eval");
-        cg_call_op(c, direct_eval ? OP_CALL_EVAL : OP_CALL, argc);
+        if (spread) {
+            op(c, OP_CALL_SPREAD);
+            emit_u8(c, direct_eval);
+            adj(c, -2);  // f this arr -> r
+        } else {
+            cg_call_op(c, direct_eval ? OP_CALL_EVAL : OP_CALL, argc);
+        }
         return;
     }
     case JN_NEW: {
         cg_expr(c, n->a);
         uint32_t argc;
-        cg_args(c, n->b, &argc);
-        cg_call_op(c, OP_NEW, argc);
+        if (cg_args(c, n->b, &argc)) op(c, OP_NEW_SPREAD);
+        else cg_call_op(c, OP_NEW, argc);
         return;
     }
     }
@@ -1769,6 +2205,23 @@ static void cg_chain_level(comp* c, js_node* n, js_node* parent) {
 // ---- functions ----
 
 static js_code* cg_function_code(comp* c, cfunc* f);
+
+// a function's compiled code as a constant (for OP_CLASS), or -1
+static int64_t code_const(comp* c, js_node* fn, jsv name) {
+    cfunc* f = (cfunc*) map_get(c, fn);
+    if (!f) {
+        fail(c, fn, "internal: function not analyzed");
+        return -1;
+    }
+    cfunc* saved = c->fn;
+    cscope* saved_scope = c->scope;
+    js_code* code = cg_function_code(c, f);
+    c->fn = saved;
+    c->scope = saved_scope;
+    if (!code) return -1;
+    code->name = name;
+    return add_const(c, JSV_MK(JSV_TAG_OBJ, 0) | (uintptr_t) code);
+}
 
 static void emit_closure(comp* c, js_node* fn, js_atom* name_hint) {
     cfunc* f = (cfunc*) map_get(c, fn);
@@ -1804,12 +2257,223 @@ static void emit_closure(comp* c, js_node* fn, js_atom* name_hint) {
     op_u32(c, OP_CLOSURE, k);
 }
 
+// v -> (returns it: finally blocks and for-of iterators on the way run first)
+static void cg_return_tail(comp* c) {
+    bool through = false;
+    for (cctl* t = c->fn->ctl; t; t = t->prev)
+        if (t->type == CT_FINALLY_TRY || t->type == CT_FINALLY_BODY || t->type == CT_FOR_OF) through = true;
+    if (through) {
+        if (!c->fn->ret_slot) c->fn->ret_slot = ++c->fn->nlocals;
+        op_u32(c, OP_PUT_LOC, c->fn->ret_slot - 1);
+        int32_t d = c->fn->depth;
+        unwind_to(c, 0);
+        c->fn->depth = d;
+        op_u32(c, OP_GET_LOC, c->fn->ret_slot - 1);
+    }
+    op(c, OP_RET);
+}
+
+// yield / yield*: resumed with (received, mode) - next continues, throw
+// throws, return returns through the finally blocks
+static void cg_yield(comp* c, js_node* n) {
+    if (!(n->flags & JF_DELEGATE)) {
+        cg_expr(c, n->a);
+        op(c, OP_YIELD);
+        adj(c, 2);
+        uint32_t ret = jump(c, OP_GEN_RESUME);
+        adj(c, -1);
+        uint32_t after = jump(c, OP_JMP);
+        land(c, ret);
+        cg_return_tail(c);
+        adj(c, 1);
+        land(c, after);
+        return;
+    }
+    uint32_t it = c->fn->nlocals++, nx = c->fn->nlocals++;
+    cg_expr(c, n->a);
+    op(c, OP_GET_ITER);
+    op_u32(c, OP_PUT_LOC, nx);
+    op_u32(c, OP_PUT_LOC, it);
+    op(c, OP_UNDEF);
+    op_u32(c, OP_INT, 0);
+    uint32_t top = pc(c);
+    emit_u8(c, OP_DELEGATE);
+    emit_u32(c, it);
+    emit_u32(c, nx);
+    uint32_t done = pc(c);
+    emit_u32(c, 0);
+    uint32_t ret = pc(c);
+    emit_u32(c, 0);
+    adj(c, -1);
+    op(c, OP_YIELD_RAW);
+    adj(c, 2);  // (received, mode) on resume
+    op_u32(c, OP_JMP, top);
+    adj(c, -1);
+    patch(c, ret, pc(c));
+    cg_return_tail(c);
+    adj(c, 1);
+    patch(c, done, pc(c));
+}
+
+// ---- classes ----
+
+// a binding's raw value, TDZ marker and all
+static void emit_get_raw(comp* c, js_atom* name) {
+    cref r = resolve(c, name);
+    if (r.where == 0) {
+        op_u32(c, OP_GET_LOC, r.b->slot);
+    } else if (r.where == 1) {
+        op(c, OP_GET_ENV);
+        emit_u16(c, r.hops);
+        emit_u32(c, r.b->slot);
+    } else {
+        fail(c, 0, "internal: hidden binding not found");
+    }
+}
+
+// super(args) in a derived constructor (or an arrow in one); n NULL: the
+// implicit constructor's, which passes its own arguments on
+static void cg_super_call(comp* c, js_node* n) {
+    if (!in_derived_ctor(c)) {
+        fail(c, n, "'super' keyword unexpected here");
+        return;
+    }
+    emit_get(c, c->atom_ctor);
+    op(c, OP_NEW_TARGET);
+    uint32_t argc = 0;
+    if (!n) {
+        op_u32(c, OP_REST, 0);
+        op(c, OP_SUPER_CALL_SPREAD);
+    } else if (cg_args(c, n->b, &argc)) {
+        op(c, OP_SUPER_CALL_SPREAD);
+    } else {
+        emit_u8(c, OP_SUPER_CALL);
+        emit_u16(c, (uint16_t) argc);
+        adj(c, -(int32_t) argc - 1);
+    }
+    // this is bound once, then the class's instance elements run on it
+    op(c, OP_DUP);
+    emit_get_raw(c, c->atom_this);
+    op(c, OP_THROW_IF_INIT);
+    emit_set(c, c->atom_this, true, false);
+    emit_get(c, c->atom_ctor);
+    emit_get(c, c->atom_this);
+    op(c, OP_RUN_FIELDS);
+}
+
+// A derived constructor returns its this for undefined (ReferenceError
+// when super() never ran); v -> v'
+static void cg_derived_return(comp* c) {
+    uint32_t j = jump(c, OP_JNUNDEF_KEEP);
+    adj(c, -1);
+    emit_get(c, c->atom_this);
+    land(c, j);
+}
+
+// ClassDefinitionEvaluation -> F. F, the prototype and the element lists
+// wait in locals while elements (with their computed keys) are evaluated
+// in order; static elements run last, after the inner name is bound.
+static void cg_class(comp* c, js_node* n, js_atom* name) {
+    cscope* s = (cscope*) map_get(c, n);
+    if (!s) {
+        fail(c, n, "internal: class not analyzed");
+        return;
+    }
+    cctl envctl;
+    alloc_scope(c, s);
+    c->scope = s;
+    if (s->has_env) {
+        push_env(c, s, JS_ENV_DECL);
+        push_ctl(c, &envctl, CT_ENV);
+    }
+    for (cbind* b = s->binds; b; b = b->next) {
+        if (b->name->len && b->name->s[0] == '#' && (!n->a || b->name != n->a->v.atom)) {
+            op_u32(c, OP_NEW_PRIVATE, add_const(c, ratom(c, b->name)));
+        } else {
+            op_u32(c, OP_CONST, add_const(c, JSV_UNINIT));
+        }
+        emit_set(c, b->name, true, false);
+    }
+    if (n->b) cg_expr(c, n->b);
+    js_node* ctor = 0;
+    for (js_node* e = n->c; e; e = e->next)
+        if (e->op == JC_CONSTRUCTOR) ctor = e->b;
+    if (!ctor) ctor = (js_node*) map_get(c, (js_node*) ((uintptr_t) n + 1));
+    jsv cname = n->a ? ratom(c, n->a->v.atom) : name ? ratom(c, name) : JS_A(c->vm, JS_ATOM_EMPTY);
+    int64_t k = ctor ? code_const(c, ctor, cname) : -1;
+    if (k < 0) return;
+    op_u32(c, OP_CLASS, (uint32_t) k);
+    emit_u8(c, n->b != 0);
+    adj(c, n->b ? 1 : 2);
+    uint32_t lf = c->fn->nlocals++, lp = c->fn->nlocals++, li = c->fn->nlocals++, ls = c->fn->nlocals++;
+    op_u32(c, OP_PUT_LOC, lp);
+    op_u32(c, OP_PUT_LOC, lf);
+    op(c, OP_ARRAY);
+    op_u32(c, OP_PUT_LOC, li);
+    op(c, OP_ARRAY);
+    op_u32(c, OP_PUT_LOC, ls);
+    for (js_node* e = n->c; e && !c->failed; e = e->next) {
+        if (e->op == JC_CONSTRUCTOR) continue;
+        bool st = (e->flags & JF_STATIC) != 0;
+        bool priv = e->a && e->a->type == JN_PRIVATE_NAME;
+        uint32_t home = st ? lf : lp, list = st ? ls : li;
+        bool add = priv || e->op == JC_FIELD || e->op == JC_STATIC_BLOCK;  // a record, not a definition now
+        if (add) op_u32(c, OP_GET_LOC, list);
+        op_u32(c, OP_GET_LOC, home);
+        // the key
+        jsv key;
+        if (e->op == JC_STATIC_BLOCK) op(c, OP_UNDEF);
+        else if (priv) emit_get(c, priv_atom(c, e->a->v.atom));
+        else if (!(e->flags & JF_COMPUTED) && static_key(c, e->a, &key)) op_const(c, key);
+        else {
+            cg_expr(c, e->a);
+            op(c, OP_TO_PROPKEY);
+        }
+        // the function
+        js_node* fn = e->op == JC_FIELD || e->op == JC_STATIC_BLOCK ? (js_node*) map_get(c, e) : e->b;
+        if (fn) emit_closure(c, fn, 0);
+        else op(c, OP_UNDEF);
+        uint8_t kind;
+        if (add) {
+            if (e->op == JC_STATIC_BLOCK) kind = 5;  // CE_BLOCK
+            else if (e->op == JC_FIELD) kind = priv ? 1 : 0;
+            else kind = e->op == JC_GET ? 3 : e->op == JC_SET ? 4 : 2;
+            op(c, OP_CLASS_ADD);
+        } else {
+            kind = e->op == JC_GET ? 1 : e->op == JC_SET ? 2 : 0;
+            op(c, OP_CLASS_METHOD);
+        }
+        emit_u8(c, kind);
+    }
+    op_u32(c, OP_GET_LOC, lf);
+    op_u32(c, OP_GET_LOC, li);
+    op(c, OP_CLASS_FIELDS);
+    if (n->a) {
+        op(c, OP_DUP);
+        emit_set(c, n->a->v.atom, true, false);
+    }
+    op_u32(c, OP_GET_LOC, lf);
+    op_u32(c, OP_GET_LOC, ls);
+    op(c, OP_INIT_ELEMENTS);
+    if (s->has_env) {
+        op(c, OP_POP_ENV);
+        pop_ctl(c, &envctl);
+    }
+    c->scope = s->parent;
+}
+
 static void cg_body_prologue(comp* c, cfunc* f, js_node* body_list) {
     cscope* s = f->scope;
     c->scope = s;
+    // a base class's instance elements come before anything of the body
+    if (f->ctor_kind == CK_BASE) {
+        op(c, OP_CALLEE);
+        op(c, OP_THIS);
+        op(c, OP_RUN_FIELDS);
+    }
     // captured parameters move into the environment
     for (cbind* b = s->binds; b; b = b->next) {
-        if (b->kind == BK_PARAM && b->env) {
+        if (b->kind == BK_PARAM && b->env && !f->complex) {
             op_u32(c, OP_GET_LOC, b->pslot);
             op(c, OP_PUT_ENV);
             emit_u16(c, 0);
@@ -1833,6 +2497,31 @@ static void cg_body_prologue(comp* c, cfunc* f, js_node* body_list) {
         }
         emit_set(c, f->args_bind->name, true, false);
     }
+    if (f->complex) {
+        // IteratorBindingInitialization of the formals, left to right; each
+        // name is in TDZ until its own parameter is bound
+        for (cbind* b = s->binds; b; b = b->next) {
+            if (b->kind == BK_PARAM) {
+                op_u32(c, OP_CONST, add_const(c, JSV_UNINIT));
+                emit_set(c, b->name, true, false);
+            }
+        }
+        uint32_t i = 0;
+        for (js_node* p = f->node->b; p && !c->failed; p = p->next, i++) {
+            if (p->type == JN_REST) {
+                op_u32(c, OP_REST, i);
+                cg_bind(c, p->a, BM_LET);
+                continue;
+            }
+            op_u32(c, OP_GET_LOC, i);
+            if (p->type == JN_ASSIGN_PATTERN) {
+                bind_default(c, p->b, p->a);
+                cg_bind(c, p->a, BM_LET);
+            } else {
+                cg_bind(c, p, BM_LET);
+            }
+        }
+    }
     for (cbind* b = s->binds; b; b = b->next) {
         if (is_lexical(b->kind)) {
             op_u32(c, OP_CONST, add_const(c, JSV_UNINIT));
@@ -1840,6 +2529,10 @@ static void cg_body_prologue(comp* c, cfunc* f, js_node* body_list) {
         }
     }
     hoist_functions(c, s, body_list, true);
+    if (f->ctor_kind == CK_DERIVED) {
+        op(c, OP_CALLEE);
+        emit_set(c, c->atom_ctor, true, false);
+    }
 }
 
 // Rewrites the name scope's callee binding to read the running function
@@ -1885,8 +2578,24 @@ static js_code* cg_function_code(comp* c, cfunc* f) {
     (void) nparams;
     js_node* body = (fn->flags & JF_EXPR_BODY) ? 0 : fn->c->a;
     cg_body_prologue(c, f, body);
+    if (fn->flags & JF_GENERATOR) {
+        // the call returns the generator; the first next() resumes here
+        op(c, OP_GEN_START);
+        adj(c, 2);
+        op(c, OP_POP);
+        op(c, OP_POP);
+    }
     if (fn->flags & JF_EXPR_BODY) {
         cg_expr(c, fn->c);
+        op(c, OP_RET);
+    } else if (f->ctor_kind == CK_DERIVED) {
+        if (f->default_ctor) {
+            cg_super_call(c, 0);
+            op(c, OP_POP);
+        } else {
+            cg_stmts(c, body);
+        }
+        emit_get(c, c->atom_this);
         op(c, OP_RET);
     } else {
         cg_stmts(c, body);
@@ -1932,13 +2641,15 @@ static js_code* finish_code(comp* c, cfunc* f, js_node* fn) {
     if (f->strict) flags |= JS_CODE_STRICT;
     if (fn) {
         if (f->arrow) flags |= JS_CODE_ARROW;
+        else if (f->ctor_kind) flags |= JS_CODE_CTOR | JS_CODE_CLASS | (f->ctor_kind == CK_DERIVED ? JS_CODE_DERIVED : 0);
         else if (!f->method && !(fn->flags & (JF_GENERATOR | JF_ASYNC))) flags |= JS_CODE_CTOR;
-        if (f->method) flags |= JS_CODE_METHOD;
+        if (f->method && !f->ctor_kind) flags |= JS_CODE_METHOD;
+        if (fn->flags & JF_GENERATOR) flags |= JS_CODE_GENERATOR;
         uint32_t np = 0, slots = 0;
         bool counting = true;
         for (js_node* p = fn->b; p; p = p->next) {
             slots++;
-            if (p->type != JN_IDENT) counting = false;
+            if (p->type == JN_ASSIGN_PATTERN || p->type == JN_REST) counting = false;  // ExpectedArgumentCount
             if (counting) np++;
         }
         k->nparams = (uint16_t) np;
@@ -1994,6 +2705,11 @@ static void unwind_to(comp* c, cctl* upto) {
         case CT_ENV: emit_u8(c, OP_POP_ENV); break;
         case CT_TRY: emit_u8(c, OP_TRY_END); break;
         case CT_FOR_IN: break;
+        case CT_FOR_OF:  // the loop's iterator is closed (finally_pc: its local)
+            emit_u8(c, OP_TRY_END);
+            emit_u8(c, OP_ITER_CLOSE);
+            emit_u32(c, t->finally_pc);
+            break;
         case CT_FINALLY_BODY:
             emit_u8(c, OP_POP);
             emit_u8(c, OP_POP);
@@ -2042,9 +2758,13 @@ static void cg_jump_out(comp* c, js_node* n, bool cont) {
         fail(c, n, "jump target not found");
         return;
     }
-    // continue L: unwind to the loop entry; break L: to the label entry
+    // continue L: unwind to the loop entry (a for-of's iterator stays open); break L: to the label entry
+    cctl* upto = t;
+    if (cont)
+        for (cctl* x = c->fn->ctl; x && x != t; x = x->prev)
+            if (x->prev == t && x->type == CT_FOR_OF) upto = x;
     int32_t d = c->fn->depth;
-    unwind_to(c, t);
+    unwind_to(c, upto);
     c->fn->depth = d;
     emit_u8(c, OP_JMP);
     put_patch(c, cont ? &t->conts : &t->breaks, pc(c));
@@ -2064,8 +2784,9 @@ static void cg_loop_body(comp* c, js_node* body, cctl* loop) {
 static void cg_var_decl(comp* c, js_node* n) {
     for (js_node* d = n->a; d; d = d->next) {
         if (d->a->type != JN_IDENT) {
-            fail(c, d, "unsupported: destructuring declaration");
-            return;
+            cg_expr(c, d->b);
+            cg_bind(c, d->a, n->op == JV_VAR ? BM_VAR : BM_LET);
+            continue;
         }
         if (d->b) {
             cg_value_named(c, d->b, d->a->v.atom);
@@ -2077,9 +2798,16 @@ static void cg_var_decl(comp* c, js_node* n) {
     }
 }
 
+// for-in / for-of. The head's let / const names exist (in TDZ) while its
+// expression runs; each iteration then binds them in a new environment.
+// for-of keeps its iterator record in two locals and a try record around
+// the loop: a throw closes the iterator, a break / return out closes it
+// through unwind_to (CT_FOR_OF), exhaustion or a throw from the iterator
+// itself doesn't.
 static void cg_for_in(comp* c, js_node* n, cctl* loop) {
     cscope* s = (cscope*) map_get(c, n);
     cctl envctl;
+    bool of = n->type == JN_FOR_OF;
     alloc_scope(c, s);
     c->scope = s;
     if (s->has_env) {
@@ -2090,82 +2818,66 @@ static void cg_for_in(comp* c, js_node* n, cctl* loop) {
         op_u32(c, OP_CONST, add_const(c, JSV_UNINIT));
         emit_set(c, b->name, true, false);
     }
-    if (n->a && n->a->type == JN_VAR && n->a->op == JV_VAR && n->a->a->b) {
+    js_node* t = n->a;
+    if (t->type == JN_VAR && t->op == JV_VAR && t->a->b) {
         // for (var x = init in o): Annex B
-        cg_value_named(c, n->a->a->b, n->a->a->a->v.atom);
-        emit_set(c, n->a->a->a->v.atom, false, false);
+        cg_value_named(c, t->a->b, t->a->a->v.atom);
+        emit_set(c, t->a->a->v.atom, false, false);
     }
     cg_expr(c, n->b);
     if (s->has_env) {
         op(c, OP_POP_ENV);  // the head's environment ends before the loop (each iteration gets a new one)
+        pop_ctl(c, &envctl);
     }
-    if (n->type == JN_FOR_OF) {
-        fail(c, n, "unsupported: for-of");
-        return;
+    uint32_t it = c->fn->nlocals++, nx = 0, h = 0;
+    cctl forof;
+    if (of) {
+        nx = c->fn->nlocals++;
+        op(c, OP_GET_ITER);
+        op_u32(c, OP_PUT_LOC, nx);
+        op_u32(c, OP_PUT_LOC, it);
+        h = jump(c, OP_TRY);
+        push_ctl(c, &forof, CT_FOR_OF);
+        forof.finally_pc = it;
+    } else {
+        op(c, OP_FOR_IN);
+        op_u32(c, OP_PUT_LOC, it);
     }
-    uint32_t it = c->fn->nlocals++;
-    op(c, OP_FOR_IN);
-    op_u32(c, OP_PUT_LOC, it);
     uint32_t top = pc(c);
-    emit_u8(c, OP_FOR_IN_NEXT);
+    emit_u8(c, of ? OP_ITER_STEP : OP_FOR_IN_NEXT);
     emit_u32(c, it);
+    if (of) emit_u32(c, nx);
     uint32_t exit = pc(c);
     emit_u32(c, 0);
     adj(c, 1);
-    // the key -> the target
-    if (s->has_env) push_env(c, s, JS_ENV_DECL);
-    js_node* t = n->a;
-    if (t->type == JN_VAR) {
-        js_node* id = t->a->a;
-        if (id->type != JN_IDENT) {
-            fail(c, id, "unsupported: destructuring in for-in");
-            return;
-        }
-        emit_set(c, id->v.atom, t->op != JV_VAR, false);
-    } else if (t->type == JN_IDENT) {
-        emit_set(c, t->v.atom, false, false);
-    } else if (t->type == JN_MEMBER) {
-        // key -> o key ... : evaluate the reference after the key
-        cg_expr(c, t->a);
-        op(c, OP_SWAP);
-        if (t->flags & JF_COMPUTED) {
-            cg_expr(c, t->b);
-            op(c, OP_SWAP);
-            op(c, OP_SET_ELEM);
-        } else {
-            op_u32(c, OP_SET_FIELD, add_const(c, ratom(c, t->b->v.atom)));
-        }
-        op(c, OP_POP);
-    } else if (t->type == JN_CALL && !c->fn->strict) {
-        op(c, OP_POP);
-        cg_expr(c, t);
-        op(c, OP_POP);
-        op_u32(c, OP_THROW_REF, add_const(c, JS_A(c->vm, JS_ATOM_EMPTY)));
-    } else {
-        fail(c, t, "unsupported: destructuring in for-in");
-        return;
-    }
+    // the value -> the target, in this iteration's environment
     cctl body_env;
     if (s->has_env) {
-        // reuse the loop's env entry for jumps out of the body
-        if (s->has_env) {
-            pop_ctl(c, &envctl);
-            push_ctl(c, &body_env, CT_ENV);
-        }
+        push_env(c, s, JS_ENV_DECL);
+        push_ctl(c, &body_env, CT_ENV);
     }
-    cctl* saved_prev = loop->prev;
-    (void) saved_prev;
+    if (t->type == JN_VAR) cg_bind(c, t->a->a, t->op == JV_VAR ? BM_VAR : BM_LET);
+    else cg_bind(c, t, BM_ASSIGN);
     cg_loop_body(c, n->d, loop);
-    if (s->has_env) op(c, OP_POP_ENV);
+    if (s->has_env) {
+        op(c, OP_POP_ENV);
+        pop_ctl(c, &body_env);
+    }
     uint32_t cont_target = pc(c);  // a continue has popped the body environment already
     op_u32(c, OP_JMP, top);
-    adj(c, 0);
     land(c, exit);
-    if (s->has_env) pop_ctl(c, &body_env);
+    if (of) {
+        pop_ctl(c, &forof);
+        op(c, OP_TRY_END);
+        uint32_t done = jump(c, OP_JMP);
+        land(c, h);
+        adj(c, 1);  // the exception
+        op_u32(c, OP_ITER_CLOSE_THROW, it);
+        op(c, OP_THROW);
+        land(c, done);
+    }
     c->scope = s->parent;
-    // continue: pop the body env then loop
     patch_list(c, &loop->conts, cont_target);
-    (void) top;
 }
 
 static void cg_loop(comp* c, js_node* n, js_atom** labels, uint32_t nlabels) {
@@ -2342,11 +3054,7 @@ static void cg_try(comp* c, js_node* n) {
             push_ctl(c, &envctl, CT_ENV);
         }
         if (n->b) {
-            if (n->b->type != JN_IDENT) {
-                fail(c, n->b, "unsupported: destructuring catch parameter");
-                return;
-            }
-            emit_set(c, n->b->v.atom, true, false);
+            cg_bind(c, n->b, BM_LET);
         } else {
             op(c, OP_POP);
         }
@@ -2486,18 +3194,8 @@ static void cg_stmt(comp* c, js_node* n) {
     case JN_RETURN: {
         if (n->a) cg_expr(c, n->a);
         else op(c, OP_UNDEF);
-        bool through = false;
-        for (cctl* t = c->fn->ctl; t; t = t->prev)
-            if (t->type == CT_FINALLY_TRY || t->type == CT_FINALLY_BODY) through = true;
-        if (through) {
-            if (!c->fn->ret_slot) c->fn->ret_slot = ++c->fn->nlocals;
-            op_u32(c, OP_PUT_LOC, c->fn->ret_slot - 1);
-            int32_t d = c->fn->depth;
-            unwind_to(c, 0);
-            c->fn->depth = d;
-            op_u32(c, OP_GET_LOC, c->fn->ret_slot - 1);
-        }
-        op(c, OP_RET);
+        if (c->fn->ctor_kind == CK_DERIVED) cg_derived_return(c);
+        cg_return_tail(c);
         return;
     }
     case JN_IF: {
@@ -2547,7 +3245,10 @@ static void cg_stmt(comp* c, js_node* n) {
         pop_ctl(c, &envctl);
         return;
     }
-    case JN_CLASS: fail(c, n, "unsupported: class"); return;
+    case JN_CLASS:
+        cg_class(c, n, 0);
+        emit_set(c, n->a->v.atom, true, false);
+        return;
     case JN_IMPORT: case JN_EXPORT_NAMED: case JN_EXPORT_DEFAULT: case JN_EXPORT_ALL:
         fail(c, n, "unsupported: modules");
         return;
@@ -2597,6 +3298,8 @@ js_code* js_compile(js_vm* vm, const js_program* prog, const uint8_t* src, uint3
     c->source = source;
     c->opts = opts;
     c->mem.min_chunk = 16384;
+    c->atom_this = fake_atom(c, "this", 0);
+    c->atom_ctor = fake_atom(c, "%ctor", 0);
     index_utf16(c);
     vm->no_gc++;
     cfunc* top = (cfunc*) arena_alloc(&c->mem, sizeof(cfunc));

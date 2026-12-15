@@ -431,7 +431,13 @@ jsv js_function_new(js_vm* vm, js_code* code, js_env* env) {
     f->o.h.aux |= JS_O_CALLABLE;
     if (code->flags & JS_CODE_CTOR) f->o.h.aux |= JS_O_CONSTRUCTOR;
     if (!define_name_length(vm, &f->o, code->name, code->nparams)) return JSV_UNDEF;
-    if (code->flags & JS_CODE_CTOR) {
+    if (code->flags & JS_CODE_GENERATOR) {
+        // its prototype property: the generator objects' prototype
+        f->o.proto = vm->proto[JS_PROTO_GENERATOR_FUNCTION];
+        js_object* p = js_obj_new(vm, vm->proto[JS_PROTO_GENERATOR], JS_CLASS_OBJECT, sizeof(js_object));
+        if (!p || !js_define_value(vm, &f->o, JS_A(vm, JS_ATOM_PROTOTYPE), mk_obj(p), JS_P_WRITABLE)) return JSV_UNDEF;
+    }
+    if ((code->flags & JS_CODE_CTOR) && !(code->flags & JS_CODE_CLASS)) {  // OP_CLASS makes a class's
         jsv p = js_obj_plain(vm);
         if (p == JSV_UNDEF) return JSV_UNDEF;
         if (!js_define_value(vm, OBJ(p), JS_A(vm, JS_ATOM_CONSTRUCTOR), mk_obj(f), JS_P_WRITABLE | JS_P_CONFIGURABLE) ||
@@ -456,7 +462,9 @@ jsv js_native_new(js_vm* vm, uint32_t id, uint32_t magic, const char* name, uint
 // SetFunctionName with a property key; prefix "get"/"set" or NULL.
 static int set_fn_name(js_vm* vm, jsv f, jsv key, const char* prefix) {
     jsv name;
-    if (jsv_is_sym(key)) {
+    if (jsv_is_sym(key) && ((js_symbol*) jsv_ptr(key))->h.aux == JS_SYM_PRIVATE) {
+        name = ((js_symbol*) jsv_ptr(key))->desc;  // "#x"
+    } else if (jsv_is_sym(key)) {
         jsv d = ((js_symbol*) jsv_ptr(key))->desc;
         if (d == JSV_UNDEF) {
             name = JS_A(vm, JS_ATOM_EMPTY);
@@ -901,7 +909,7 @@ int js_construct(js_vm* vm, jsv f, uint32_t argc, const jsv* argv, jsv new_targe
     if (!js_is_constructor(f)) return js_throw_error(vm, JS_ERR_TYPE, "not a constructor");
     *out = JSV_UNDEF;
     jsv this_val = JSV_UNDEF;
-    if (OBJ(f)->h.cls == JS_CLASS_FUNCTION) {
+    if (OBJ(f)->h.cls == JS_CLASS_FUNCTION && !(((js_function*) OBJ(f))->code->flags & JS_CODE_DERIVED)) {
         js_object* proto;
         if (js_get_prototype_from_ctor(vm, new_target, JS_PROTO_OBJECT, &proto) < 0) return -1;
         js_object* o = js_obj_new(vm, proto, JS_CLASS_OBJECT, sizeof(js_object));
@@ -1087,6 +1095,324 @@ static int step_limit(js_vm* vm) {
     return js_throw_error(vm, JS_ERR_RANGE, "step limit reached");
 }
 
+// ================= iteration =================
+
+// GetIterator(v, sync)
+int js_get_iterator(js_vm* vm, jsv v, jsv* iter, jsv* next) {
+    jsv m;
+    if (jsv_is_nullish(v)) return js_throw_error_v(vm, JS_ERR_TYPE, "not iterable: ", js_typeof(vm, v));
+    if (js_get(vm, v, vm->sym[JS_SYM_ITERATOR], v, &m) < 0) return -1;
+    if (!js_is_callable(m)) return js_throw_error_v(vm, JS_ERR_TYPE, "not iterable: ", js_typeof(vm, v));
+    jsv it;
+    if (js_call(vm, m, v, 0, 0, &it) < 0) return -1;
+    if (!jsv_is_obj(it)) return js_throw_error(vm, JS_ERR_TYPE, "Result of the Symbol.iterator method is not an object");
+    if (js_get(vm, it, JS_A(vm, JS_ATOM_NEXT), it, next) < 0) return -1;
+    *iter = it;
+    return 0;
+}
+
+// IteratorStep + IteratorValue: *done, else *value
+int js_iter_step(js_vm* vm, jsv iter, jsv next, jsv* value, bool* done) {
+    jsv r;
+    if (js_call(vm, next, iter, 0, 0, &r) < 0) return -1;
+    if (!jsv_is_obj(r)) return js_throw_error(vm, JS_ERR_TYPE, "Iterator result is not an object");
+    jsv d;
+    if (js_get(vm, r, JS_A(vm, JS_ATOM_DONE), r, &d) < 0) return -1;
+    *done = js_to_bool(d);
+    *value = JSV_UNDEF;
+    if (*done) return 0;
+    return js_get(vm, r, JS_A(vm, JS_ATOM_VALUE), r, value);
+}
+
+// IteratorClose: a normal completion calls return() and checks its
+// result; a throw completion keeps the pending exception whatever happens.
+int js_iter_close(js_vm* vm, jsv iter, bool throwing) {
+    jsv exc = vm->exc;
+    bool had = vm->has_exc;
+    vm->exc = JSV_UNDEF;
+    vm->has_exc = false;
+    jsv m, r;
+    int st = js_get(vm, iter, JS_A(vm, JS_ATOM_RETURN), iter, &m);
+    if (st == 0 && !jsv_is_nullish(m)) {
+        if (!js_is_callable(m)) st = js_throw_error(vm, JS_ERR_TYPE, "iterator return is not a function");
+        else st = js_call(vm, m, iter, 0, 0, &r);
+        if (st == 0 && !jsv_is_obj(r)) st = js_throw_error(vm, JS_ERR_TYPE, "Iterator result is not an object");
+    }
+    if (throwing) {
+        vm->exc = exc;
+        vm->has_exc = had;
+        return 0;
+    }
+    return st;
+}
+
+// CopyDataProperties(target, src, excluded keys - an array's elements, or none)
+int js_copy_data(js_vm* vm, js_object* target, jsv src, js_object* excluded) {
+    if (jsv_is_nullish(src)) return 0;
+    jsv o, keys;
+    if (js_to_object(vm, src, &o) < 0) return -1;
+    if (js_own_keys(vm, OBJ(o), &keys, JS_KEYS_STRINGS | JS_KEYS_SYMBOLS) < 0) return -1;
+    js_object* ka = OBJ(keys);
+    for (uint32_t i = 0; i < ka->elen; i++) {
+        jsv key = ka->elems[i];
+        bool skip = false;
+        if (excluded)
+            for (uint32_t j = 0; j < excluded->elen && !skip; j++) skip = excluded->elems[j] == key;
+        if (skip) continue;
+        js_desc d;
+        int r = js_get_own(vm, OBJ(o), key, &d);
+        if (r < 0) return -1;
+        if (!r || !(d.attrs & JS_P_ENUMERABLE)) continue;
+        jsv v;
+        if (js_get(vm, o, key, o, &v) < 0) return -1;
+        js_desc nd = {.value = v, .attrs = JS_P_WRITABLE | JS_P_ENUMERABLE | JS_P_CONFIGURABLE,
+                      .has = JS_D_VALUE | JS_D_WRITABLE | JS_D_ENUMERABLE | JS_D_CONFIGURABLE};
+        if (js_define(vm, target, key, &nd, true) < 0) return -1;
+    }
+    return 0;
+}
+
+// the values of an iterable appended to the array a
+static int spread_into(js_vm* vm, js_object* a, jsv v) {
+    jsv iter, next, x;
+    bool done;
+    if (js_get_iterator(vm, v, &iter, &next) < 0) return -1;
+    for (;;) {
+        if (js_iter_step(vm, iter, next, &x, &done) < 0) return -1;
+        if (done) return 0;
+        if (!js_array_push(vm, a, x)) return oom(vm);
+    }
+}
+
+// an iteration record kept in two locals: the iterator (undefined once
+// done, so nothing closes it) and its next method
+static int iter_next_local(js_vm* vm, jsv* L, uint32_t it, uint32_t nx, jsv* value, bool* done) {
+    if (L[it] == JSV_UNDEF) {
+        *done = true;
+        *value = JSV_UNDEF;
+        return 0;
+    }
+    if (js_iter_step(vm, L[it], L[nx], value, done) < 0) {
+        L[it] = JSV_UNDEF;
+        return -1;
+    }
+    if (*done) L[it] = JSV_UNDEF;
+    return 0;
+}
+
+// ================= classes =================
+
+// class element records: (kind, key, function) triples in an array
+enum { CE_FIELD, CE_PRIV_FIELD, CE_PRIV_METHOD, CE_PRIV_GET, CE_PRIV_SET, CE_BLOCK };
+
+static int private_missing(js_vm* vm, jsv sym, const char* what) {
+    return js_throw_error_v(vm, JS_ERR_TYPE, what, ((js_symbol*) jsv_ptr(sym))->desc);
+}
+
+// InitializeInstanceElements / the static elements: private methods and
+// accessors first, then fields and static blocks in order.
+static int init_elements(js_vm* vm, jsv target, jsv list) {
+    if (!jsv_is_obj(list)) return 0;
+    js_object* o = OBJ(target);
+    for (int pass = 0; pass < 2; pass++) {
+        js_object* l = OBJ(list);
+        for (uint32_t i = 0; i + 2 < l->elen; i += 3) {
+            int kind = (int) jsv_num(l->elems[i]);
+            jsv key = l->elems[i + 1], fn = l->elems[i + 2];
+            bool method = kind == CE_PRIV_METHOD || kind == CE_PRIV_GET || kind == CE_PRIV_SET;
+            if (method != (pass == 0)) continue;
+            if (kind == CE_PRIV_METHOD) {
+                if (js_own_prop(o, key)) return private_missing(vm, key, "Cannot initialize private method twice on the same object: ");
+                if (!js_define_value(vm, o, key, fn, 0)) return oom(vm);
+                continue;
+            }
+            if (kind == CE_PRIV_GET || kind == CE_PRIV_SET) {
+                js_prop* p = js_own_prop(o, key);
+                jsv get = kind == CE_PRIV_GET ? fn : JSV_UNDEF, set = kind == CE_PRIV_SET ? fn : JSV_UNDEF;
+                if (p) {
+                    // the other half of a getter / setter pair from this same pass
+                    if (!(p->attrs & JS_P_ACCESSOR)) return private_missing(vm, key, "Cannot initialize private accessor twice: ");
+                    if (kind == CE_PRIV_GET) set = p->set;
+                    else get = p->value;
+                }
+                if (!js_define_accessor(vm, o, key, get, set, 0)) return oom(vm);
+                continue;
+            }
+            jsv v = JSV_UNDEF;
+            if (fn != JSV_UNDEF && js_call(vm, fn, target, 0, 0, &v) < 0) return -1;
+            if (kind == CE_BLOCK) continue;
+            if (kind == CE_PRIV_FIELD) {
+                if (js_own_prop(o, key)) return private_missing(vm, key, "Cannot initialize private field twice on the same object: ");
+                if (!js_define_value(vm, o, key, v, JS_P_WRITABLE)) return oom(vm);
+                continue;
+            }
+            js_desc d = {.value = v, .attrs = JS_P_WRITABLE | JS_P_ENUMERABLE | JS_P_CONFIGURABLE,
+                         .has = JS_D_VALUE | JS_D_WRITABLE | JS_D_ENUMERABLE | JS_D_CONFIGURABLE};
+            if (js_define(vm, o, key, &d, true) < 0) return -1;
+        }
+    }
+    return 0;
+}
+
+// o.#x: the private element, or a TypeError
+static js_prop* private_elem(js_vm* vm, jsv o, jsv sym) {
+    js_prop* p = jsv_is_obj(o) ? js_own_prop(OBJ(o), sym) : 0;
+    if (!p) private_missing(vm, sym, "Cannot access a private member the object doesn't have: ");
+    return p;
+}
+
+static int get_private(js_vm* vm, jsv o, jsv sym, jsv* out) {
+    js_prop* p = private_elem(vm, o, sym);
+    if (!p) return -1;
+    if (!(p->attrs & JS_P_ACCESSOR)) {
+        *out = p->value;
+        return 0;
+    }
+    jsv g = p->value;
+    if (g == JSV_UNDEF) return private_missing(vm, sym, "Private accessor has no getter: ");
+    return js_call(vm, g, o, 0, 0, out);
+}
+
+static int set_private(js_vm* vm, jsv o, jsv sym, jsv v) {
+    js_prop* p = private_elem(vm, o, sym);
+    if (!p) return -1;
+    if (p->attrs & JS_P_ACCESSOR) {
+        jsv s = p->set, r;
+        if (s == JSV_UNDEF) return private_missing(vm, sym, "Private accessor has no setter: ");
+        return js_call(vm, s, o, 1, &v, &r);
+    }
+    if (!(p->attrs & JS_P_WRITABLE)) return private_missing(vm, sym, "Private method is not writable: ");
+    p->value = v;
+    return 0;
+}
+
+static int super_base(js_vm* vm, js_frame* fr, jsv* out) {
+    jsv home = fr->func ? fr->func->home : JSV_UNDEF;
+    if (!jsv_is_obj(home)) return js_throw_error(vm, JS_ERR_SYNTAX, "'super' keyword unexpected here");
+    js_object* p = OBJ(home)->proto;
+    *out = p ? mk_obj(p) : JSV_NULL;
+    return 0;
+}
+
+// ================= generators =================
+
+static bool grow_tries(js_vm* vm, uint32_t need) {
+    if (need <= vm->try_cap) return true;
+    uint32_t cap = vm->try_cap ? vm->try_cap : 256;
+    while (cap < need) cap *= 2;
+    js_try* t = (js_try*) html_pages_alloc((uint64_t) cap * sizeof(js_try));
+    if (!t) return false;
+    for (uint32_t i = 0; i < vm->ntries; i++) t[i] = vm->tries[i];
+    if (vm->tries) html_pages_free(vm->tries, (uint64_t) vm->try_cap * sizeof(js_try));
+    vm->tries = t;
+    vm->try_cap = cap;
+    return true;
+}
+
+// Moves the top frame's state (stack region from its arguments up to sp,
+// its try records) into the generator; the frame itself is popped by the caller.
+static int gen_save(js_vm* vm, js_generator* g) {
+    uint32_t fi = vm->nframes - 1;
+    js_frame* fr = &vm->frames[fi];
+    uint32_t start = fr->args, n = vm->sp - start;
+    if (n > g->stack_cap) {
+        jsv* b = (jsv*) js_buf_realloc(vm, g->stack, (uint64_t) n * sizeof(jsv));
+        if (!b) return oom(vm);
+        g->stack = b;
+        g->stack_cap = n;
+    }
+    for (uint32_t i = 0; i < n; i++) g->stack[i] = vm->stack[start + i];
+    g->nstack = n;
+    g->frame = *fr;
+    g->frame.base -= start;
+    g->frame.sp_base -= start;
+    g->frame.args = 0;
+    uint32_t nt = 0;
+    while (nt < vm->ntries && vm->tries[vm->ntries - 1 - nt].frame == fi) nt++;
+    js_try* t = nt ? (js_try*) js_buf_realloc(vm, g->tries, (uint64_t) nt * sizeof(js_try)) : g->tries;
+    if (nt && !t) return oom(vm);
+    g->tries = t;
+    for (uint32_t i = 0; i < nt; i++) {
+        g->tries[i] = vm->tries[vm->ntries - nt + i];
+        g->tries[i].sp -= start;
+    }
+    g->ntries = nt;
+    vm->ntries -= nt;
+    return 0;
+}
+
+static jsv iter_result(js_vm* vm, jsv v, bool done) {
+    jsv o = js_obj_plain(vm);
+    if (o == JSV_UNDEF) return o;
+    if (!js_define_value(vm, OBJ(o), JS_A(vm, JS_ATOM_VALUE), v, JS_P_DEFAULT) ||
+        !js_define_value(vm, OBJ(o), JS_A(vm, JS_ATOM_DONE), jsv_bool(done), JS_P_DEFAULT))
+        return JSV_UNDEF;
+    return o;
+}
+
+// GeneratorResume / GeneratorResumeAbrupt
+int js_gen_resume(js_vm* vm, jsv gv, int mode, jsv v, jsv* out) {
+    if (!jsv_is_obj(gv) || OBJ(gv)->h.cls != JS_CLASS_GENERATOR)
+        return js_throw_error(vm, JS_ERR_TYPE, "not a generator object");
+    js_generator* g = (js_generator*) OBJ(gv);
+    if (g->state == JS_GEN_RUNNING) return js_throw_error(vm, JS_ERR_TYPE, "Generator is already running");
+    if (g->state == JS_GEN_START && mode != 0) g->state = JS_GEN_DONE;
+    if (g->state == JS_GEN_DONE) {
+        if (mode == 1) return js_throw(vm, v);
+        *out = iter_result(vm, mode == 2 ? v : JSV_UNDEF, true);
+        return *out == JSV_UNDEF ? oom(vm) : 0;
+    }
+    if (vm->nframes >= JS_MAX_FRAMES || vm->native_depth >= JS_MAX_NATIVE_DEPTH) return stack_overflow(vm);
+    uint32_t at = vm->sp;
+    if ((uint64_t) at + g->nstack + g->frame.code->maxstack + 16 > JS_STACK_SLOTS) return stack_overflow(vm);
+    if (!grow_tries(vm, vm->ntries + g->ntries)) return oom(vm);
+    for (uint32_t i = 0; i < g->nstack; i++) vm->stack[at + i] = g->stack[i];
+    js_frame* fr = &vm->frames[vm->nframes++];
+    *fr = g->frame;
+    fr->base += at;
+    fr->sp_base += at;
+    fr->args += at;
+    fr->ret_sp = at;
+    fr->native_boundary = true;
+    fr->gen = &g->o;
+    for (uint32_t i = 0; i < g->ntries; i++) {
+        js_try* t = &vm->tries[vm->ntries++];
+        *t = g->tries[i];
+        t->sp += at;
+        t->frame = vm->nframes - 1;
+    }
+    g->ntries = 0;
+    vm->sp = at + g->nstack;
+    vm->stack[vm->sp++] = v;
+    vm->stack[vm->sp++] = jsv_from_num(mode);
+    g->state = JS_GEN_RUNNING;
+    vm->native_depth++;
+    jsv r;
+    int st = run(vm, &r);
+    vm->native_depth--;
+    if (st < 0) {
+        g->state = JS_GEN_DONE;
+        return -1;
+    }
+    if (g->state == JS_GEN_YIELD && g->raw) {
+        *out = r;
+        return 0;
+    }
+    *out = iter_result(vm, r, g->state != JS_GEN_YIELD);
+    return *out == JSV_UNDEF ? oom(vm) : 0;
+}
+
+// GetMethod(v, key): undefined for null / undefined
+static int get_method(js_vm* vm, jsv v, jsv key, jsv* out) {
+    if (js_get(vm, v, key, v, out) < 0) return -1;
+    if (jsv_is_nullish(*out)) {
+        *out = JSV_UNDEF;
+        return 0;
+    }
+    if (!js_is_callable(*out)) return js_throw_error(vm, JS_ERR_TYPE, "iterator method is not a function");
+    return 0;
+}
+
 static int run(js_vm* vm, jsv* out) {
     jsv* const S = vm->stack;
     js_frame* fr;
@@ -1096,6 +1422,7 @@ static int run(js_vm* vm, jsv* out) {
     jsv* L;
     uint32_t pc;
     bool strict;
+    uint32_t xargc = 0;  // a spread call's argument count
 #define SP (vm->sp)
 #define PUSH(v) (S[SP++] = (v))
 #define POP() (S[--SP])
@@ -1506,8 +1833,21 @@ static int run(js_vm* vm, jsv* out) {
             if (jsv_is_nullish(TOP)) pc = t;
             break;
         }
-        case OP_CALL: case OP_CALL_EVAL: {
-            uint32_t argc = U16();
+        case OP_CALL: case OP_CALL_EVAL: xargc = U16(); goto do_call;
+        case OP_CALL_SPREAD: {
+            if (bc[pc++]) op = OP_CALL_EVAL;
+            jsv arr = POP();
+            js_object* a = OBJ(arr);
+            if ((uint64_t) SP + a->elen + 64 > JS_STACK_SLOTS) {
+                stack_overflow(vm);
+                goto except;
+            }
+            for (uint32_t i = 0; i < a->elen; i++) PUSH(a->elems[i]);
+            xargc = a->elen;
+            goto do_call;
+        }
+        do_call: {
+            uint32_t argc = xargc;
             uint32_t args = SP - argc;
             jsv f = S[args - 2], th = S[args - 1];
             STEP();
@@ -1542,8 +1882,20 @@ static int run(js_vm* vm, jsv* out) {
             PUSH(r);
             break;
         }
-        case OP_NEW: {
-            uint32_t argc = U16();
+        case OP_NEW: xargc = U16(); goto do_new;
+        case OP_NEW_SPREAD: {
+            jsv arr = POP();
+            js_object* a = OBJ(arr);
+            if ((uint64_t) SP + a->elen + 64 > JS_STACK_SLOTS) {
+                stack_overflow(vm);
+                goto except;
+            }
+            for (uint32_t i = 0; i < a->elen; i++) PUSH(a->elems[i]);
+            xargc = a->elen;
+            goto do_new;
+        }
+        do_new: {
+            uint32_t argc = xargc;
             uint32_t args = SP - argc;
             jsv f = S[args - 1];
             STEP();
@@ -1554,14 +1906,18 @@ static int run(js_vm* vm, jsv* out) {
             js_object* fo = OBJ(f);
             fr->pc = pc;
             if (fo->h.cls == JS_CLASS_FUNCTION) {
-                js_object* proto;
-                CHECK(js_get_prototype_from_ctor(vm, f, JS_PROTO_OBJECT, &proto));
-                js_object* o = js_obj_new(vm, proto, JS_CLASS_OBJECT, sizeof(js_object));
-                if (!o) {
-                    oom(vm);
-                    goto except;
+                jsv th = JSV_UNDEF;  // a derived constructor's this comes from super()
+                if (!(((js_function*) fo)->code->flags & JS_CODE_DERIVED)) {
+                    js_object* proto;
+                    CHECK(js_get_prototype_from_ctor(vm, f, JS_PROTO_OBJECT, &proto));
+                    js_object* o = js_obj_new(vm, proto, JS_CLASS_OBJECT, sizeof(js_object));
+                    if (!o) {
+                        oom(vm);
+                        goto except;
+                    }
+                    th = mk_obj(o);
                 }
-                CHECK(push_frame(vm, (js_function*) fo, mk_obj(o), argc, args, f, true, false, args - 1));
+                CHECK(push_frame(vm, (js_function*) fo, th, argc, args, f, true, false, args - 1));
                 LOAD_FRAME();
                 break;
             }
@@ -1573,7 +1929,15 @@ static int run(js_vm* vm, jsv* out) {
         }
         case OP_RET: case OP_RET_UNDEF: {
             jsv v = op == OP_RET ? POP() : JSV_UNDEF;
-            if (fr->construct && !jsv_is_obj(v)) v = fr->this_val;
+            if (fr->construct && !jsv_is_obj(v)) {
+                // a derived constructor's code returns its this for undefined itself
+                if (k->flags & JS_CODE_DERIVED) {
+                    js_throw_error(vm, JS_ERR_TYPE, "Derived constructors may only return object or undefined");
+                    goto except;
+                }
+                v = fr->this_val;
+            }
+            if (fr->gen) ((js_generator*) fr->gen)->state = JS_GEN_DONE;
             uint32_t fi = vm->nframes - 1;
             while (vm->ntries && vm->tries[vm->ntries - 1].frame >= fi) vm->ntries--;
             bool boundary = fr->native_boundary;
@@ -1612,6 +1976,7 @@ static int run(js_vm* vm, jsv* out) {
             if (code->flags & JS_CODE_ARROW) {
                 ((js_function*) OBJ(f))->this_val = fr->this_val;
                 ((js_function*) OBJ(f))->new_target = fr->new_target;
+                if (fr->func) ((js_function*) OBJ(f))->home = fr->func->home;  // super in arrows
             }
             PUSH(f);
             break;
@@ -1800,6 +2165,431 @@ static int run(js_vm* vm, jsv* out) {
             else pc = exit;
             break;
         }
+        // ---- iteration, spread, destructuring ----
+        case OP_GET_ITER: {
+            jsv it, nx;
+            CHECK(js_get_iterator(vm, TOP, &it, &nx));
+            TOP = it;
+            PUSH(nx);
+            break;
+        }
+        case OP_ITER_STEP: {
+            uint32_t it = U32(), nx = U32(), exit = U32();
+            jsv v;
+            bool done;
+            STEP();
+            CHECK(iter_next_local(vm, L, it, nx, &v, &done));
+            if (done) pc = exit;
+            else PUSH(v);
+            break;
+        }
+        case OP_ITER_VALUE: {
+            uint32_t it = U32(), nx = U32();
+            jsv v;
+            bool done;
+            CHECK(iter_next_local(vm, L, it, nx, &v, &done));
+            PUSH(v);
+            break;
+        }
+        case OP_ITER_REST: {
+            uint32_t it = U32(), nx = U32();
+            jsv a = js_array_new(vm, 0);
+            if (a == JSV_UNDEF) {
+                oom(vm);
+                goto except;
+            }
+            PUSH(a);
+            for (;;) {
+                jsv v;
+                bool done;
+                STEP();
+                CHECK(iter_next_local(vm, L, it, nx, &v, &done));
+                if (done) break;
+                if (!js_array_push(vm, OBJ(TOP), v)) {
+                    oom(vm);
+                    goto except;
+                }
+            }
+            break;
+        }
+        case OP_ITER_CLOSE: {
+            uint32_t it = U32();
+            jsv iter = L[it];
+            L[it] = JSV_UNDEF;
+            if (iter != JSV_UNDEF) CHECK(js_iter_close(vm, iter, false));
+            break;
+        }
+        case OP_ITER_CLOSE_THROW: {
+            uint32_t it = U32();
+            jsv iter = L[it];
+            L[it] = JSV_UNDEF;
+            if (iter != JSV_UNDEF) {
+                vm->exc = TOP;  // the exception rides on the stack; keep it pending across the call
+                vm->has_exc = true;
+                js_iter_close(vm, iter, true);
+                vm->exc = JSV_UNDEF;
+                vm->has_exc = false;
+            }
+            break;
+        }
+        case OP_SPREAD: {
+            jsv v = POP();
+            CHECK(spread_into(vm, OBJ(TOP), v));
+            break;
+        }
+        case OP_JNUNDEF_KEEP: {
+            uint32_t t = U32();
+            if (TOP != JSV_UNDEF) pc = t;
+            else SP--;
+            break;
+        }
+        case OP_REQ_COERCIBLE:
+            if (jsv_is_nullish(TOP)) {
+                js_throw_error_v(vm, JS_ERR_TYPE, "Cannot destructure ", js_typeof(vm, TOP));
+                goto except;
+            }
+            break;
+        case OP_TO_PROPKEY: {
+            jsv kv;
+            CHECK(js_to_key(vm, TOP, &kv));
+            TOP = kv;
+            break;
+        }
+        case OP_OBJ_REST: {
+            jsv ex = S[SP - 1], src = S[SP - 2];
+            jsv o = js_obj_plain(vm);
+            if (o == JSV_UNDEF) {
+                oom(vm);
+                goto except;
+            }
+            S[SP - 1] = o;  // keeps it reachable
+            CHECK(js_copy_data(vm, OBJ(o), src, OBJ(ex)));
+            SP -= 2;
+            PUSH(o);
+            break;
+        }
+        case OP_COPY_DATA: {
+            jsv src = POP();
+            CHECK(js_copy_data(vm, OBJ(TOP), src, 0));
+            break;
+        }
+        case OP_REST: {
+            uint32_t from = U32();
+            jsv a = js_array_new(vm, 0);
+            if (a == JSV_UNDEF) {
+                oom(vm);
+                goto except;
+            }
+            for (uint32_t i = from; i < fr->argc; i++)
+                if (!js_array_push(vm, OBJ(a), S[fr->args + i])) {
+                    oom(vm);
+                    goto except;
+                }
+            PUSH(a);
+            break;
+        }
+        // ---- classes ----
+        case OP_CLASS: {
+            js_code* code = (js_code*) jsv_ptr(consts[U32()]);
+            bool heritage = bc[pc++] != 0;
+            js_object* proto_parent = vm->proto[JS_PROTO_OBJECT];
+            js_object* ctor_parent = vm->proto[JS_PROTO_FUNCTION];
+            if (heritage) {
+                jsv sup = TOP;
+                if (sup == JSV_NULL) {
+                    proto_parent = 0;
+                } else {
+                    if (!js_is_constructor(sup)) {
+                        js_throw_error(vm, JS_ERR_TYPE, "Class extends value is not a constructor or null");
+                        goto except;
+                    }
+                    jsv pp;
+                    CHECK(js_get(vm, sup, JS_A(vm, JS_ATOM_PROTOTYPE), sup, &pp));
+                    if (!jsv_is_obj(pp) && pp != JSV_NULL) {
+                        js_throw_error(vm, JS_ERR_TYPE, "Class extends value does not have valid prototype property");
+                        goto except;
+                    }
+                    proto_parent = pp == JSV_NULL ? 0 : OBJ(pp);
+                    ctor_parent = OBJ(sup);
+                }
+                SP--;
+            }
+            js_object* proto = js_obj_new(vm, proto_parent, JS_CLASS_OBJECT, sizeof(js_object));
+            if (!proto) {
+                oom(vm);
+                goto except;
+            }
+            PUSH(mk_obj(proto));  // reachable while the function is made
+            jsv f = js_function_new(vm, code, fr->env);
+            if (f == JSV_UNDEF) {
+                oom(vm);
+                goto except;
+            }
+            js_function* fo = (js_function*) OBJ(f);
+            fo->o.proto = ctor_parent;
+            fo->o.h.aux |= JS_O_CLASS_CTOR;
+            fo->home = mk_obj(proto);
+            if (!js_define_value(vm, &fo->o, JS_A(vm, JS_ATOM_PROTOTYPE), mk_obj(proto), 0) ||
+                !js_define_value(vm, proto, JS_A(vm, JS_ATOM_CONSTRUCTOR), f, JS_P_WRITABLE | JS_P_CONFIGURABLE)) {
+                oom(vm);
+                goto except;
+            }
+            TOP = f;
+            PUSH(mk_obj(proto));
+            break;
+        }
+        case OP_CLASS_METHOD: {  // u8 kind (0 method, 1 getter, 2 setter): home key fn ->
+            uint8_t kind = bc[pc++];
+            jsv fn = S[SP - 1], key = S[SP - 2], home = S[SP - 3];
+            ((js_function*) OBJ(fn))->home = home;
+            CHECK(set_fn_name(vm, fn, key, kind == 1 ? "get " : kind == 2 ? "set " : 0));
+            js_desc d = {0};
+            if (kind == 0) {
+                d.value = fn;
+                d.attrs = JS_P_WRITABLE | JS_P_CONFIGURABLE;
+                d.has = JS_D_VALUE | JS_D_WRITABLE | JS_D_ENUMERABLE | JS_D_CONFIGURABLE;
+            } else {
+                if (kind == 1) d.get = fn;
+                else d.set = fn;
+                d.attrs = JS_P_CONFIGURABLE;
+                d.has = (kind == 1 ? JS_D_GET : JS_D_SET) | JS_D_ENUMERABLE | JS_D_CONFIGURABLE;
+            }
+            CHECK(js_define(vm, OBJ(home), key, &d, true));
+            SP -= 3;
+            break;
+        }
+        case OP_CLASS_ADD: {  // u8 kind (CE_*): list home key fn -> (an element record)
+            uint8_t kind = bc[pc++];
+            jsv fn = S[SP - 1], key = S[SP - 2], home = S[SP - 3], list = S[SP - 4];
+            if (fn != JSV_UNDEF) {
+                ((js_function*) OBJ(fn))->home = home;
+                if (kind == CE_PRIV_METHOD || kind == CE_PRIV_GET || kind == CE_PRIV_SET)
+                    CHECK(set_fn_name(vm, fn, key, kind == CE_PRIV_GET ? "get " : kind == CE_PRIV_SET ? "set " : 0));
+            }
+            if (!js_array_push(vm, OBJ(list), jsv_from_num(kind)) || !js_array_push(vm, OBJ(list), key) ||
+                !js_array_push(vm, OBJ(list), fn)) {
+                oom(vm);
+                goto except;
+            }
+            SP -= 4;
+            break;
+        }
+        case OP_CLASS_FIELDS: {  // F list -> F
+            jsv list = POP();
+            ((js_function*) OBJ(TOP))->fields = list;
+            break;
+        }
+        case OP_INIT_ELEMENTS: {  // target list ->
+            jsv list = S[SP - 1], target = S[SP - 2];
+            CHECK(init_elements(vm, target, list));
+            SP -= 2;
+            break;
+        }
+        case OP_RUN_FIELDS: {  // F obj ->
+            jsv o = S[SP - 1], f = S[SP - 2];
+            CHECK(init_elements(vm, o, ((js_function*) OBJ(f))->fields));
+            SP -= 2;
+            break;
+        }
+        case OP_NEW_PRIVATE: {
+            jsv desc = consts[U32()];
+            js_symbol* sy = (js_symbol*) js_cell_alloc(vm, JS_CELL_SYMBOL, sizeof(js_symbol));
+            if (!sy) {
+                oom(vm);
+                goto except;
+            }
+            sy->h.aux = JS_SYM_PRIVATE;
+            sy->desc = desc;
+            PUSH(JSV_MK(JSV_TAG_SYM, (uintptr_t) sy));
+            break;
+        }
+        case OP_GET_PRIVATE: {
+            jsv sym = POP(), v;
+            CHECK(get_private(vm, TOP, sym, &v));
+            TOP = v;
+            break;
+        }
+        case OP_GET_PRIVATE_KEEP: {  // o sym -> o v
+            jsv sym = POP(), v;
+            CHECK(get_private(vm, TOP, sym, &v));
+            PUSH(v);
+            break;
+        }
+        case OP_SET_PRIVATE: {
+            jsv v = S[SP - 1], sym = S[SP - 2], o = S[SP - 3];
+            CHECK(set_private(vm, o, sym, v));
+            SP -= 3;
+            PUSH(v);
+            break;
+        }
+        case OP_HAS_PRIVATE: {  // sym o -> bool
+            jsv o = POP(), sym = TOP;
+            if (!jsv_is_obj(o)) {
+                js_throw_error(vm, JS_ERR_TYPE, "Cannot use 'in' operator to search for a private field in a non-object");
+                goto except;
+            }
+            TOP = jsv_bool(js_own_prop(OBJ(o), sym) != 0);
+            break;
+        }
+        case OP_GET_SUPER: {  // this key -> v
+            jsv key = S[SP - 1], th = S[SP - 2], base, v;
+            CHECK(super_base(vm, fr, &base));
+            if (base == JSV_NULL) {
+                js_throw_error(vm, JS_ERR_TYPE, "Cannot read properties of null (super)");
+                goto except;
+            }
+            CHECK(js_get(vm, base, key, th, &v));
+            SP -= 2;
+            PUSH(v);
+            break;
+        }
+        case OP_GET_SUPER_KEEP: {  // this key -> this v
+            jsv key = POP(), th = TOP, base, v;
+            CHECK(super_base(vm, fr, &base));
+            if (base == JSV_NULL) {
+                js_throw_error(vm, JS_ERR_TYPE, "Cannot read properties of null (super)");
+                goto except;
+            }
+            CHECK(js_get(vm, base, key, th, &v));
+            PUSH(v);
+            break;
+        }
+        case OP_SET_SUPER: {  // this key v -> v
+            jsv v = S[SP - 1], key = S[SP - 2], th = S[SP - 3], base;
+            CHECK(super_base(vm, fr, &base));
+            if (base == JSV_NULL) {
+                js_throw_error(vm, JS_ERR_TYPE, "Cannot set properties of null (super)");
+                goto except;
+            }
+            CHECK(js_set(vm, base, key, v, th, true));
+            SP -= 3;
+            PUSH(v);
+            break;
+        }
+        case OP_SUPER_CALL: xargc = U16(); goto do_super;
+        case OP_SUPER_CALL_SPREAD: {
+            jsv arr = POP();
+            js_object* a = OBJ(arr);
+            if ((uint64_t) SP + a->elen + 64 > JS_STACK_SLOTS) {
+                stack_overflow(vm);
+                goto except;
+            }
+            for (uint32_t i = 0; i < a->elen; i++) PUSH(a->elems[i]);
+            xargc = a->elen;
+            goto do_super;
+        }
+        do_super: {  // F new.target args... -> the new this
+            uint32_t args = SP - xargc;
+            jsv f = S[args - 2], nt = S[args - 1];
+            js_object* parent = OBJ(f)->proto;
+            STEP();
+            if (!parent || !js_is_constructor(mk_obj(parent))) {
+                js_throw_error(vm, JS_ERR_TYPE, "Super constructor is not a constructor");
+                goto except;
+            }
+            jsv r;
+            fr->pc = pc;
+            CHECK(js_construct(vm, mk_obj(parent), xargc, &S[args], nt, &r));
+            SP = args - 2;
+            PUSH(r);
+            break;
+        }
+        case OP_THROW_IF_INIT:
+            if (POP() != JSV_UNINIT) {
+                js_throw_error(vm, JS_ERR_REFERENCE, "Super constructor may only be called once");
+                goto except;
+            }
+            break;
+        case OP_SET_HOME: {  // u8 n: home (n values) f -> unchanged, f's home set
+            uint8_t n = bc[pc++];
+            ((js_function*) OBJ(TOP))->home = S[SP - 2 - n];
+            break;
+        }
+        // ---- generators ----
+        case OP_GEN_START: {  // the generator object made, the frame suspended before the body
+            jsv pp;
+            fr->pc = pc;
+            CHECK(js_get(vm, mk_obj(fr->func), JS_A(vm, JS_ATOM_PROTOTYPE), mk_obj(fr->func), &pp));
+            js_object* proto = jsv_is_obj(pp) ? OBJ(pp) : vm->proto[JS_PROTO_GENERATOR];
+            js_generator* g = (js_generator*) js_obj_new(vm, proto, JS_CLASS_GENERATOR, sizeof(js_generator));
+            if (!g) {
+                oom(vm);
+                goto except;
+            }
+            g->state = JS_GEN_START;
+            fr->gen = &g->o;
+            CHECK(gen_save(vm, g));
+            jsv v = mk_obj(g);
+            bool boundary = fr->native_boundary;
+            SP = fr->ret_sp;
+            vm->nframes--;
+            if (boundary) {
+                *out = v;
+                return 0;
+            }
+            LOAD_FRAME();
+            PUSH(v);
+            break;
+        }
+        case OP_YIELD: case OP_YIELD_RAW: {  // v -> (suspends; resumed with: received mode)
+            jsv v = POP();
+            js_generator* g = (js_generator*) fr->gen;
+            fr->pc = pc;
+            CHECK(gen_save(vm, g));
+            g->state = JS_GEN_YIELD;
+            g->raw = op == OP_YIELD_RAW;
+            SP = fr->ret_sp;
+            vm->nframes--;
+            *out = v;
+            return 0;
+        }
+        case OP_GEN_RESUME: {  // u32 return path: received mode -> received
+            uint32_t t = U32();
+            double m = jsv_num(POP());
+            if (m == 1) {
+                js_throw(vm, POP());
+                goto except;
+            }
+            if (m == 2) pc = t;
+            break;
+        }
+        case OP_DELEGATE: {  // u32 it, nx, done, ret: received mode -> inner result | value
+            uint32_t it = U32(), nx = U32(), dn = U32(), rt = U32();
+            double m = jsv_num(POP());
+            jsv recv = POP(), iter = L[it], r, f;
+            STEP();
+            if (m == 0) {
+                CHECK(js_call(vm, L[nx], iter, 1, &recv, &r));
+            } else {
+                CHECK(get_method(vm, iter, m == 1 ? JS_A(vm, JS_ATOM_THROW) : JS_A(vm, JS_ATOM_RETURN), &f));
+                if (f == JSV_UNDEF) {
+                    if (m == 2) {
+                        PUSH(recv);
+                        pc = rt;
+                        break;
+                    }
+                    CHECK(js_iter_close(vm, iter, false));
+                    js_throw_error(vm, JS_ERR_TYPE, "The iterator does not provide a 'throw' method");
+                    goto except;
+                }
+                CHECK(js_call(vm, f, iter, 1, &recv, &r));
+            }
+            if (!jsv_is_obj(r)) {
+                js_throw_error(vm, JS_ERR_TYPE, "Iterator result is not an object");
+                goto except;
+            }
+            jsv d;
+            CHECK(js_get(vm, r, JS_A(vm, JS_ATOM_DONE), r, &d));
+            if (js_to_bool(d)) {
+                jsv v;
+                CHECK(js_get(vm, r, JS_A(vm, JS_ATOM_VALUE), r, &v));
+                PUSH(v);
+                pc = m == 2 ? rt : dn;
+            } else {
+                PUSH(r);
+            }
+            break;
+        }
         default:
             js_throw_error(vm, JS_ERR_SYNTAX, "internal: bad opcode");
             goto except;
@@ -1822,6 +2612,7 @@ static int run(js_vm* vm, jsv* out) {
                 break;
             }
             while (vm->ntries && vm->tries[vm->ntries - 1].frame >= fi) vm->ntries--;
+            if (fr->gen) ((js_generator*) fr->gen)->state = JS_GEN_DONE;
             bool boundary = fr->native_boundary;
             SP = fr->ret_sp;
             vm->nframes--;
@@ -1918,7 +2709,7 @@ static const char g_atom_names[] =
     "\0length\0prototype\0constructor\0name\0message\0toString\0valueOf\0undefined\0null\0true\0false\0"
     "number\0string\0boolean\0object\0function\0symbol\0bigint\0callee\0caller\0arguments\0get\0set\0"
     "value\0writable\0enumerable\0configurable\0eval\0NaN\0Infinity\0-Infinity\0" "0\0index\0input\0"
-    "lastIndex\0source\0flags\0global\0stack\0join\0toJSON\0done\0next\0cause\0toISOString\0groups";
+    "lastIndex\0source\0flags\0global\0stack\0join\0toJSON\0done\0next\0cause\0toISOString\0groups\0return\0throw";
 
 // JS_SYM_* descriptions, NUL separated.
 static const char g_sym_names[] =

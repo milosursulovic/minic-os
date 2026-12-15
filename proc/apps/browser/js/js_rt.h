@@ -94,8 +94,10 @@ typedef struct js_string {
     uint16_t u[];
 } js_string;
 
+#define JS_SYM_REGISTERED 1
+#define JS_SYM_PRIVATE 2  // a class's private name (#x): a key no reflection sees
 typedef struct js_symbol {
-    js_cell h;  // aux: 1 = registered (Symbol.for)
+    js_cell h;  // aux: JS_SYM_REGISTERED (Symbol.for) or JS_SYM_PRIVATE
     jsv desc;   // string or undefined
 } js_symbol;
 
@@ -119,6 +121,7 @@ enum {
     JS_CLASS_ARRAY_ITERATOR,   // js_for_in layout: obj = the target, pos = next index, pad = kind
     JS_CLASS_STRING_ITERATOR,  // js_for_in layout: obj = the string, pos = next index
     JS_CLASS_REGEXP_STRING_ITERATOR,  // js_for_in layout: obj = the matcher, keys = the string, pos = flags
+    JS_CLASS_GENERATOR,
 };
 
 // Property attributes.
@@ -170,7 +173,7 @@ typedef struct {
     jsv this_val;   // arrows: the captured this; also captured new.target
     jsv home;       // methods: the home object (super)
     jsv new_target;
-    jsv fields;     // class constructors: field initializer function
+    jsv fields;     // class constructors: an array of element records (kind, key, function) for instances
 } js_function;
 
 typedef struct {
@@ -297,6 +300,7 @@ typedef struct {
     uint32_t ret_sp;     // vm->sp after the frame returns (the result is pushed there unless native_boundary)
     bool construct;
     bool native_boundary;  // return to native code after this frame
+    js_object* gen;      // a generator's frame: its generator object
 } js_frame;
 
 typedef struct {
@@ -306,6 +310,21 @@ typedef struct {
     uint32_t pad;
     js_env* env;         // the environment at OP_TRY
 } js_try;
+
+// A generator: while suspended, its frame's stack region (arguments,
+// locals, operands) and try records live here, positions relative to the
+// region's start; resuming copies them back on top of the stack.
+enum { JS_GEN_START, JS_GEN_YIELD, JS_GEN_RUNNING, JS_GEN_DONE };
+typedef struct {
+    js_object o;
+    uint32_t state;      // JS_GEN_*
+    bool raw;            // the last yield was a yield*'s: next() returns the inner result as it is
+    uint32_t nstack, stack_cap, ntries;
+    js_frame frame;
+    jsv* stack;          // buffer
+    js_try* tries;       // buffer
+} js_generator;
+int js_gen_resume(js_vm* vm, jsv gen, int mode, jsv v, jsv* out);  // mode 0 next, 1 throw, 2 return
 
 // Chunked heap (js_mem.c).
 typedef struct js_chunk js_chunk;
@@ -370,6 +389,8 @@ enum {
     JS_PROTO_NUMBER, JS_PROTO_STRING, JS_PROTO_SYMBOL, JS_PROTO_DATE, JS_PROTO_REGEXP,
     JS_PROTO_EVAL_ERROR, JS_PROTO_RANGE_ERROR, JS_PROTO_REFERENCE_ERROR, JS_PROTO_SYNTAX_ERROR,
     JS_PROTO_TYPE_ERROR, JS_PROTO_URI_ERROR, JS_PROTO_ITERATOR, JS_PROTO_ARRAY_ITERATOR,
+    JS_PROTO_GENERATOR,           // %GeneratorPrototype%
+    JS_PROTO_GENERATOR_FUNCTION,  // %GeneratorFunction.prototype%
     JS_PROTO_COUNT
 };
 enum { JS_ERR_ERROR, JS_ERR_EVAL, JS_ERR_RANGE, JS_ERR_REFERENCE, JS_ERR_SYNTAX, JS_ERR_TYPE, JS_ERR_URI };
@@ -482,6 +503,11 @@ int js_call(js_vm* vm, jsv f, jsv this_val, uint32_t argc, const jsv* argv, jsv*
 int js_construct(js_vm* vm, jsv f, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
 int js_instance_of(js_vm* vm, jsv v, jsv target);        // 1/0/-1
 int js_ordinary_has_instance(js_vm* vm, jsv c, jsv v);
+// iteration (GetIterator / IteratorStep / IteratorClose)
+int js_get_iterator(js_vm* vm, jsv v, jsv* iter, jsv* next);
+int js_iter_step(js_vm* vm, jsv iter, jsv next, jsv* value, bool* done);
+int js_iter_close(js_vm* vm, jsv iter, bool throwing);   // throwing: keeps the pending exception, ignores errors
+int js_copy_data(js_vm* vm, js_object* target, jsv src, js_object* excluded);  // CopyDataProperties
 jsv js_function_new(js_vm* vm, js_code* code, js_env* env);
 jsv js_native_new(js_vm* vm, uint32_t id, uint32_t magic, const char* name, uint32_t length);
 int js_get_prototype_from_ctor(js_vm* vm, jsv ctor, int def, js_object** out);
@@ -552,7 +578,7 @@ enum {
     JS_ATOM_VALUE, JS_ATOM_WRITABLE, JS_ATOM_ENUMERABLE, JS_ATOM_CONFIGURABLE, JS_ATOM_EVAL,
     JS_ATOM_NAN, JS_ATOM_INFINITY, JS_ATOM_NEG_INFINITY, JS_ATOM_ZERO, JS_ATOM_INDEX, JS_ATOM_INPUT,
     JS_ATOM_LAST_INDEX, JS_ATOM_SOURCE, JS_ATOM_FLAGS, JS_ATOM_GLOBAL, JS_ATOM_STACK, JS_ATOM_JOIN,
-    JS_ATOM_TO_JSON, JS_ATOM_DONE, JS_ATOM_NEXT, JS_ATOM_CAUSE, JS_ATOM_TO_ISO_STRING, JS_ATOM_GROUPS,
+    JS_ATOM_TO_JSON, JS_ATOM_DONE, JS_ATOM_NEXT, JS_ATOM_CAUSE, JS_ATOM_TO_ISO_STRING, JS_ATOM_GROUPS, JS_ATOM_RETURN, JS_ATOM_THROW,
     JS_ATOM_COUNT
 };
 #define JS_A(vm, id) ((vm)->atom_cache[id])

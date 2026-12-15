@@ -697,7 +697,10 @@ int js_own_keys(js_vm* vm, js_object* o, jsv* out, uint32_t which) {
     if (which & JS_KEYS_SYMBOLS) {
         for (uint32_t i = 0; i < o->pcount; i++) {
             js_prop* p = &o->props[i];
-            if (jsv_is_sym(p->key) && (!enum_only || (p->attrs & JS_P_ENUMERABLE))) js_array_push(vm, a, p->key);
+            // private names (class #x) are no properties to anyone else
+            if (jsv_is_sym(p->key) && ((js_symbol*) jsv_ptr(p->key))->h.aux != JS_SYM_PRIVATE &&
+                (!enum_only || (p->attrs & JS_P_ENUMERABLE)))
+                js_array_push(vm, a, p->key);
         }
     }
     *out = arr;

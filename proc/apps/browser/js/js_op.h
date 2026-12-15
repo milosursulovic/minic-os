@@ -101,6 +101,47 @@ enum js_op {
     OP_END_FINALLY,  // value kind -> (0 normal, 1 throw value, 2 jump to value)
     OP_FOR_IN,       // o -> iterator
     OP_FOR_IN_NEXT,  // u32 local (the iterator), u32 exit: -> key | (jumps when done)
+    // iteration: a record in two locals (iterator, undefined once done; next)
+    OP_GET_ITER,     // v -> iter next
+    OP_ITER_STEP,    // u32 it, u32 nx, u32 exit: -> value (jumps when done)
+    OP_ITER_VALUE,   // u32 it, u32 nx: -> value (undefined once done)
+    OP_ITER_REST,    // u32 it, u32 nx: -> an array of the rest
+    OP_ITER_CLOSE,   // u32 it (IteratorClose, normal completion)
+    OP_ITER_CLOSE_THROW, // u32 it (the pending exception kept, errors ignored)
+    OP_SPREAD,       // a v -> a (the iterable's values appended)
+    OP_CALL_SPREAD,  // u8 eval: f this arr -> r
+    OP_NEW_SPREAD,   // f arr -> r
+    OP_JNUNDEF_KEEP, // u32: jumps keeping v when v is not undefined, else drops it
+    OP_REQ_COERCIBLE,// v -> v (TypeError for null / undefined)
+    OP_TO_PROPKEY,   // k -> key
+    OP_OBJ_REST,     // src ex -> o (the own enumerable properties not in the array ex)
+    OP_COPY_DATA,    // o src -> o ({...src})
+    OP_REST,         // u32 from -> an array of the arguments from there
+    // classes
+    OP_CLASS,        // u32 code, u8 heritage: [superclass] -> F proto
+    OP_CLASS_METHOD, // u8 kind (0 method, 1 getter, 2 setter): home key fn ->
+    OP_CLASS_ADD,    // u8 kind: list home key fn -> (an element record for later)
+    OP_CLASS_FIELDS, // F list -> F (the instance elements)
+    OP_INIT_ELEMENTS,// target list -> (runs element records on target)
+    OP_RUN_FIELDS,   // F obj -> (F's instance elements on obj)
+    OP_NEW_PRIVATE,  // u32 description -> a new private name
+    OP_GET_PRIVATE,  // o sym -> v
+    OP_GET_PRIVATE_KEEP, // o sym -> o v
+    OP_SET_PRIVATE,  // o sym v -> v
+    OP_HAS_PRIVATE,  // sym o -> bool
+    OP_GET_SUPER,    // this key -> v
+    OP_GET_SUPER_KEEP, // this key -> this v
+    OP_SET_SUPER,    // this key v -> v
+    OP_SUPER_CALL,   // u16 argc: F new.target args... -> the new this
+    OP_SUPER_CALL_SPREAD, // F new.target arr -> the new this
+    OP_THROW_IF_INIT,// v -> (ReferenceError unless v is the TDZ marker: super() twice)
+    OP_SET_HOME,     // u8 n: home (n values) f -> the same, f's home object set
+    // generators
+    OP_GEN_START,    // the generator object returned, the frame suspended (resumed with: received mode)
+    OP_YIELD,        // v -> (suspends; resumed with: received mode)
+    OP_YIELD_RAW,    // inner result -> (yield*: next() returns it as it is)
+    OP_GEN_RESUME,   // u32 return path: received mode -> received (throws for mode 1, jumps for 2)
+    OP_DELEGATE,     // u32 it, nx, done, ret: received mode -> inner result | value (jumps when done)
     OP_DEBUGGER,
     OP_COUNT
 };

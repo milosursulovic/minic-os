@@ -172,7 +172,7 @@ enum {
     F_REF_APPLY, F_REF_CONSTRUCT, F_REF_DEFINE, F_REF_DELETE, F_REF_GET, F_REF_GOPD, F_REF_GET_PROTO, F_REF_HAS,
     F_REF_IS_EXT, F_REF_OWN_KEYS, F_REF_PREVENT_EXT, F_REF_SET, F_REF_SET_PROTO,
     F_EVAL, F_IS_NAN, F_IS_FINITE, F_PRINT, F_THROW_TYPE_ERROR, F_GC, F_EVAL_SCRIPT,
-    F_ITER_PROTO_ITER,
+    F_ITER_PROTO_ITER, F_GEN_NEXT, F_GEN_THROW, F_GEN_RETURN,
 };
 
 // ================= descriptors =================
@@ -1031,6 +1031,8 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
         return 0;
     }
     case F_ITER_PROTO_ITER: *out = this_val; return 0;
+    case F_GEN_NEXT: case F_GEN_THROW: case F_GEN_RETURN:
+        return js_gen_resume(vm, this_val, (int) (f->id - F_GEN_NEXT), argc ? argv[0] : JSV_UNDEF, out);
     }
     return lib_type_error(vm, "unknown native function");
 }
@@ -1231,6 +1233,22 @@ bool js_lib_init(js_vm* vm) {
         js_object* ip = new_proto(vm, JS_PROTO_ITERATOR, op, JS_CLASS_OBJECT, sizeof(js_object));
         if (!ip) return false;
         FNK(ip, vm->sym[JS_SYM_ITERATOR], "[Symbol.iterator]", F_ITER_PROTO_ITER, 0, WC);
+    }
+
+    // %GeneratorPrototype% and %GeneratorFunction.prototype%
+    {
+        js_object* gp = new_proto(vm, JS_PROTO_GENERATOR, vm->proto[JS_PROTO_ITERATOR], JS_CLASS_OBJECT, sizeof(js_object));
+        js_object* gfp = new_proto(vm, JS_PROTO_GENERATOR_FUNCTION, vm->proto[JS_PROTO_FUNCTION], JS_CLASS_OBJECT,
+                                   sizeof(js_object));
+        if (!gp || !gfp) return false;
+        FN(gp, "next", F_GEN_NEXT, 1);
+        FN(gp, "return", F_GEN_RETURN, 1);
+        FN(gp, "throw", F_GEN_THROW, 1);
+        if (!js_define_value(vm, gp, vm->sym[JS_SYM_TO_STRING_TAG], lib_str(vm, "Generator"), JS_P_CONFIGURABLE) ||
+            !js_define_value(vm, gp, JS_A(vm, JS_ATOM_CONSTRUCTOR), mk_obj(gfp), JS_P_CONFIGURABLE) ||
+            !js_define_value(vm, gfp, JS_A(vm, JS_ATOM_PROTOTYPE), mk_obj(gp), JS_P_CONFIGURABLE) ||
+            !js_define_value(vm, gfp, vm->sym[JS_SYM_TO_STRING_TAG], lib_str(vm, "GeneratorFunction"), JS_P_CONFIGURABLE))
+            return false;
     }
 
     // globals
