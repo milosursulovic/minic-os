@@ -55,6 +55,11 @@ static int enqueue(js_vm* vm, int kind, jsv a, jsv b, jsv c, jsv d) {
     return 0;
 }
 
+// a job calling f(arg), its outcome ignored (f settles what it must itself)
+int js_enqueue_call(js_vm* vm, jsv f, jsv arg) {
+    return enqueue(vm, JOB_FULFILL, f, JSV_UNDEF, JSV_UNDEF, arg);
+}
+
 // ---- settling ----
 
 static int trigger(js_vm* vm, js_promise* p, bool reject, jsv v) {

@@ -623,6 +623,11 @@ static int json_stringify(js_vm* vm, uint32_t argc, const jsv* argv, jctx* x, js
     return 0;
 }
 
+// ParseJSONModule's JSON.parse: the intrinsic, never what the global JSON holds now
+int js_json_parse(js_vm* vm, jsv text, jsv* out) {
+    return json_parse(vm, text, out, 0);
+}
+
 int js_lib_json_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out) {
     (void) this_val;
     (void) new_target;

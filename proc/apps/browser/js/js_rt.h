@@ -375,7 +375,7 @@ typedef struct {
     js_env* env;
     jsv requested;           // the requested modules, in desc's order
     jsv imports;             // per import slot: (module, environment slot) - slot -1: a namespace value, -2: JSON
-    jsv ns, meta, error, cap, async_parents, cycle_root, json;
+    jsv ns, meta, error, cap, async_parents, cycle_root, json;  // json: a synthetic module's default export
     uint32_t status, dfs_index, dfs_anc, pending;
     double async_order;      // [[AsyncEvaluationOrder]], 0 when not async
     bool has_tla, has_error, synthetic;
@@ -474,6 +474,9 @@ typedef struct {
     bool detached, resizable;
     bool immutable;         // transferToImmutable / sliceToImmutable: never written, resized or detached
 } js_array_buffer;
+// an ArrayBuffer holding a copy of data / a Uint8Array over all of buffer; undefined: an exception
+jsv js_array_buffer_from(js_vm* vm, const uint8_t* data, uint64_t len);
+jsv js_uint8_array_of(js_vm* vm, jsv buffer);
 typedef struct {
     js_object o;
     jsv buffer;             // the ArrayBuffer
@@ -505,6 +508,7 @@ jsv js_promise_new(js_vm* vm);                                  // a pending %Pr
 int js_promise_settle(js_vm* vm, jsv p, bool reject, jsv v);    // resolve (thenables followed) or reject
 int js_promise_await(js_vm* vm, jsv v, jsv gen);                // PromiseResolve + then resuming gen
 int js_promise_react(js_vm* vm, jsv v, jsv on_ok, jsv on_err);  // PromiseResolve(%Promise%, v) + PerformPromiseThen
+int js_enqueue_call(js_vm* vm, jsv f, jsv arg);              // a job calling f(arg)
 int js_run_jobs(js_vm* vm);                                     // drains the job queue; -1: an uncatchable stop
 int js_async_from_sync(js_vm* vm, jsv iter, jsv next, jsv* out_iter, jsv* out_next);  // CreateAsyncFromSyncIterator
 
@@ -561,11 +565,12 @@ struct js_vm {
     // wall clock in ms since the epoch (UTC); NULL reads as 0
     double (*now)(void* ctx);
     void* now_ctx;
-    // modules: the host resolves a specifier against its referrer's URL and fetches a URL's text
+    // modules: the host resolves a specifier against its referrer's URL and
+    // fetches a URL's bytes as an ArrayBuffer (js_array_buffer_from)
     int (*module_resolve)(js_vm* vm, void* ctx, jsv referrer, jsv specifier, jsv* url);
-    int (*module_fetch)(js_vm* vm, void* ctx, jsv url, jsv* source);
+    int (*module_fetch)(js_vm* vm, void* ctx, jsv url, jsv* bytes);
     void* module_ctx;
-    jsv modules;            // the registry: URL -> module record
+    jsv modules;            // the registry: URL (JavaScript) or "<type> URL" -> module record
     jsv script_url;         // the referrer of import() in scripts
     double async_order;     // the last [[AsyncEvaluationOrder]]
     jsv jobs;               // the job queue: (kind, a, b, c, d) records from job_head on

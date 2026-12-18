@@ -12,7 +12,7 @@
 #include "js_lib.h"
 
 enum { MD_UNLINKED, MD_LINKING, MD_LINKED, MD_EVALUATING, MD_EVALUATING_ASYNC, MD_EVALUATED };
-enum { MOD_ASYNC_OK = NF_MODULE, MOD_ASYNC_ERR, MOD_DYN_OK, MOD_DYN_ERR };
+enum { MOD_ASYNC_OK = NF_MODULE, MOD_ASYNC_ERR, MOD_DYN_OK, MOD_DYN_ERR, MOD_DYN_LOAD };
 
 // desc fields (js_compile_module)
 enum { D_REQUESTS, D_IMPORTS, D_LOCALS, D_INDIRECT, D_STARS, D_TLA };
@@ -47,32 +47,73 @@ static jsv registry(js_vm* vm) {
     return vm->modules;
 }
 
-// a JSON module (import ... with { type: "json" }): its default export, made at load
-static int json_module(js_vm* vm, js_module* m, jsv source) {
-    jsv f, v;
-    js_object* json = 0;
-    jsv jv;
-    if (js_get(vm, mk_obj(vm->global), lib_atom(vm, "JSON"), mk_obj(vm->global), &jv) < 0) return -1;
-    json = jsv_is_obj(jv) ? A(jv) : 0;
-    if (!json || js_get(vm, jv, lib_atom(vm, "parse"), jv, &f) < 0 || js_call(vm, f, jv, 1, &source, &v) < 0) return -1;
-    m->json = v;
-    return 0;
+// a fetched module's bytes as text: the Encoding Standard's UTF-8 decode (a
+// BOM dropped, each maximal invalid subpart one U+FFFD)
+static jsv utf8_decode(js_vm* vm, jsv bytes) {
+    js_array_buffer* b = (js_array_buffer*) A(bytes);
+    const uint8_t* s = b->data;
+    uint64_t len = b->len, start = len >= 3 && s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF ? 3 : 0;
+    if (len > 0x3FFFFFFF) return js_throw_error(vm, JS_ERR_RANGE, "module too large"), JSV_UNDEF;
+    js_string* r = 0;
+    uint32_t units = 0;
+    for (int pass = 0; pass < 2; pass++) {  // count the code units, then write them
+        if (pass && !(r = js_str_new(vm, units))) return lib_oom(vm), JSV_UNDEF;
+        uint32_t n = 0;
+        for (uint64_t i = start; i < len;) {
+            uint32_t c = s[i++], need = 0, lo = 0x80, hi = 0xBF, cp = c;
+            if (c >= 0xC2 && c <= 0xDF) need = 1, cp = c & 0x1F;
+            else if (c >= 0xE0 && c <= 0xEF) need = 2, cp = c & 0xF, lo = c == 0xE0 ? 0xA0 : 0x80, hi = c == 0xED ? 0x9F : 0xBF;
+            else if (c >= 0xF0 && c <= 0xF4) need = 3, cp = c & 7, lo = c == 0xF0 ? 0x90 : 0x80, hi = c == 0xF4 ? 0x8F : 0xBF;
+            else if (c >= 0x80) cp = 0xFFFD;
+            for (; need && i < len && s[i] >= lo && s[i] <= hi; need--, lo = 0x80, hi = 0xBF) cp = cp << 6 | (s[i++] & 0x3F);
+            if (need) cp = 0xFFFD;
+            if (cp >= 0x10000) {
+                if (r) r->u[n] = (uint16_t) (0xD800 + ((cp - 0x10000) >> 10)), r->u[n + 1] = (uint16_t) (0xDC00 + (cp & 0x3FF));
+                n += 2;
+            } else {
+                if (r) r->u[n] = (uint16_t) cp;
+                n++;
+            }
+        }
+        units = n;
+    }
+    return JSV_MK(JSV_TAG_STR, (uintptr_t) r);
 }
 
-static int load(js_vm* vm, jsv referrer, jsv spec, bool json, js_module** out);
+// a synthetic module's default export (import ... with { type: T })
+static int synthetic_value(js_vm* vm, js_module* m, jsv type, jsv bytes) {
+    if (js_str_eq(type, js_intern_ascii(vm, "bytes"))) {
+        // an immutable ArrayBuffer under a Uint8Array
+        ((js_array_buffer*) A(bytes))->immutable = true;
+        m->json = js_uint8_array_of(vm, bytes);
+        return m->json == JSV_UNDEF ? -1 : 0;
+    }
+    jsv text = utf8_decode(vm, bytes);
+    if (text == JSV_UNDEF) return -1;
+    if (js_str_eq(type, js_intern_ascii(vm, "text"))) {
+        m->json = text;
+        return 0;
+    }
+    return js_json_parse(vm, text, &m->json);
+}
 
-// a module's text: parsed, compiled, registered, then its requests loaded
-static int create(js_vm* vm, jsv url, jsv source, bool json, js_module** out) {
+static int load(js_vm* vm, jsv referrer, jsv spec, jsv type, js_module** out);
+
+// a module's bytes: parsed, compiled (or made a synthetic module), registered
+// under key, then its requests loaded
+static int create(js_vm* vm, jsv url, jsv key, jsv type, jsv bytes, js_module** out) {
     js_module* m = (js_module*) js_obj_new(vm, 0, JS_CLASS_MODULE, sizeof(js_module));
     if (!m) return lib_oom(vm);
     m->url = url;
     m->desc = m->requested = m->imports = m->ns = m->meta = m->error = m->cap = m->async_parents = m->json = JSV_UNDEF;
     m->cycle_root = JSV_UNDEF;
     jsv mv = mk_obj(m);
-    if (json) {
-        if (json_module(vm, m, source) < 0) return -1;
+    if (type != JSV_UNDEF) {
+        if (synthetic_value(vm, m, type, bytes) < 0) return -1;
         m->synthetic = true;
     } else {
+        jsv source = utf8_decode(vm, bytes);
+        if (source == JSV_UNDEF) return -1;
         js_string* s = (js_string*) jsv_ptr(source);
         uint64_t cap = (uint64_t) s->len * 3 + 1;
         char* u8 = (char*) html_pages_alloc(cap);
@@ -97,16 +138,16 @@ static int create(js_vm* vm, jsv url, jsv source, bool json, js_module** out) {
         m->desc = desc;
         m->has_tla = field(m, D_TLA) == JSV_TRUE;
     }
-    if (!js_define_value(vm, A(registry(vm)), url, mv, JS_P_DEFAULT)) return lib_oom(vm);
+    if (!js_define_value(vm, A(registry(vm)), key, mv, JS_P_DEFAULT)) return lib_oom(vm);
     *out = m;
     if (m->synthetic) return 0;
     jsv reqs = field(m, D_REQUESTS);
     m->requested = js_array_new(vm, 0);
     if (m->requested == JSV_UNDEF) return lib_oom(vm);
-    for (uint32_t i = 0; i < A(reqs)->elen; i++) {
+    for (uint32_t i = 0; i + 1 < A(reqs)->elen; i += 2) {
         js_module* r;
-        if (load(vm, url, A(reqs)->elems[i], false, &r) < 0) {
-            js_delete(vm, A(vm->modules), url, false);  // a later import tries again
+        if (load(vm, url, A(reqs)->elems[i], A(reqs)->elems[i + 1], &r) < 0) {
+            js_delete(vm, A(vm->modules), key, false);  // a later import tries again
             return -1;
         }
         if (!push(vm, m->requested, mk_obj(r))) return lib_oom(vm);
@@ -115,18 +156,32 @@ static int create(js_vm* vm, jsv url, jsv source, bool json, js_module** out) {
 }
 
 // HostLoadImportedModule: the registry's record for the resolved specifier
-static int load(js_vm* vm, jsv referrer, jsv spec, bool json, js_module** out) {
+// and type (undefined: JavaScript; null: an unsupported attribute key)
+static int load(js_vm* vm, jsv referrer, jsv spec, jsv type, js_module** out) {
+    if (type == JSV_NULL) return js_throw_error(vm, JS_ERR_SYNTAX, "unsupported import attribute");
+    if (type != JSV_UNDEF && !js_str_eq(type, js_intern_ascii(vm, "json")) && !js_str_eq(type, js_intern_ascii(vm, "text")) &&
+        !js_str_eq(type, js_intern_ascii(vm, "bytes")))
+        return js_throw_error_v(vm, JS_ERR_TYPE, "unsupported module type ", type);
     if (!vm->module_resolve || !vm->module_fetch) return js_throw_error(vm, JS_ERR_TYPE, "modules are not supported here");
-    jsv url, src, have;
+    jsv url, key, bytes, have;
     if (vm->module_resolve(vm, vm->module_ctx, referrer, spec, &url) < 0) return -1;
-    if (js_to_key(vm, url, &url) < 0) return -1;
-    if (js_get(vm, registry(vm), url, registry(vm), &have) < 0) return -1;
+    if (js_to_string(vm, url, &url) < 0) return -1;
+    key = url;
+    if (type != JSV_UNDEF) {  // "<type> <url>": a URL has no space
+        jsv sp = lib_str(vm, " ");
+        if (sp == JSV_UNDEF || (key = js_str_concat(vm, type, sp)) == JSV_UNDEF || (key = js_str_concat(vm, key, url)) == JSV_UNDEF)
+            return lib_oom(vm);
+    }
+    if (js_to_key(vm, key, &key) < 0) return -1;
+    if (js_get(vm, registry(vm), key, registry(vm), &have) < 0) return -1;
     if (jsv_is_obj(have)) {
         *out = M(have);
         return 0;
     }
-    if (vm->module_fetch(vm, vm->module_ctx, url, &src) < 0) return -1;
-    return create(vm, url, src, json, out);
+    if (vm->module_fetch(vm, vm->module_ctx, url, &bytes) < 0) return -1;
+    if (!jsv_is_obj(bytes) || A(bytes)->h.cls != JS_CLASS_ARRAY_BUFFER)
+        return js_throw_error(vm, JS_ERR_TYPE, "the host fetched no ArrayBuffer");
+    return create(vm, url, key, type, bytes, out);
 }
 
 // ---- ResolveExport / GetExportedNames ----
@@ -512,11 +567,11 @@ static void async_rejected(js_vm* vm, js_module* m, jsv err) {
     m->error = err;
     m->has_error = true;
     m->status = MD_EVALUATED;
+    settle_cap(vm, m, true, err);  // before the parents: leaf-to-root order (16.2.1.5.3.5 steps 9-10)
     if (jsv_is_obj(m->async_parents)) {
         js_object* p = A(m->async_parents);
         for (uint32_t i = 0; i < p->elen; i++) async_rejected(vm, M(p->elems[i]), err);
     }
-    settle_cap(vm, m, true, err);
 }
 
 // GatherAvailableAncestors
@@ -613,7 +668,7 @@ static int evaluate(js_vm* vm, js_module* m, jsv* out) {
 int js_module_run(js_vm* vm, jsv referrer, jsv spec, jsv* out) {
     js_module* m;
     if (vm->nframes == 0) vm->stack_top = (uintptr_t) __builtin_frame_address(0);
-    if (js_to_string(vm, spec, &spec) < 0 || load(vm, referrer, spec, false, &m) < 0 || link(vm, m) < 0) return -1;
+    if (js_to_string(vm, spec, &spec) < 0 || load(vm, referrer, spec, JSV_UNDEF, &m) < 0 || link(vm, m) < 0) return -1;
     return evaluate(vm, m, out);
 }
 
@@ -623,8 +678,10 @@ static js_module* module_at(js_env* env, uint32_t hops) {
 }
 
 // import(): a promise of the namespace, every failure a rejection
-// import()'s options: { with: { key: string, ... } }; only the key "type" is supported
-static int import_options(js_vm* vm, jsv opts) {
+// import()'s options: { with: { key: string, ... } }; only the key "type"
+// is supported. *type: its value, or undefined
+static int import_options(js_vm* vm, jsv opts, jsv* type) {
+    *type = JSV_UNDEF;
     if (opts == JSV_UNDEF) return 0;
     if (!jsv_is_obj(opts)) return lib_type_error(vm, "import() options must be an object");
     jsv with, keys;
@@ -642,21 +699,41 @@ static int import_options(js_vm* vm, jsv opts) {
         if (js_get(vm, with, key, with, &v) < 0) return -1;
         if (!jsv_is_str(v)) return lib_type_error(vm, "import attribute values must be strings");
         if (key != lib_atom(vm, "type")) unsupported = true;
+        else *type = v;
     }
     if (unsupported) return lib_type_error(vm, "unsupported import attribute");
     return 0;
 }
 
+// import(): a promise of the namespace, every failure a rejection. The
+// specifier and options are read now; loading, linking and evaluation run in
+// a job, as a host's fetch completes later (never inside the evaluation that
+// called import())
 int js_import_call(js_vm* vm, js_env* env, uint32_t hops, jsv spec, jsv opts, jsv* out) {
     jsv cap = js_promise_new(vm);
     if (cap == JSV_UNDEF) return lib_oom(vm);
     *out = cap;
     jsv referrer = hops == 0xFFFF ? vm->script_url : module_at(env, hops)->url;
+    jsv type;
+    if (js_to_string(vm, spec, &spec) < 0 || import_options(vm, opts, &type) < 0) {
+        if (vm->interrupted) return -1;
+        return js_promise_settle(vm, cap, true, take_exc(vm));
+    }
+    jsv job = js_native_new(vm, MOD_DYN_LOAD, 0, "", 0);
+    if (job == JSV_UNDEF) return lib_oom(vm);
+    js_native* f = (js_native*) A(job);
+    f->slots[0] = referrer;
+    f->slots[1] = spec;
+    f->slots[2] = type;
+    f->slots[3] = cap;
+    return js_enqueue_call(vm, job, JSV_UNDEF);
+}
+
+// the job: ContinueDynamicImport
+static int dyn_load(js_vm* vm, js_native* f) {
+    jsv cap = f->slots[3], p;
     js_module* m;
-    jsv p;
-    if (js_to_string(vm, spec, &spec) < 0 || import_options(vm, opts) < 0 || load(vm, referrer, spec, false, &m) < 0 ||
-        link(vm, m) < 0 ||
-        evaluate(vm, m, &p) < 0) {
+    if (load(vm, f->slots[0], f->slots[1], f->slots[2], &m) < 0 || link(vm, m) < 0 || evaluate(vm, m, &p) < 0) {
         if (vm->interrupted) return -1;
         return js_promise_settle(vm, cap, true, take_exc(vm));
     }
@@ -665,9 +742,7 @@ int js_import_call(js_vm* vm, js_env* env, uint32_t hops, jsv spec, jsv opts, js
     ((js_native*) A(ok))->slots[0] = mk_obj(m);
     ((js_native*) A(ok))->slots[1] = cap;
     ((js_native*) A(err))->slots[1] = cap;
-    jsv then, args[2] = {ok, err}, ignored;
-    if (js_get(vm, p, lib_atom(vm, "then"), p, &then) < 0) return -1;
-    return js_call(vm, then, p, 2, args, &ignored);
+    return js_promise_react(vm, p, ok, err);  // PerformPromiseThen: never a then() user code replaced
 }
 
 int js_import_meta(js_vm* vm, js_env* env, uint32_t hops, jsv* out) {
@@ -719,6 +794,7 @@ int js_lib_module_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, con
         return js_promise_settle(vm, f->slots[1], false, ns);
     }
     case MOD_DYN_ERR: return js_promise_settle(vm, f->slots[1], true, a0);
+    case MOD_DYN_LOAD: return dyn_load(vm, f);
     }
     return lib_type_error(vm, "unknown module function");
 }

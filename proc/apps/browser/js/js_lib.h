@@ -70,6 +70,7 @@ int js_lib_string_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, con
 bool js_lib_number_init(js_vm* vm);
 int js_lib_number_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
 bool js_lib_json_init(js_vm* vm);
+int js_json_parse(js_vm* vm, jsv text, jsv* out);
 int js_lib_json_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
 bool js_lib_regexp_init(js_vm* vm);
 int js_lib_regexp_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);

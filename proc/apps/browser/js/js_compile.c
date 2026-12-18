@@ -4219,13 +4219,23 @@ static jsv name_value(comp* c, js_node* n) {  // an import / export name: ident 
     return js_intern(c->vm, lit_string(c, n->v.str));
 }
 
-static jsv request_index(comp* c, jsv reqs, js_node* src) {
-    jsv spec = js_intern(c->vm, lit_string(c, src->v.str));
+// a ModuleRequest's index: requests are (specifier, type) pairs - type the
+// value of the attribute "type", undefined without one, null when another key
+// is there (loading it is a SyntaxError: AllImportAttributesSupported)
+static jsv request_index(comp* c, jsv reqs, js_node* src, js_node* attrs) {
+    jsv spec = js_intern(c->vm, lit_string(c, src->v.str)), type = JSV_UNDEF;
+    bool other = false;
+    for (js_node* a = attrs; a; a = a->next) {
+        if (js_str_eq(name_value(c, a->a), js_intern_ascii(c->vm, "type"))) type = js_intern(c->vm, lit_string(c, a->b->v.str));
+        else other = true;
+    }
+    if (other) type = JSV_NULL;
     js_object* r = (js_object*) jsv_ptr(reqs);
-    for (uint32_t i = 0; i < r->elen; i++)
-        if (r->elems[i] == spec) return jsv_from_num(i);
+    for (uint32_t i = 0; i + 1 < r->elen; i += 2)
+        if (r->elems[i] == spec && r->elems[i + 1] == type) return jsv_from_num(i / 2);
     js_array_push(c->vm, r, spec);
-    return jsv_from_num(r->elen - 1);
+    js_array_push(c->vm, r, type);
+    return jsv_from_num(r->elen / 2 - 1);
 }
 
 static void push3(comp* c, jsv arr, jsv a, jsv b, jsv d) {
@@ -4255,7 +4265,7 @@ static void export_targets(comp* c, cscope* s, js_node* t, jsv locals) {
     }
 }
 
-// The module record's static part: [requests, imports, local exports,
+// The module record's static part: [requests (specifier, type), imports, local exports,
 // indirect exports, star exports, has top-level await]. imports are
 // (request, name | null for a namespace, import slot | environment slot),
 // local exports (name, environment slot), indirect exports (name,
@@ -4270,7 +4280,7 @@ static jsv module_desc(comp* c, cscope* s, js_node* list) {
     // requests in source order, imports
     for (js_node* n = list; n; n = n->next) {
         if (n->type == JN_IMPORT) {
-            jsv req = request_index(c, reqs, n->b);
+            jsv req = request_index(c, reqs, n->b, n->c);
             for (js_node* sp = n->a; sp; sp = sp->next) {
                 cbind* b = find_in(s, sp->b->v.atom);
                 jsv name = sp->op == JI_NAMESPACE ? JSV_NULL
@@ -4278,12 +4288,12 @@ static jsv module_desc(comp* c, cscope* s, js_node* list) {
                 push3(c, imps, req, name, jsv_from_num(b ? b->slot : 0));
             }
         } else if ((n->type == JN_EXPORT_NAMED && n->c) || n->type == JN_EXPORT_ALL) {
-            request_index(c, reqs, n->c);
+            request_index(c, reqs, n->c, n->d);
         }
     }
     for (js_node* n = list; n; n = n->next) {
         if (n->type == JN_EXPORT_ALL) {
-            jsv req = request_index(c, reqs, n->c);
+            jsv req = request_index(c, reqs, n->c, n->d);
             if (n->a) push3(c, indirect, name_value(c, n->a), req, JSV_NULL);
             else js_array_push(vm, (js_object*) jsv_ptr(stars), req);
         } else if (n->type == JN_EXPORT_NAMED && n->a) {
@@ -4294,7 +4304,7 @@ static jsv module_desc(comp* c, cscope* s, js_node* list) {
                 export_targets(c, s, dcl->a, locals);  // function / class
             }
         } else if (n->type == JN_EXPORT_NAMED) {
-            jsv req = n->c ? request_index(c, reqs, n->c) : JSV_UNDEF;
+            jsv req = n->c ? request_index(c, reqs, n->c, n->d) : JSV_UNDEF;
             for (js_node* sp = n->b; sp; sp = sp->next) {
                 jsv ename = name_value(c, sp->b);
                 if (n->c) {
@@ -4302,11 +4312,12 @@ static jsv module_desc(comp* c, cscope* s, js_node* list) {
                     continue;
                 }
                 cbind* b = find_in(s, sp->a->v.atom);
-                if (b && b->kind == BK_IMPORT) {
-                    // re-exporting a named import: an indirect export of what it imports
+                if (b && (b->kind == BK_IMPORT || b->ns_import)) {
+                    // re-exporting an import: an indirect export of what it imports
+                    // (import * as x: of the module's namespace, as export * as x from)
                     js_object* im = (js_object*) jsv_ptr(imps);
                     for (uint32_t i = 0; i + 2 < im->elen; i += 3)
-                        if (im->elems[i + 1] != JSV_NULL && jsv_num(im->elems[i + 2]) == b->slot) {
+                        if ((im->elems[i + 1] == JSV_NULL) == b->ns_import && jsv_num(im->elems[i + 2]) == b->slot) {
                             push3(c, indirect, ename, im->elems[i], im->elems[i + 1]);
                             break;
                         }

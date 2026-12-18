@@ -294,6 +294,14 @@ static void detach(js_vm* vm, js_array_buffer* b) {
     b->detached = true;
 }
 
+jsv js_array_buffer_from(js_vm* vm, const uint8_t* data, uint64_t len) {
+    jsv b = new_buffer(vm, vm->proto[JS_PROTO_ARRAY_BUFFER], len, len, false);
+    if (b == JSV_UNDEF) return b;
+    uint8_t* d = ((js_array_buffer*) OBJ(b))->data;
+    for (uint64_t i = 0; i < len; i++) d[i] = data[i];
+    return b;
+}
+
 #define ta_ctor_proto(vm, kind) (JS_PROTO_TA_FIRST + (int) (kind))
 
 // a typed array of kind over buffer
@@ -307,6 +315,11 @@ static jsv new_view(js_vm* vm, js_object* proto, uint32_t cls, uint32_t kind, js
     t->length = length;
     t->tracking = tracking;
     return mk_obj(t);
+}
+
+jsv js_uint8_array_of(js_vm* vm, jsv buffer) {
+    js_array_buffer* b = as_buffer(buffer);
+    return new_view(vm, vm->proto[ta_ctor_proto(vm, JS_TA_UINT8)], JS_CLASS_TYPED_ARRAY, JS_TA_UINT8, buffer, 0, b->len, false);
 }
 
 static jsv alloc_ta(js_vm* vm, js_object* proto, uint32_t kind, uint64_t len) {

@@ -383,16 +383,16 @@ static int host_resolve(js_vm* vm, void* ctx, jsv referrer, jsv spec, jsv* url) 
     return *url == JSV_UNDEF ? -1 : 0;
 }
 
-static int host_fetch(js_vm* vm, void* ctx, jsv url, jsv* source) {
+static int host_fetch(js_vm* vm, void* ctx, jsv url, jsv* bytes) {
     (void) ctx;
     static char path[8192];
     path[js_str_to_utf8(url, path, sizeof path - 1)] = 0;
     long len;
     unsigned char* f = read_file(path, &len);
     if (!f) return js_throw_error_v(vm, JS_ERR_TYPE, "Cannot load module ", url);
-    *source = js_str_from_utf8(vm, (const char*) f, (uint32_t) len);
+    *bytes = js_array_buffer_from(vm, f, (uint64_t) len);
     free(f);
-    return *source == JSV_UNDEF ? -1 : 0;
+    return *bytes == JSV_UNDEF ? -1 : 0;
 }
 
 // Runs the files concatenated as one script in a fresh realm with $262.
