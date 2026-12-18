@@ -153,7 +153,7 @@ enum js_op {
     // modules
     OP_GET_IMPORT,   // u16 hops (to the module's environment), u32 import slot, u32 name -> v
     OP_IMPORT_META,  // u16 hops -> import.meta
-    OP_IMPORT_CALL,  // u16 hops (0xFFFF: a script): specifier -> promise
+    OP_IMPORT_CALL,  // u16 hops (0xFFFF: a script): specifier options -> promise
     OP_ASYNC_START,  // an async function's first instruction: its promise
     OP_AWAIT,        // v -> (suspends, the caller gets the promise; resumed with: value mode)
     // for await
@@ -167,5 +167,16 @@ enum js_op {
     OP_JMODE,        // u32 rm, target: jumps unless the received mode is return
     OP_UNWRAP,       // u32 rv, rm: value mode -> (an awaited return value: a return, or a throw)
     OP_DEBUGGER,
+    // a reference to a name resolved before the right-hand side runs (with, eval, globals)
+    OP_REF_NAME,     // u32 name -> base aux
+    OP_GET_REF,      // u32 name: base aux -> base aux v
+    OP_PUT_REF,      // u32 name: base aux v -> v
+    // a super property reference for assignment: its base is found before the
+    // right-hand side runs, its key converted when the reference is used
+    OP_SUPER_REF,    // u8 convert: this k -> this k base (convert: k to a property key after base)
+    OP_GET_SUPER_REF,// this key base -> this key base v
+    OP_SET_SUPER_REF,// this k base v -> v
+    OP_ROT5,         // a b c d e -> e a b c d
+    OP_GLOBAL_CHECK, // u32 name, u8 kind: a script's GlobalDeclarationInstantiation checks, before any binding
     OP_COUNT
 };

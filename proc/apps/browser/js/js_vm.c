@@ -523,7 +523,21 @@ int js_get_prototype_from_ctor(js_vm* vm, jsv ctor, int def, js_object** out) {
     if (!jsv_is_obj(ctor)) return 0;
     jsv p;
     if (js_get(vm, ctor, JS_A(vm, JS_ATOM_PROTOTYPE), ctor, &p) < 0) return -1;
-    if (jsv_is_obj(p)) *out = OBJ(p);
+    if (jsv_is_obj(p)) {
+        *out = OBJ(p);
+        return 0;
+    }
+    // GetFunctionRealm: one realm here, but a revoked proxy on the way throws
+    for (jsv c = ctor; jsv_is_obj(c);) {
+        if (OBJ(c)->h.cls == JS_CLASS_BOUND) {
+            c = ((js_bound*) OBJ(c))->target;
+        } else if (OBJ(c)->h.cls == JS_CLASS_PROXY) {
+            if (((js_proxy*) OBJ(c))->handler == JSV_NULL) return js_throw_error(vm, JS_ERR_TYPE, "constructor is a revoked proxy");
+            c = ((js_proxy*) OBJ(c))->target;
+        } else {
+            break;
+        }
+    }
     return 0;
 }
 
@@ -584,6 +598,9 @@ typedef struct {
 // ResolveBinding: 1 found, 0 not, -1 exception.
 static int lookup(js_vm* vm, js_env* e, jsv name, nref* r) {
     r->kind = NR_NONE;
+    r->with = false;
+    r->flags = 0;
+    r->obj = JSV_UNDEF;
     for (; e; e = e->parent) {
         uint32_t kind = e->h.cls;
         if (kind == JS_ENV_WITH) {
@@ -644,7 +661,26 @@ static int tdz_error(js_vm* vm, jsv name) {
     return js_throw_error_v(vm, JS_ERR_REFERENCE, "Cannot access before initialization: ", name);
 }
 
-static int ref_get(js_vm* vm, nref* r, jsv name, jsv* out) {
+// A resolved reference kept on the operand stack (OP_REF_NAME): base is the
+// binding's environment (a slot), object or global lexical holder; aux
+// packs kind, with, flags and slot.
+static void ref_pack(nref* r, jsv* base, jsv* aux) {
+    *base = r->kind == NR_SLOT ? mk_obj(r->env) : r->kind == NR_NONE ? JSV_UNDEF : r->obj;
+    *aux = jsv_from_num((double) r->kind + (r->with ? 4 : 0) + 8.0 * (r->flags & 7) +
+                        (r->kind == NR_SLOT ? 64.0 * r->slot : 0));
+}
+
+static void ref_unpack(jsv base, jsv aux, nref* r) {
+    uint64_t a = (uint64_t) jsv_num(aux);
+    r->kind = (int) (a & 3);
+    r->with = (a & 4) != 0;
+    r->flags = (uint32_t) ((a >> 3) & 7);
+    r->slot = (uint32_t) (a >> 6);
+    r->env = r->kind == NR_SLOT ? (js_env*) jsv_ptr(base) : 0;
+    r->obj = base;
+}
+
+static int ref_get(js_vm* vm, nref* r, jsv name, jsv* out, bool strict) {
     switch (r->kind) {
     case NR_SLOT: {
         jsv v = r->env->slots[r->slot];
@@ -658,7 +694,18 @@ static int ref_get(js_vm* vm, nref* r, jsv name, jsv* out) {
         *out = p->value;
         return 0;
     }
-    case NR_OBJ: return js_get(vm, r->obj, name, r->obj, out);
+    case NR_OBJ:
+        if (r->with) {
+            // GetBindingValue of an object environment: the binding may be gone
+            int h = js_has(vm, OBJ(r->obj), name);
+            if (h < 0) return -1;
+            if (!h) {
+                if (strict) return throw_named(vm, JS_ERR_REFERENCE, name, " is not defined");
+                *out = JSV_UNDEF;
+                return 0;
+            }
+        }
+        return js_get(vm, r->obj, name, r->obj, out);
     }
     return throw_named(vm, JS_ERR_REFERENCE, name, " is not defined");
 }
@@ -679,11 +726,11 @@ static int ref_set(js_vm* vm, nref* r, jsv name, jsv v, bool strict) {
         return 0;
     }
     case NR_OBJ: {
-        if (strict && !r->with) {
-            // a global var deleted meanwhile is an unresolvable reference again
+        if (strict || r->with) {
+            // SetMutableBinding of an object environment: the binding may be gone
             int h = js_has(vm, OBJ(r->obj), name);
             if (h < 0) return -1;
-            if (!h) return throw_named(vm, JS_ERR_REFERENCE, name, " is not defined");
+            if (!h && strict) return throw_named(vm, JS_ERR_REFERENCE, name, " is not defined");
         }
         return js_set(vm, r->obj, name, v, r->obj, strict) < 0 ? -1 : 0;
     }
@@ -722,11 +769,15 @@ static int name_kind(js_env* e, jsv name) {
 // the caller: in a block between it and the variable environment (a catch
 // parameter doesn't count, B.3.4), or a lexical one of the variable
 // environment itself (a function's top-level let / const / class).
-static bool eval_var_conflict(js_env* env, js_env* ve, jsv name) {
+// Called from parameter expressions, the parameters (and the arguments
+// object) are an environment of their own between the eval and its
+// variable environment: their names conflict too.
+static bool eval_var_conflict(js_vm* vm, js_env* env, js_env* ve, jsv name, int params) {
+    if (params == 2 && name == JS_A(vm, JS_ATOM_ARGUMENTS)) return true;
     for (js_env* e = env; e; e = e->parent) {
         if (e->h.cls == JS_ENV_WITH) continue;
         int k = name_kind(e, name);
-        if (e == ve) return k == 1 || k == 3;
+        if (e == ve) return k == 1 || k == 3 || (params && k == 5);
         if (k >= 0 && k != 4) return true;
     }
     return false;
@@ -745,11 +796,11 @@ static int redeclared(js_vm* vm, jsv name) {
 }
 
 // var x (script or sloppy eval code)
-static int decl_var(js_vm* vm, js_env* env, jsv name, bool eval) {
+static int decl_var(js_vm* vm, js_env* env, jsv name, bool eval, int params) {
     js_env* e = var_env(env);
     uint32_t slot;
     if (!e) return 0;
-    if (eval && eval_var_conflict(env, e, name)) return redeclared(vm, name);
+    if (eval && eval_var_conflict(vm, env, e, name, params)) return redeclared(vm, name);
     if (e->h.cls == JS_ENV_FUNC) {
         if (names_have(e, name, &slot)) return 0;
         if (env_obj(vm, e) < 0) return -1;
@@ -802,10 +853,10 @@ static int decl_func(js_vm* vm, js_env* env, jsv name, jsv f, bool eval) {
 static int decl_annexb(js_vm* vm, js_env* env, jsv name, bool eval, bool* ok) {
     js_env* ve = var_env(env);
     *ok = false;
-    if (!ve || (eval && eval_var_conflict(env, ve, name))) return 0;
+    if (!ve || (eval && eval_var_conflict(vm, env, ve, name, 0))) return 0;
     if (ve->h.cls == JS_ENV_FUNC) {
         *ok = true;
-        return decl_var(vm, env, name, eval);
+        return decl_var(vm, env, name, eval, 0);
     }
     if (js_own_prop(OBJ(ve->obj), name)) return 0;
     js_desc d;
@@ -961,14 +1012,15 @@ int js_construct(js_vm* vm, jsv f, uint32_t argc, const jsv* argv, jsv new_targe
     return call_value(vm, f, this_val, argc, argv, new_target, true, out);
 }
 
-static int run_code(js_vm* vm, js_code* code, js_env* env, jsv this_val, jsv* out);
+static int run_code(js_vm* vm, js_code* code, js_env* env, jsv this_val, js_function* fn, jsv new_target, jsv* out);
 
 int js_run_module_code(js_vm* vm, js_code* code, js_env* env, jsv* out) {
-    return run_code(vm, code, env, JSV_UNDEF, out);
+    return run_code(vm, code, env, JSV_UNDEF, 0, JSV_UNDEF, out);
 }
 
-// Runs script or eval code in env with this.
-static int run_code(js_vm* vm, js_code* code, js_env* env, jsv this_val, jsv* out) {
+// Runs script or eval code in env with this; direct eval code also gets its caller's function (for
+// super) and new.target.
+static int run_code(js_vm* vm, js_code* code, js_env* env, jsv this_val, js_function* fn, jsv new_target, jsv* out) {
     if (vm->nframes >= JS_MAX_FRAMES || vm->native_depth >= JS_MAX_NATIVE_DEPTH) return stack_overflow(vm);
     uint32_t base = vm->sp;
     if ((uint64_t) base + code->nlocals + code->maxstack + 16 > JS_STACK_SLOTS) return stack_overflow(vm);
@@ -981,7 +1033,8 @@ static int run_code(js_vm* vm, js_code* code, js_env* env, jsv this_val, jsv* ou
     f->args = base;
     f->env = env;
     f->this_val = this_val;
-    f->new_target = JSV_UNDEF;
+    f->func = fn;
+    f->new_target = new_target;
     f->native_boundary = true;
     f->ret_sp = base;
     vm->sp = base + code->nlocals;
@@ -1313,6 +1366,13 @@ static int private_missing(js_vm* vm, jsv sym, const char* what) {
 static int init_elements(js_vm* vm, jsv target, jsv list) {
     if (!jsv_is_obj(list)) return 0;
     js_object* o = OBJ(target);
+    // PrivateMethodOrAccessorAdd: none may be there yet (a constructor that
+    // returned the same object twice)
+    for (uint32_t i = 0; i + 2 < OBJ(list)->elen; i += 3) {
+        int kind = (int) jsv_num(OBJ(list)->elems[i]);
+        if ((kind == CE_PRIV_METHOD || kind == CE_PRIV_GET || kind == CE_PRIV_SET) && js_own_prop(o, OBJ(list)->elems[i + 1]))
+            return private_missing(vm, OBJ(list)->elems[i + 1], "Cannot initialize private method twice on the same object: ");
+    }
     for (int pass = 0; pass < 2; pass++) {
         js_object* l = OBJ(list);
         for (uint32_t i = 0; i + 2 < l->elen; i += 3) {
@@ -1320,6 +1380,10 @@ static int init_elements(js_vm* vm, jsv target, jsv list) {
             jsv key = l->elems[i + 1], fn = l->elems[i + 2];
             bool method = kind == CE_PRIV_METHOD || kind == CE_PRIV_GET || kind == CE_PRIV_SET;
             if (method != (pass == 0)) continue;
+            // PrivateFieldAdd / PrivateMethodOrAccessorAdd: never on a non-extensible object
+            if ((method || kind == CE_PRIV_FIELD) && !(o->h.aux & JS_O_EXTENSIBLE) && o->h.cls != JS_CLASS_PROXY &&
+                !js_own_prop(o, key))
+                return js_throw_error(vm, JS_ERR_TYPE, "Cannot add a private element to a non-extensible object");
             if (kind == CE_PRIV_METHOD) {
                 if (js_own_prop(o, key)) return private_missing(vm, key, "Cannot initialize private method twice on the same object: ");
                 if (!js_define_value(vm, o, key, fn, 0)) return oom(vm);
@@ -1340,7 +1404,12 @@ static int init_elements(js_vm* vm, jsv target, jsv list) {
             jsv v = JSV_UNDEF;
             if (fn != JSV_UNDEF && js_call(vm, fn, target, 0, 0, &v) < 0) return -1;
             if (kind == CE_BLOCK) continue;
+            if (fn != JSV_UNDEF && (((js_function*) OBJ(fn))->code->flags & JS_CODE_NAME_FIELD) && jsv_is_obj(v) &&
+                set_fn_name(vm, v, key, 0) < 0)
+                return -1;
             if (kind == CE_PRIV_FIELD) {
+                if (!(o->h.aux & JS_O_EXTENSIBLE) && o->h.cls != JS_CLASS_PROXY)
+                    return js_throw_error(vm, JS_ERR_TYPE, "Cannot add a private element to a non-extensible object");
                 if (js_own_prop(o, key)) return private_missing(vm, key, "Cannot initialize private field twice on the same object: ");
                 if (!js_define_value(vm, o, key, v, JS_P_WRITABLE)) return oom(vm);
                 continue;
@@ -1622,6 +1691,7 @@ static int run(js_vm* vm, jsv* out) {
     uint32_t pc;
     bool strict;
     uint32_t xargc = 0;  // a spread call's argument count
+    uint8_t eval_flags = 0;  // a direct eval call's: 1 direct, 2 from parameter expressions
 #define SP (vm->sp)
 #define PUSH(v) (S[SP++] = (v))
 #define POP() (S[--SP])
@@ -1692,6 +1762,15 @@ static int run(js_vm* vm, jsv* out) {
             S[SP - 4] = d;
             break;
         }
+        case OP_ROT5: {  // a b c d e -> e a b c d
+            jsv e = S[SP - 1];
+            S[SP - 1] = S[SP - 2];
+            S[SP - 2] = S[SP - 3];
+            S[SP - 3] = S[SP - 4];
+            S[SP - 4] = S[SP - 5];
+            S[SP - 5] = e;
+            break;
+        }
         case OP_OVER: S[SP] = S[SP - 2]; SP++; break;
         // ---- locals ----
         case OP_GET_LOC: PUSH(L[U32()]); break;
@@ -1743,7 +1822,7 @@ static int run(js_vm* vm, jsv* out) {
                 PUSH(JS_A(vm, JS_ATOM_UNDEFINED));
                 break;
             }
-            CHECK(ref_get(vm, &r, name, &v));
+            CHECK(ref_get(vm, &r, name, &v, strict));
             if (op == OP_TYPEOF_NAME) {
                 PUSH(js_typeof(vm, v));
             } else {
@@ -1757,6 +1836,34 @@ static int run(js_vm* vm, jsv* out) {
             nref r;
             CHECK(lookup(vm, fr->env, name, &r));
             CHECK(ref_set(vm, &r, name, TOP, strict));
+            break;
+        }
+        case OP_REF_NAME: {
+            jsv name = consts[U32()];
+            nref r;
+            CHECK(lookup(vm, fr->env, name, &r));
+            jsv base, aux;
+            ref_pack(&r, &base, &aux);
+            PUSH(base);
+            PUSH(aux);
+            break;
+        }
+        case OP_GET_REF: {
+            jsv name = consts[U32()];
+            nref r;
+            ref_unpack(S[SP - 2], S[SP - 1], &r);
+            jsv v;
+            CHECK(ref_get(vm, &r, name, &v, strict));
+            PUSH(v);
+            break;
+        }
+        case OP_PUT_REF: {
+            jsv name = consts[U32()];
+            nref r;
+            ref_unpack(S[SP - 3], S[SP - 2], &r);
+            CHECK(ref_set(vm, &r, name, TOP, strict));
+            S[SP - 3] = TOP;
+            SP -= 2;
             break;
         }
         case OP_INIT_NAME: {
@@ -1790,7 +1897,10 @@ static int run(js_vm* vm, jsv* out) {
             }
             break;
         }
-        case OP_DECL_VAR: CHECK(decl_var(vm, fr->env, consts[U32()], (k->flags & JS_CODE_EVAL) != 0)); break;
+        case OP_DECL_VAR:
+            CHECK(decl_var(vm, fr->env, consts[U32()], (k->flags & JS_CODE_EVAL) != 0,
+                           (k->flags & JS_CODE_EVAL_ARGS) ? 2 : (k->flags & JS_CODE_EVAL_PARAMS) ? 1 : 0));
+            break;
         case OP_DECL_FUNC: {
             jsv name = consts[U32()];
             jsv f = POP();
@@ -1807,6 +1917,40 @@ static int run(js_vm* vm, jsv* out) {
             jsv name = consts[U32()];
             jsv v = POP();
             CHECK(set_var(vm, fr->env, name, v));
+            break;
+        }
+        case OP_GLOBAL_CHECK: {
+            jsv name = consts[U32()];
+            uint8_t kind = bc[pc++];
+            js_desc d;
+            if (kind <= 1) {
+                // a lexical declaration of the name, or (lexical names) a var or
+                // restricted (non-configurable) global property
+                if (js_own_prop(OBJ(vm->global_env->obj), name)) {
+                    redeclared(vm, name);
+                    goto except;
+                }
+                if (kind == 1) break;
+                int r = js_get_own(vm, vm->global, name, &d);
+                CHECK(r);
+                if (r && !(d.attrs & JS_P_CONFIGURABLE)) {
+                    redeclared(vm, name);
+                    goto except;
+                }
+                break;
+            }
+            js_env* ve = var_env(fr->env);
+            if (!ve || ve->h.cls != JS_ENV_GLOBAL) break;  // eval in a function
+            int r = js_get_own(vm, vm->global, name, &d);
+            CHECK(r);
+            bool ok = r ? true : (vm->global->h.aux & JS_O_EXTENSIBLE) != 0;  // CanDeclareGlobalVar
+            if (kind == 2 && r)  // CanDeclareGlobalFunction
+                ok = (d.attrs & JS_P_CONFIGURABLE) ||
+                     (!(d.has & (JS_D_GET | JS_D_SET)) && (d.attrs & (JS_P_WRITABLE | JS_P_ENUMERABLE)) == (JS_P_WRITABLE | JS_P_ENUMERABLE));
+            if (!ok) {
+                js_throw_error_v(vm, JS_ERR_TYPE, kind == 2 ? "Cannot declare global function: " : "Cannot declare global variable: ", name);
+                goto except;
+            }
             break;
         }
         case OP_DECL_LEX: {
@@ -2055,9 +2199,11 @@ static int run(js_vm* vm, jsv* out) {
             if (jsv_is_nullish(TOP)) pc = t;
             break;
         }
-        case OP_CALL: case OP_CALL_EVAL: xargc = U16(); goto do_call;
+        case OP_CALL: xargc = U16(); goto do_call;
+        case OP_CALL_EVAL: xargc = U16(); eval_flags = bc[pc++]; goto do_call;
         case OP_CALL_SPREAD: {
-            if (bc[pc++]) op = OP_CALL_EVAL;
+            eval_flags = bc[pc++];
+            if (eval_flags) op = OP_CALL_EVAL;
             jsv arr = POP();
             js_object* a = OBJ(arr);
             if ((uint64_t) SP + a->elen + 64 > JS_STACK_SLOTS) {
@@ -2080,7 +2226,7 @@ static int run(js_vm* vm, jsv* out) {
                         r = S[args];
                     } else {
                         fr->pc = pc;
-                        CHECK(js_direct_eval(vm, S[args], strict, fr->env, fr->this_val, fr->func, &r));
+                        CHECK(js_direct_eval(vm, S[args], strict, fr->env, fr->this_val, fr->func, fr->new_target, (eval_flags & 4) ? 2 : (eval_flags & 2) ? 1 : 0, &r));
                     }
                 }
                 SP = args - 2;
@@ -2094,6 +2240,20 @@ static int run(js_vm* vm, jsv* out) {
             js_object* fo = OBJ(f);
             fr->pc = pc;
             if (fo->h.cls == JS_CLASS_FUNCTION && !(fo->h.aux & JS_O_CLASS_CTOR)) {
+                // a tail call in strict code (ES2015 14.6, PrepareForTailCall): a
+                // call whose result this frame returns as it is replaces the frame
+                uint32_t after = pc;
+                if (bc[after] == OP_JMP) after = rd32(bc + after + 1);
+                if (strict && bc[after] == OP_RET && fr->func && !fr->construct && !fr->gen && !fr->native_boundary &&
+                    !(vm->ntries && vm->tries[vm->ntries - 1].frame == vm->nframes - 1)) {
+                    uint32_t dst = fr->ret_sp, n = argc + 2;
+                    for (uint32_t i = 0; i < n; i++) S[dst + i] = S[args - 2 + i];
+                    vm->nframes--;
+                    vm->sp = dst + n;
+                    CHECK(push_frame(vm, (js_function*) fo, th, argc, dst + 2, JSV_UNDEF, false, false, dst));
+                    LOAD_FRAME();
+                    break;
+                }
                 CHECK(push_frame(vm, (js_function*) fo, th, argc, args, JSV_UNDEF, false, false, args - 2));
                 LOAD_FRAME();
                 break;
@@ -2184,7 +2344,8 @@ static int run(js_vm* vm, jsv* out) {
         case OP_THROW: js_throw(vm, POP()); goto except;
         case OP_THROW_REF: {
             jsv name = consts[U32()];
-            if (name == JS_A(vm, JS_ATOM_EMPTY)) js_throw_error(vm, JS_ERR_REFERENCE, "Invalid assignment target");
+            if (jsv_is_num(name)) js_throw_error(vm, JS_ERR_REFERENCE, "Unsupported reference to 'super'");
+            else if (name == JS_A(vm, JS_ATOM_EMPTY)) js_throw_error(vm, JS_ERR_REFERENCE, "Invalid assignment target");
             else throw_named(vm, JS_ERR_REFERENCE, name, " is not defined");
             goto except;
         }
@@ -2661,9 +2822,10 @@ static int run(js_vm* vm, jsv* out) {
             TOP = jsv_bool(js_own_prop(OBJ(o), sym) != 0);
             break;
         }
-        case OP_GET_SUPER: {  // this key -> v
+        case OP_GET_SUPER: {  // this k -> v
             jsv key = S[SP - 1], th = S[SP - 2], base, v;
             CHECK(super_base(vm, fr, &base));
+            CHECK(js_to_key(vm, key, &key));  // after GetSuperBase
             if (base == JSV_NULL) {
                 js_throw_error(vm, JS_ERR_TYPE, "Cannot read properties of null (super)");
                 goto except;
@@ -2673,9 +2835,11 @@ static int run(js_vm* vm, jsv* out) {
             PUSH(v);
             break;
         }
-        case OP_GET_SUPER_KEEP: {  // this key -> this v
-            jsv key = POP(), th = TOP, base, v;
+        case OP_GET_SUPER_KEEP: {  // this k -> this v
+            jsv key = TOP, th = S[SP - 2], base, v;
             CHECK(super_base(vm, fr, &base));
+            CHECK(js_to_key(vm, key, &key));
+            SP--;
             if (base == JSV_NULL) {
                 js_throw_error(vm, JS_ERR_TYPE, "Cannot read properties of null (super)");
                 goto except;
@@ -2684,15 +2848,46 @@ static int run(js_vm* vm, jsv* out) {
             PUSH(v);
             break;
         }
-        case OP_SET_SUPER: {  // this key v -> v
+        case OP_SET_SUPER: {  // this k v -> v
             jsv v = S[SP - 1], key = S[SP - 2], th = S[SP - 3], base;
             CHECK(super_base(vm, fr, &base));
+            CHECK(js_to_key(vm, key, &key));
             if (base == JSV_NULL) {
                 js_throw_error(vm, JS_ERR_TYPE, "Cannot set properties of null (super)");
                 goto except;
             }
-            CHECK(js_set(vm, base, key, v, th, true));
+            CHECK(js_set(vm, base, key, v, th, strict));
             SP -= 3;
+            PUSH(v);
+            break;
+        }
+        case OP_SUPER_REF: {  // u8 convert: this k -> this k base
+            uint8_t conv = bc[pc++];
+            jsv base;
+            CHECK(super_base(vm, fr, &base));
+            PUSH(base);
+            if (conv) CHECK(js_to_key(vm, S[SP - 2], &S[SP - 2]));
+            break;
+        }
+        case OP_GET_SUPER_REF: {  // this key base -> this key base v
+            jsv base = S[SP - 1], key = S[SP - 2], th = S[SP - 3], v;
+            if (base == JSV_NULL) {
+                js_throw_error(vm, JS_ERR_TYPE, "Cannot read properties of null (super)");
+                goto except;
+            }
+            CHECK(js_get(vm, base, key, th, &v));
+            PUSH(v);
+            break;
+        }
+        case OP_SET_SUPER_REF: {  // this k base v -> v
+            jsv v = S[SP - 1], base = S[SP - 2], key = S[SP - 3], th = S[SP - 4];
+            CHECK(js_to_key(vm, key, &key));
+            if (base == JSV_NULL) {
+                js_throw_error(vm, JS_ERR_TYPE, "Cannot set properties of null (super)");
+                goto except;
+            }
+            CHECK(js_set(vm, base, key, v, th, strict));
+            SP -= 4;
             PUSH(v);
             break;
         }
@@ -2846,7 +3041,8 @@ static int run(js_vm* vm, jsv* out) {
             uint32_t hops = U16();
             jsv p;
             fr->pc = pc;
-            CHECK(js_import_call(vm, fr->env, hops, TOP, &p));
+            jsv opts = POP();
+            CHECK(js_import_call(vm, fr->env, hops, TOP, opts, &p));
             TOP = p;
             break;
         }
@@ -3101,14 +3297,59 @@ static int run(js_vm* vm, jsv* out) {
 // ================= eval and scripts =================
 
 static int compile_and_run(js_vm* vm, jsv src, bool strict, bool eval, js_env* env, jsv this_val, js_function* fn,
-                           jsv* out) {
+                           jsv new_target, int in_params, jsv* out) {
+    bool nt = fn && (fn->code->flags & JS_CODE_NEW_TARGET), sup = fn && jsv_is_obj(fn->home);
     js_string* s = (js_string*) jsv_ptr(src);
     uint64_t cap = (uint64_t) s->len * 3 + 1;
     char* u8 = (char*) html_pages_alloc(cap);
     if (!u8) return oom(vm);
     uint32_t n = js_str_to_wtf8(src, u8, (uint32_t) cap);
+    // the private names visible at the eval (made-up bindings "#x" of the classes around it)
+    char* privs = 0;
+    uint32_t plen = 0, pcap = 0;
+    for (js_env* e = env; eval && e; e = e->parent) {
+        if (!e->names) continue;
+        for (uint32_t i = 0; i < e->names->h.aux; i++) {
+            jsv nm = e->names->names[i];
+            if (!jsv_is_str(nm)) continue;
+            js_string* ns = (js_string*) jsv_ptr(nm);
+            if (ns->len < 2 || ns->u[0] != '#') continue;
+            uint32_t need = plen + ns->len * 3 + 1;
+            if (need > pcap) {
+                uint32_t ncap = need * 2 + 64;
+                char* np = (char*) html_pages_alloc(ncap);
+                if (!np) {
+                    if (privs) html_pages_free(privs, pcap);
+                    html_pages_free(u8, cap);
+                    return oom(vm);
+                }
+                for (uint32_t j = 0; j < plen; j++) np[j] = privs[j];
+                if (privs) html_pages_free(privs, pcap);
+                privs = np;
+                pcap = ncap;
+            }
+            for (uint32_t j = 1; j < ns->len; j++) {
+                uint32_t c = ns->u[j];
+                if (c < 0x80) {
+                    privs[plen++] = (char) c;
+                } else if (c < 0x800) {
+                    privs[plen++] = (char) (0xC0 | c >> 6);
+                    privs[plen++] = (char) (0x80 | (c & 63));
+                } else {  // surrogate halves pass as WTF-8, like the source
+                    privs[plen++] = (char) (0xE0 | c >> 12);
+                    privs[plen++] = (char) (0x80 | ((c >> 6) & 63));
+                    privs[plen++] = (char) (0x80 | (c & 63));
+                }
+            }
+            privs[plen++] = 0;
+        }
+    }
     js_program prog = {0};
-    bool ok = js_parse((const uint8_t*) u8, n, (strict ? JS_PARSE_STRICT : 0) | JS_PARSE_WTF8, &prog);
+    bool ok = js_parse_eval((const uint8_t*) u8, n, (strict ? JS_PARSE_STRICT : 0) | JS_PARSE_WTF8 | (nt ? JS_PARSE_NEW_TARGET : 0) |
+                                                     (sup ? JS_PARSE_SUPER_PROP : 0) |
+                                                     (fn && (fn->code->flags & JS_CODE_FIELD_INIT) ? JS_PARSE_NO_ARGUMENTS : 0),
+                              privs, plen, &prog);
+    if (privs) html_pages_free(privs, pcap);
     if (!ok) {
         jsv m = js_str_from_utf8(vm, prog.err, cstr_len(prog.err));
         js_program_free(&prog);
@@ -3120,18 +3361,20 @@ static int compile_and_run(js_vm* vm, jsv src, bool strict, bool eval, js_env* e
     o.eval = eval;
     o.env = env;
     o.strict_caller = strict;
-    o.in_function = fn != 0;
+    o.in_function = nt;
+    o.in_params = (uint8_t) in_params;
     const char* err = 0;
     js_code* code = js_compile(vm, &prog, (const uint8_t*) u8, n, src, eval ? &o : 0, &err);
     js_program_free(&prog);
     html_pages_free(u8, cap);
     if (!code) return js_throw_error(vm, JS_ERR_SYNTAX, err ? err : "compile error");
-    return run_code(vm, code, env ? env : vm->global_env, this_val, out);
+    return run_code(vm, code, env ? env : vm->global_env, this_val, fn, new_target, out);
 }
 
-int js_direct_eval(js_vm* vm, jsv src, bool strict, js_env* env, jsv this_val, js_function* fn, jsv* out) {
+int js_direct_eval(js_vm* vm, jsv src, bool strict, js_env* env, jsv this_val, js_function* fn, jsv new_target,
+                   int in_params, jsv* out) {
     if (!env) this_val = mk_obj(vm->global);
-    return compile_and_run(vm, src, strict, true, env, this_val, fn, out);
+    return compile_and_run(vm, src, strict, true, env, this_val, fn, new_target, in_params, out);
 }
 
 js_result js_eval_script(js_vm* vm, const uint8_t* src, uint32_t len, bool strict) {
@@ -3143,7 +3386,7 @@ js_result js_eval_script(js_vm* vm, const uint8_t* src, uint32_t len, bool stric
         oom(vm);
     } else {
         jsv v;
-        if (compile_and_run(vm, s, strict, false, 0, mk_obj(vm->global), 0, &v) == 0) {
+        if (compile_and_run(vm, s, strict, false, 0, mk_obj(vm->global), 0, JSV_UNDEF, 0, &v) == 0) {
             res.ok = true;
             res.value = v;
             return res;

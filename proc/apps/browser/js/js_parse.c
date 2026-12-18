@@ -254,6 +254,7 @@ static bool can_await(js_parser* p) {
 
 static bool allow_super(js_parser* p) {
     js_scope* s = this_scope(p);
+    if (s && (s->flags & SC_TOP)) return p->eval_super;
     return s && (s->flags & SC_SUPER);
 }
 
@@ -265,7 +266,7 @@ static bool allow_direct_super(js_parser* p) {
 static bool allow_new_target(js_parser* p) {
     for (js_scope* s = p->scope; s; s = s->up)
         if ((s->flags & (SC_STATIC_BLOCK | SC_FIELD_INIT)) || ((s->flags & SC_FUNCTION) && !(s->flags & SC_ARROW))) return true;
-    return false;
+    return p->eval_new_target;
 }
 
 static bool functions_as_var(js_parser* p, js_scope* s) {
@@ -357,7 +358,8 @@ static void check_unreserved(js_parser* p, js_atom* a, uint32_t pos) {
     if (!kw) return;
     if (kw == JK_YIELD && in_generator(p)) error_at(p, pos, "cannot use 'yield' as an identifier inside a generator");
     else if (kw == JK_AWAIT && in_async(p)) error_at(p, pos, "cannot use 'await' as an identifier inside an async function");
-    else if (kw == JK_ARGUMENTS && this_scope(p) && (this_scope(p)->flags & SC_FIELD_INIT))
+    else if (kw == JK_ARGUMENTS && this_scope(p) &&
+             ((this_scope(p)->flags & SC_FIELD_INIT) || ((this_scope(p)->flags & SC_TOP) && p->eval_no_args)))
         error_at(p, pos, "cannot use 'arguments' in a class field initializer");
     else if ((kw == JK_ARGUMENTS || kw == JK_AWAIT) && in_static_block(p))
         error_at(p, pos, "cannot use 'arguments' or 'await' in a class static block");
@@ -1392,6 +1394,7 @@ static js_node* parse_property(js_parser* p, bool is_pattern, js_derr* d) {
         prop->flags |= JF_METHOD;
         prop->op = JP_INIT;
         prop->b = parse_method(p, is_gen, is_async, false);
+        prop->b->pos = start;
     } else if (!is_pattern && !esc && !(prop->flags & JF_COMPUTED) && prop->a->type == JN_IDENT &&
                (atom_is(prop->a->v.atom, JK_GET) || atom_is(prop->a->v.atom, JK_SET)) &&
                !at(p, JT_COMMA) && !at(p, JT_RBRACE) && !at(p, JT_ASSIGN)) {
@@ -1400,6 +1403,7 @@ static js_node* parse_property(js_parser* p, bool is_pattern, js_derr* d) {
         prop->op = (uint8_t) kind;
         parse_property_name(p, prop);
         prop->b = parse_method(p, false, false, false);
+        prop->b->pos = start;
         check_accessor(p, prop->b, kind, prop->a->pos);
     } else if (!(prop->flags & JF_COMPUTED) && prop->a->type == JN_IDENT) {
         if (is_gen || is_async) unexpected(p);
@@ -1714,6 +1718,7 @@ static js_node* parse_class_element(js_parser* p, bool has_super) {
         else key_name = a;
     }
     if (is_static) el->flags |= JF_STATIC;
+    uint32_t mstart = key_name ? key_pos : p->tok.pos;  // a method's source text starts after 'static'
     if (!key_name && is_kw(p, JK_ASYNC)) {
         js_atom* a = p->tok.atom;
         uint32_t ps = p->tok.pos, pe = p->tok.end;
@@ -1758,6 +1763,7 @@ static js_node* parse_class_element(js_parser* p, bool has_super) {
         el->op = (uint8_t) (is_ctor ? JC_CONSTRUCTOR : kind);
         if (private_key) declare_private(p, key, kind, is_static);
         el->b = parse_method(p, is_gen, is_async, is_ctor && has_super);
+        el->b->pos = mstart;
         if (kind == JC_GET) check_accessor(p, el->b, JP_GET, key->pos);
         if (kind == JC_SET) check_accessor(p, el->b, JP_SET, key->pos);
     } else {
@@ -1821,7 +1827,13 @@ static js_node* parse_class(js_parser* p, bool statement, bool nullable) {
     p->strict = old_strict;
     expect(p, JT_RBRACE);
     exit_class(p, &cc);
-    return finish(p, n);
+    finish(p, n);
+    for (js_node* el = n->c; el; el = el->next)  // the constructor's source text is the class's
+        if (el->op == JC_CONSTRUCTOR && el->type == JN_CLASS_ELEM) {
+            el->b->pos = n->pos;
+            el->b->end = n->end;
+        }
+    return n;
 }
 
 // ---- statements ----
@@ -2599,6 +2611,10 @@ static void pos_to_line_col(js_parser* p, js_program* prog) {
 }
 
 bool js_parse(const uint8_t* src, uint32_t len, int flags, js_program* prog) {
+    return js_parse_eval(src, len, flags, 0, 0, prog);
+}
+
+bool js_parse_eval(const uint8_t* src, uint32_t len, int flags, const char* privs, uint32_t privs_len, js_program* prog) {
     *prog = (js_program) {0};
     js_parser p = {0};
     p.src = src;
@@ -2607,13 +2623,30 @@ bool js_parse(const uint8_t* src, uint32_t len, int flags, js_program* prog) {
     prog->mem.min_chunk = 16384;  // most scripts (and every eval) are small
     p.module = (flags & JS_PARSE_MODULE) != 0;
     p.wtf8 = (flags & JS_PARSE_WTF8) != 0;
+    p.eval_new_target = (flags & JS_PARSE_NEW_TARGET) != 0;
+    p.eval_super = (flags & JS_PARSE_SUPER_PROP) != 0;
+    p.eval_no_args = (flags & JS_PARSE_NO_ARGUMENTS) != 0;
     p.strict = p.module || (flags & JS_PARSE_STRICT);
     jl_init(&p);
     js_scope top;
     enter_scope(&p, &top, SC_TOP);
+    js_class_ctx outer = {0, 0, {0}};
+    if (privs_len) {  // the enclosing classes' private names, as one class around the eval code
+        outer.id = ++p.next_scope_id;
+        p.cls = &outer;
+        for (uint32_t i = 0; i < privs_len;) {
+            uint32_t n = 0;
+            while (i + n < privs_len && privs[i + n]) n++;
+            js_atom* a = jl_atom(&p, privs + i, n);
+            js_decl* d = a ? decl_find(&p, outer.id, a, true) : 0;
+            if (d) d->flags = PN_PLAIN;
+            i += n + 1;
+        }
+    }
     js_node* root = node(&p, JN_PROGRAM, 0);
     next(&p);
     root->a = parse_statements_into(&p, JT_EOF, true, true);
+    if (privs_len) exit_class(&p, &outer);
     root->end = len;
     if (p.strict) root->flags |= JF_STRICT;
     if (!p.failed && p.module) {

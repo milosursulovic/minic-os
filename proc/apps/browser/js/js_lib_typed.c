@@ -12,7 +12,9 @@
 enum {
     T_ARRAY_BUFFER = NF_TYPED, T_AB_IS_VIEW, T_SPECIES, T_AB_BYTE_LENGTH, T_AB_MAX_BYTE_LENGTH, T_AB_RESIZABLE,
     T_AB_DETACHED, T_AB_SLICE, T_AB_RESIZE, T_AB_TRANSFER, T_AB_TRANSFER_FIXED, T_DETACH,
+    T_AB_IMMUTABLE, T_AB_TRANSFER_IMMUTABLE, T_AB_SLICE_IMMUTABLE,
     T_TYPED_ARRAY, T_TA_CTOR, T_TA_FROM, T_TA_OF,
+    T_U8_FROM_B64, T_U8_FROM_HEX, T_U8_TO_B64, T_U8_TO_HEX, T_U8_SET_B64, T_U8_SET_HEX,
     T_BUFFER, T_BYTE_LENGTH, T_BYTE_OFFSET, T_LENGTH, T_TO_STRING_TAG,
     T_AT, T_COPY_WITHIN, T_ENTRIES, T_EVERY, T_FILL, T_FILTER, T_FIND, T_FIND_INDEX, T_FIND_LAST, T_FIND_LAST_INDEX,
     T_FOR_EACH, T_INCLUDES, T_INDEX_OF, T_JOIN, T_KEYS, T_LAST_INDEX_OF, T_MAP, T_REDUCE, T_REDUCE_RIGHT, T_REVERSE,
@@ -101,6 +103,8 @@ static uint16_t double_to_half(double d) {
     return sign | (uint16_t) shr_rne(m, 28 - e);  // subnormal (may round up to the smallest normal)
 }
 
+double js_f16round(double d) { return half_to_double(double_to_half(d)); }
+
 static uint32_t to_u32(double d) {
     if (d != d || d - d != 0) return 0;
     double m = js_fmod(js_trunc(d), 4294967296.0);
@@ -164,6 +168,10 @@ uint64_t js_ta_length(js_object* o) {
     if (view_oob(o)) return 0;
     js_typed_array* t = (js_typed_array*) o;
     return t->tracking ? (buf_of(t)->len - t->offset) / view_unit(o) : t->length;
+}
+
+bool js_ta_immutable(js_object* o) {
+    return buf_of((js_typed_array*) o)->immutable;
 }
 
 bool js_ta_fixed(js_object* o) {
@@ -321,6 +329,13 @@ static int validate(js_vm* vm, jsv v, js_object** out, uint64_t* len) {
     return 0;
 }
 
+// ValidateTypedArray with access mode write: not over an immutable buffer
+static int validate_write(js_vm* vm, jsv v, js_object** out, uint64_t* len) {
+    if (validate(vm, v, out, len) < 0) return -1;
+    if (js_ta_immutable(*out)) return lib_type_error(vm, "typed array is backed by an immutable ArrayBuffer");
+    return 0;
+}
+
 static int species_ctor(js_vm* vm, jsv o, jsv def, jsv* out) {
     jsv c, s;
     if (js_get(vm, o, JS_A(vm, JS_ATOM_CONSTRUCTOR), o, &c) < 0) return -1;
@@ -339,12 +354,13 @@ static int species_ctor(js_vm* vm, jsv o, jsv def, jsv* out) {
     return 0;
 }
 
-// TypedArrayCreateFromConstructor: one numeric argument checks the length
+// TypedArrayCreateFromConstructor: one numeric argument checks the length;
+// a result to be written to (everything but subarray) can't be immutable
 static int ta_create(js_vm* vm, jsv c, uint32_t argc, const jsv* argv, jsv* out) {
     if (js_construct(vm, c, argc, argv, c, out) < 0) return -1;
     js_object* t;
     uint64_t len;
-    if (validate(vm, *out, &t, &len) < 0) return -1;
+    if ((argc == 1 ? validate_write : validate)(vm, *out, &t, &len) < 0) return -1;
     if (argc == 1 && jsv_is_num(argv[0]) && (double) len < jsv_num(argv[0]))
         return lib_type_error(vm, "typed array too short");
     return 0;
@@ -367,15 +383,17 @@ static jsv ta_same_type(js_vm* vm, js_object* ex, uint64_t len) {
 static int construct(js_vm* vm, uint32_t kind, uint32_t argc, const jsv* argv, jsv new_target, jsv* out) {
     if (new_target == JSV_UNDEF) return lib_type_error(vm, "Constructor requires 'new'");
     js_object* proto;
-    if (js_get_prototype_from_ctor(vm, new_target, ta_ctor_proto(vm, kind), &proto) < 0) return -1;
     jsv a0 = ARG(0);
     uint32_t es = g_esize[kind];
     if (!jsv_is_obj(a0)) {
+        // ToIndex before the prototype is read
         uint64_t n;
         if (to_index(vm, a0, &n) < 0) return -1;
+        if (js_get_prototype_from_ctor(vm, new_target, ta_ctor_proto(vm, kind), &proto) < 0) return -1;
         *out = alloc_ta(vm, proto, kind, n);
         return *out == JSV_UNDEF ? -1 : 0;
     }
+    if (js_get_prototype_from_ctor(vm, new_target, ta_ctor_proto(vm, kind), &proto) < 0) return -1;
     js_array_buffer* b = as_buffer(a0);
     if (b) {
         uint64_t off, n = 0;
@@ -592,7 +610,16 @@ static int proto_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, con
     jsv a0 = ARG(0), a1 = ARG(1);
     js_object* o;
     uint64_t len;
-    if (validate(vm, this_val, &o, &len) < 0) return -1;
+    if (id == T_SUBARRAY) {
+        // no ValidateTypedArray: a detached or out-of-bounds source has length 0
+        if (!as_view(this_val, JS_CLASS_TYPED_ARRAY)) return lib_type_error(vm, "not a typed array");
+        o = OBJ(this_val);
+        len = js_ta_length(o);
+    } else if (id == T_FILL || id == T_REVERSE || id == T_SET || id == T_SORT || id == T_COPY_WITHIN) {
+        if (validate_write(vm, this_val, &o, &len) < 0) return -1;
+    } else if (validate(vm, this_val, &o, &len) < 0) {
+        return -1;
+    }
     uint32_t kind = ((js_typed_array*) o)->kind;
     double dl = (double) len;
     switch (id) {
@@ -852,6 +879,7 @@ static int dv_access(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, const 
     uint32_t kind = id - (set ? T_DV_SET : T_DV_GET);
     js_typed_array* v = as_view(this_val, JS_CLASS_DATA_VIEW);
     if (!v) return lib_type_error(vm, "not a DataView");
+    if (set && buf_of(v)->immutable) return lib_type_error(vm, "DataView is backed by an immutable ArrayBuffer");
     uint64_t idx;
     jsv d = JSV_UNDEF;
     if (to_index(vm, ARG(0), &idx) < 0) return -1;
@@ -884,6 +912,22 @@ static int buffer_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, co
     case T_AB_MAX_BYTE_LENGTH: *out = jsv_from_num((double) (b->resizable ? b->max_len : b->len)); return 0;
     case T_AB_RESIZABLE: *out = jsv_bool(b->resizable); return 0;
     case T_AB_DETACHED: *out = jsv_bool(b->detached); return 0;
+    case T_AB_IMMUTABLE: *out = jsv_bool(b->immutable); return 0;
+    case T_AB_SLICE_IMMUTABLE: {
+        if (b->detached) return lib_type_error(vm, "ArrayBuffer is detached");
+        double len = (double) b->len, s, e;
+        if (rel_index(vm, ARG(0), len, 0, &s) < 0 || rel_index(vm, ARG(1), len, len, &e) < 0) return -1;
+        double n = e > s ? e - s : 0;
+        if (b->detached) return lib_type_error(vm, "ArrayBuffer is detached");
+        if (s + n > (double) b->len) return js_throw_error(vm, JS_ERR_RANGE, "ArrayBuffer shrank below the slice");
+        jsv r = new_buffer(vm, vm->proto[JS_PROTO_ARRAY_BUFFER], (uint64_t) n, (uint64_t) n, false);
+        if (r == JSV_UNDEF) return -1;
+        js_array_buffer* nb = (js_array_buffer*) OBJ(r);
+        for (uint64_t i = 0; i < (uint64_t) n; i++) nb->data[i] = b->data[(uint64_t) s + i];
+        nb->immutable = true;
+        *out = r;
+        return 0;
+    }
     case T_AB_RESIZE: {
         if (!b->resizable) return lib_type_error(vm, "ArrayBuffer is not resizable");
         uint64_t n;
@@ -906,6 +950,7 @@ static int buffer_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, co
         js_array_buffer* nb = as_buffer(r);
         if (!nb) return lib_type_error(vm, "species constructor did not make an ArrayBuffer");
         if (nb->detached) return lib_type_error(vm, "new ArrayBuffer is detached");
+        if (nb->immutable) return lib_type_error(vm, "new ArrayBuffer is immutable");
         if (nb == b) return lib_type_error(vm, "species constructor returned the same ArrayBuffer");
         if ((double) nb->len < n) return lib_type_error(vm, "new ArrayBuffer is too small");
         if (b->detached) return lib_type_error(vm, "ArrayBuffer is detached");
@@ -917,10 +962,11 @@ static int buffer_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, co
         *out = r;
         return 0;
     }
-    case T_AB_TRANSFER: case T_AB_TRANSFER_FIXED: {
+    case T_AB_TRANSFER: case T_AB_TRANSFER_FIXED: case T_AB_TRANSFER_IMMUTABLE: {
         uint64_t n = b->len;
         if (ARG(0) != JSV_UNDEF && to_index(vm, ARG(0), &n) < 0) return -1;
         if (b->detached) return lib_type_error(vm, "ArrayBuffer is detached");
+        if (b->immutable) return lib_type_error(vm, "ArrayBuffer is immutable");
         bool keep = id == T_AB_TRANSFER && b->resizable;
         uint64_t max = keep ? b->max_len : n;
         if (keep && n > max) return js_throw_error(vm, JS_ERR_RANGE, "new length exceeds maxByteLength");
@@ -929,6 +975,7 @@ static int buffer_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, co
         js_array_buffer* nb = (js_array_buffer*) OBJ(r);
         uint64_t cnt = n < b->len ? n : b->len;
         for (uint64_t i = 0; i < cnt; i++) nb->data[i] = b->data[i];
+        nb->immutable = id == T_AB_TRANSFER_IMMUTABLE;
         detach(vm, b);
         *out = r;
         return 0;
@@ -937,10 +984,237 @@ static int buffer_method(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, co
     return lib_type_error(vm, "unknown ArrayBuffer method");
 }
 
+// ---- Uint8Array base64 / hex ----
+
+typedef struct {
+    uint64_t read, written;
+    bool err;
+} codec_res;
+
+static bool b64_space(uint16_t c) {
+    return c == 9 || c == 10 || c == 12 || c == 13 || c == 32;
+}
+
+static int b64_value(uint16_t c, bool url) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == (url ? '-' : '+')) return 62;
+    if (c == (url ? '_' : '/')) return 63;
+    return -1;
+}
+
+// DecodeBase64Chunk: n sextets (2..4); false when extra bits must be zero and aren't
+static bool b64_chunk(const int* q, int n, bool strict_bits, uint8_t* dst, uint64_t* w) {
+    uint32_t v = (uint32_t) q[0] << 18 | (uint32_t) q[1] << 12 | (uint32_t) (n > 2 ? q[2] : 0) << 6 |
+                 (uint32_t) (n > 3 ? q[3] : 0);
+    uint8_t b[3] = {(uint8_t) (v >> 16), (uint8_t) (v >> 8), (uint8_t) v};
+    int out = n - 1;
+    if (strict_bits && out < 3 && b[out]) return false;
+    for (int i = 0; i < out; i++) {
+        if (dst) dst[*w] = b[i];
+        (*w)++;
+    }
+    return true;
+}
+
+// FromBase64; lch: 0 loose, 1 strict, 2 stop-before-partial. dst may be NULL (count only).
+static void from_b64(const uint16_t* s, uint64_t len, bool url, int lch, uint64_t max, uint8_t* dst, codec_res* r) {
+    r->read = r->written = 0;
+    r->err = false;
+    if (max == 0) return;
+    int q[4], n = 0;
+    uint64_t i = 0;
+    for (;;) {
+        while (i < len && b64_space(s[i])) i++;
+        if (i == len) {
+            if (n > 0) {
+                if (lch == 2) return;
+                if (lch == 1 || n == 1) {
+                    r->err = true;
+                    return;
+                }
+                b64_chunk(q, n, false, dst, &r->written);
+            }
+            r->read = len;
+            return;
+        }
+        uint16_t c = s[i++];
+        if (c == '=') {
+            if (n < 2) {
+                r->err = true;
+                return;
+            }
+            while (i < len && b64_space(s[i])) i++;
+            if (n == 2) {
+                if (i == len) {
+                    if (lch != 2) r->err = true;
+                    return;
+                }
+                if (s[i] == '=') {
+                    i++;
+                    while (i < len && b64_space(s[i])) i++;
+                }
+            }
+            if (i < len || !b64_chunk(q, n, lch == 1, dst, &r->written)) {
+                r->err = true;
+                return;
+            }
+            r->read = len;
+            return;
+        }
+        int v = b64_value(c, url);
+        if (v < 0) {
+            r->err = true;
+            return;
+        }
+        uint64_t remaining = max - r->written;
+        if ((remaining == 1 && n == 2) || (remaining == 2 && n == 3)) return;
+        q[n++] = v;
+        if (n == 4) {
+            b64_chunk(q, 4, false, dst, &r->written);
+            n = 0;
+            r->read = i;
+            if (r->written == max) return;
+        }
+    }
+}
+
+static int hex_digit(uint16_t c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static void from_hex(const uint16_t* s, uint64_t len, uint64_t max, uint8_t* dst, codec_res* r) {
+    r->read = r->written = 0;
+    r->err = len & 1;
+    while (!r->err && r->read < len && r->written < max) {
+        int h = hex_digit(s[r->read]), l = hex_digit(s[r->read + 1]);
+        if (h < 0 || l < 0) {
+            r->err = true;
+            break;
+        }
+        if (dst) dst[r->written] = (uint8_t) (h << 4 | l);
+        r->written++;
+        r->read += 2;
+    }
+}
+
+// the options of fromBase64 / toBase64 / setFromBase64: alphabet, then lastChunkHandling or omitPadding
+static int b64_options(js_vm* vm, jsv opt, bool encode, bool* url, int* lch_or_omit) {
+    *url = false;
+    *lch_or_omit = 0;
+    if (opt == JSV_UNDEF) return 0;
+    if (!jsv_is_obj(opt)) return lib_type_error(vm, "options must be an object");
+    jsv v;
+    if (js_get(vm, opt, lib_atom(vm, "alphabet"), opt, &v) < 0) return -1;
+    if (v != JSV_UNDEF) {
+        if (!jsv_is_str(v)) return lib_type_error(vm, "alphabet must be a string");
+        if (js_str_eq(v, lib_str(vm, "base64url"))) *url = true;
+        else if (!js_str_eq(v, lib_str(vm, "base64"))) return lib_type_error(vm, "invalid alphabet");
+    }
+    if (encode) {
+        if (js_get(vm, opt, lib_atom(vm, "omitPadding"), opt, &v) < 0) return -1;
+        *lch_or_omit = js_to_bool(v);
+        return 0;
+    }
+    if (js_get(vm, opt, lib_atom(vm, "lastChunkHandling"), opt, &v) < 0) return -1;
+    if (v != JSV_UNDEF) {
+        if (!jsv_is_str(v)) return lib_type_error(vm, "lastChunkHandling must be a string");
+        if (js_str_eq(v, lib_str(vm, "strict"))) *lch_or_omit = 1;
+        else if (js_str_eq(v, lib_str(vm, "stop-before-partial"))) *lch_or_omit = 2;
+        else if (!js_str_eq(v, lib_str(vm, "loose"))) return lib_type_error(vm, "invalid lastChunkHandling");
+    }
+    return 0;
+}
+
+static js_typed_array* as_u8(jsv v) {
+    js_typed_array* t = as_view(v, JS_CLASS_TYPED_ARRAY);
+    return t && t->kind == JS_TA_UINT8 ? t : 0;
+}
+
+static int u8_codec(js_vm* vm, uint32_t id, jsv this_val, uint32_t argc, const jsv* argv, jsv* out) {
+    jsv a0 = ARG(0), a1 = ARG(1);
+    bool url = false;
+    int opt = 0;
+    codec_res r;
+    if (id == T_U8_FROM_B64 || id == T_U8_FROM_HEX) {
+        if (!jsv_is_str(a0)) return lib_type_error(vm, "argument must be a string");
+        if (id == T_U8_FROM_B64 && b64_options(vm, a1, false, &url, &opt) < 0) return -1;
+        js_string* s = (js_string*) jsv_ptr(a0);
+        if (id == T_U8_FROM_B64) from_b64(s->u, s->len, url, opt, (uint64_t) 1 << 53, 0, &r);
+        else from_hex(s->u, s->len, (uint64_t) 1 << 53, 0, &r);
+        if (r.err) return js_throw_error(vm, JS_ERR_SYNTAX, id == T_U8_FROM_B64 ? "invalid base64 string" : "invalid hex string");
+        jsv ta = alloc_ta(vm, vm->proto[ta_ctor_proto(vm, JS_TA_UINT8)], JS_TA_UINT8, r.written);
+        if (ta == JSV_UNDEF) return -1;
+        s = (js_string*) jsv_ptr(a0);
+        uint8_t* dst = r.written ? elem_ptr(OBJ(ta), 0) : 0;
+        if (id == T_U8_FROM_B64) from_b64(s->u, s->len, url, opt, (uint64_t) 1 << 53, dst, &r);
+        else from_hex(s->u, s->len, (uint64_t) 1 << 53, dst, &r);
+        *out = ta;
+        return 0;
+    }
+    js_typed_array* t = as_u8(this_val);
+    if (!t) return lib_type_error(vm, "not a Uint8Array");
+    if (id == T_U8_SET_B64 || id == T_U8_SET_HEX) {
+        if (buf_of(t)->immutable) return lib_type_error(vm, "Uint8Array is backed by an immutable ArrayBuffer");
+        if (!jsv_is_str(a0)) return lib_type_error(vm, "argument must be a string");
+        if (id == T_U8_SET_B64 && b64_options(vm, a1, false, &url, &opt) < 0) return -1;
+        if (view_oob(&t->o)) return lib_type_error(vm, "typed array is detached or out of bounds");
+        uint64_t n = js_ta_length(&t->o);
+        js_string* s = (js_string*) jsv_ptr(a0);
+        uint8_t* dst = n ? elem_ptr(&t->o, 0) : 0;
+        if (id == T_U8_SET_B64) from_b64(s->u, s->len, url, opt, n, dst, &r);
+        else from_hex(s->u, s->len, n, dst, &r);
+        if (r.err) return js_throw_error(vm, JS_ERR_SYNTAX, id == T_U8_SET_B64 ? "invalid base64 string" : "invalid hex string");
+        jsv o = js_obj_plain(vm);
+        if (o == JSV_UNDEF || lib_create_data(vm, o, lib_atom(vm, "read"), jsv_from_num((double) r.read)) < 0 ||
+            lib_create_data(vm, o, lib_atom(vm, "written"), jsv_from_num((double) r.written)) < 0)
+            return o == JSV_UNDEF ? lib_oom(vm) : -1;
+        *out = o;
+        return 0;
+    }
+    // toBase64 / toHex
+    if (id == T_U8_TO_B64 && b64_options(vm, a0, true, &url, &opt) < 0) return -1;
+    if (view_oob(&t->o)) return lib_type_error(vm, "typed array is detached or out of bounds");
+    uint64_t n = js_ta_length(&t->o);
+    uint64_t olen = id == T_U8_TO_HEX ? n * 2 : opt ? n / 3 * 4 + (n % 3 ? n % 3 + 1 : 0) : (n + 2) / 3 * 4;
+    if (olen >= 0x40000000u) return js_throw_error(vm, JS_ERR_RANGE, "Invalid string length");
+    uint16_t* buf = (uint16_t*) js_buf_alloc(vm, olen * 2 + 2);
+    if (!buf) return lib_oom(vm);
+    const uint8_t* p = n ? elem_ptr(&t->o, 0) : 0;
+    uint64_t w = 0;
+    if (id == T_U8_TO_HEX) {
+        for (uint64_t i = 0; i < n; i++) {
+            buf[w++] = (uint16_t) "0123456789abcdef"[p[i] >> 4];
+            buf[w++] = (uint16_t) "0123456789abcdef"[p[i] & 15];
+        }
+    } else {
+        const char* al = url ? "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+                             : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for (uint64_t i = 0; i < n; i += 3) {
+            uint32_t v = (uint32_t) p[i] << 16 | (i + 1 < n ? (uint32_t) p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+            int k = n - i >= 3 ? 4 : (int) (n - i) + 1;
+            for (int j = 0; j < 4; j++) {
+                if (j < k) buf[w++] = (uint16_t) al[(v >> (18 - 6 * j)) & 63];
+                else if (!opt) buf[w++] = '=';
+            }
+        }
+    }
+    jsv str = js_str_from_u16(vm, buf, (uint32_t) w);
+    js_buf_free(vm, buf);
+    if (str == JSV_UNDEF) return lib_oom(vm);
+    *out = str;
+    return 0;
+}
+
 int js_lib_typed_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out) {
     uint32_t id = f->id;
     jsv a0 = ARG(0);
     if (id >= T_DV_GET && id < T_END) return dv_access(vm, id, this_val, argc, argv, out);
+    if (id >= T_U8_FROM_B64 && id <= T_U8_SET_HEX) return u8_codec(vm, id, this_val, argc, argv, out);
     switch (id) {
     case T_ARRAY_BUFFER: {
         if (new_target == JSV_UNDEF) return lib_type_error(vm, "Constructor ArrayBuffer requires 'new'");
@@ -969,11 +1243,13 @@ int js_lib_typed_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
     case T_DETACH: {
         js_array_buffer* b = as_buffer(a0);
         if (!b) return lib_type_error(vm, "not an ArrayBuffer");
+        if (b->immutable) return lib_type_error(vm, "an immutable ArrayBuffer can't be detached");
         detach(vm, b);
         return 0;
     }
     case T_AB_BYTE_LENGTH: case T_AB_MAX_BYTE_LENGTH: case T_AB_RESIZABLE: case T_AB_DETACHED: case T_AB_SLICE:
-    case T_AB_RESIZE: case T_AB_TRANSFER: case T_AB_TRANSFER_FIXED:
+    case T_AB_RESIZE: case T_AB_TRANSFER: case T_AB_TRANSFER_FIXED: case T_AB_IMMUTABLE: case T_AB_TRANSFER_IMMUTABLE:
+    case T_AB_SLICE_IMMUTABLE:
         return buffer_method(vm, id, this_val, argc, argv, out);
     case T_TYPED_ARRAY: return lib_type_error(vm, "Abstract class TypedArray not directly constructable");
     case T_TA_CTOR: return construct(vm, f->magic, argc, argv, new_target, out);
@@ -1069,8 +1345,8 @@ int js_lib_typed_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
             *out = v->buffer;
             return 0;
         }
-        if (view_oob(&v->o)) return lib_type_error(vm, "DataView is detached or out of bounds");
-        *out = jsv_from_num((double) (id == T_DV_BYTE_OFFSET ? v->offset : js_ta_length(&v->o)));
+        // IsViewOutOfBounds: +0
+        *out = jsv_from_num(view_oob(&v->o) ? 0 : (double) (id == T_DV_BYTE_OFFSET ? v->offset : js_ta_length(&v->o)));
         return 0;
     }
     }
@@ -1111,10 +1387,13 @@ bool js_lib_typed_init(js_vm* vm) {
     GETTER(abp, "maxByteLength", T_AB_MAX_BYTE_LENGTH);
     GETTER(abp, "resizable", T_AB_RESIZABLE);
     GETTER(abp, "detached", T_AB_DETACHED);
+    GETTER(abp, "immutable", T_AB_IMMUTABLE);
     FN(abp, "slice", T_AB_SLICE, 2);
     FN(abp, "resize", T_AB_RESIZE, 1);
     FN(abp, "transfer", T_AB_TRANSFER, 0);
     FN(abp, "transferToFixedLength", T_AB_TRANSFER_FIXED, 0);
+    FN(abp, "transferToImmutable", T_AB_TRANSFER_IMMUTABLE, 0);
+    FN(abp, "sliceToImmutable", T_AB_SLICE_IMMUTABLE, 2);
     if (!js_define_value(vm, abp, vm->sym[JS_SYM_TO_STRING_TAG], lib_str(vm, "ArrayBuffer"), JS_P_CONFIGURABLE)) return false;
 
     // %TypedArray%
@@ -1168,6 +1447,14 @@ bool js_lib_typed_init(js_vm* vm) {
         c->proto = tc;
         jsv bpe = jsv_from_num(g_esize[k]);
         if (!lib_val(vm, c, "BYTES_PER_ELEMENT", bpe, 0) || !lib_val(vm, p, "BYTES_PER_ELEMENT", bpe, 0)) return false;
+        if (k == JS_TA_UINT8) {
+            FN(c, "fromBase64", T_U8_FROM_B64, 1);
+            FN(c, "fromHex", T_U8_FROM_HEX, 1);
+            FN(p, "toBase64", T_U8_TO_B64, 0);
+            FN(p, "toHex", T_U8_TO_HEX, 0);
+            FN(p, "setFromBase64", T_U8_SET_B64, 1);
+            FN(p, "setFromHex", T_U8_SET_HEX, 1);
+        }
     }
 
     // DataView

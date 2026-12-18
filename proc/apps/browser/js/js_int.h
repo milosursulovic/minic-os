@@ -67,6 +67,7 @@ typedef struct js_parser {
     bool line_start;      // only white space / comments since the last line terminator
     bool module;
     bool wtf8;       // JS_PARSE_WTF8
+    bool eval_new_target, eval_super, eval_no_args;  // JS_PARSE_NEW_TARGET, JS_PARSE_SUPER_PROP
     bool strict;
     js_token tok;
     uint32_t prev_end;    // end of the previous token

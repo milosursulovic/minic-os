@@ -200,7 +200,7 @@ int js_get_own(js_vm* vm, js_object* o, jsv key, js_desc* d) {
     if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
         if (!js_ta_valid(o, ti)) return 0;
         d->value = js_ta_get(vm, o, (uint64_t) ti);
-        d->attrs = JS_P_DEFAULT;
+        d->attrs = js_ta_immutable(o) ? JS_P_ENUMERABLE : JS_P_DEFAULT;
         return 1;
     }
     if (js_key_index(key, &idx)) {
@@ -363,6 +363,19 @@ int js_define(js_vm* vm, js_object* o, jsv key, const js_desc* d, bool throw) {
     double ti;
     if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
         if (!js_ta_valid(o, ti)) return reject(vm, throw, "invalid typed array index");
+        if (js_ta_immutable(o)) {
+            // non-writable, non-configurable: only what it already is
+            if (((d->has & JS_D_CONFIGURABLE) && (d->attrs & JS_P_CONFIGURABLE)) ||
+                ((d->has & JS_D_ENUMERABLE) && !(d->attrs & JS_P_ENUMERABLE)) || (d->has & (JS_D_GET | JS_D_SET)) ||
+                ((d->has & JS_D_WRITABLE) && (d->attrs & JS_P_WRITABLE)))
+                return reject(vm, throw, "typed array elements of an immutable buffer are read-only");
+            if (d->has & JS_D_VALUE) {
+                jsv cur = js_ta_get(vm, o, (uint64_t) ti);
+                if (cur == JSV_UNDEF) return -1;
+                if (!js_same_value(cur, d->value)) return reject(vm, throw, "typed array elements of an immutable buffer are read-only");
+            }
+            return 1;
+        }
         if (((d->has & JS_D_CONFIGURABLE) && !(d->attrs & JS_P_CONFIGURABLE)) ||
             ((d->has & JS_D_ENUMERABLE) && !(d->attrs & JS_P_ENUMERABLE)) || (d->has & (JS_D_GET | JS_D_SET)) ||
             ((d->has & JS_D_WRITABLE) && !(d->attrs & JS_P_WRITABLE)))
@@ -579,6 +592,14 @@ jsv js_get_simple(js_vm* vm, jsv obj, jsv key) {
     return v;
 }
 
+// TypedArray [[Set]] (10.4.5.5) for a canonical numeric key: 1 / 0 / -1 when
+// done, 2 to go on with OrdinarySet (another receiver, a valid index)
+static int ta_set_numeric(js_vm* vm, js_object* t, double ti, jsv v, jsv receiver, bool strict) {
+    if (js_ta_immutable(t)) return reject(vm, strict, "typed array elements of an immutable buffer are read-only");
+    if (jsv_is_obj(receiver) && jsv_ptr(receiver) == (void*) t) return js_ta_set(vm, t, ti, v) < 0 ? -1 : 1;
+    return js_ta_valid(t, ti) ? 2 : 1;
+}
+
 // OrdinarySet (10.1.9.2), walking the prototype chain.
 int js_set(js_vm* vm, jsv objv, jsv key, jsv v, jsv receiver, bool strict) {
     js_object* o;
@@ -597,8 +618,8 @@ int js_set(js_vm* vm, jsv objv, jsv key, jsv v, jsv receiver, bool strict) {
     if (o->h.cls == JS_CLASS_PROXY) return js_proxy_set(vm, o, key, v, receiver, strict);
     if (o->h.cls == JS_CLASS_NAMESPACE) return reject(vm, strict, "Cannot assign to a module namespace property");
     if (o->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
-        if (jsv_is_obj(receiver) && jsv_ptr(receiver) == (void*) o) return js_ta_set(vm, o, ti, v) < 0 ? -1 : 1;
-        if (!js_ta_valid(o, ti)) return 1;
+        int r = ta_set_numeric(vm, o, ti, v, receiver, strict);
+        if (r != 2) return r;
     }
     // fast path: an existing writable own data property of an ordinary object, receiver == o
     if (jsv_is_obj(receiver) && jsv_ptr(receiver) == (void*) o) {
@@ -622,8 +643,9 @@ int js_set(js_vm* vm, jsv objv, jsv key, jsv v, jsv receiver, bool strict) {
         if (c != o && c->h.cls == JS_CLASS_PROXY) return js_proxy_set(vm, c, key, v, receiver, strict);  // parent.[[Set]]
         if (c != o && c->h.cls == JS_CLASS_NAMESPACE) return reject(vm, strict, "Cannot assign to a module namespace property");
         if (c != o && c->h.cls == JS_CLASS_TYPED_ARRAY && js_ta_numeric_key(vm, key, &ti)) {
-            // a typed array up the chain: its [[Set]] with another receiver
-            if (!js_ta_valid(c, ti)) return 1;
+            // a typed array up the chain: its own [[Set]]
+            int r = ta_set_numeric(vm, c, ti, v, receiver, strict);
+            if (r != 2) return r;
         }
         int r = js_get_own(vm, c, key, &own);
         if (r < 0) return -1;
@@ -722,6 +744,7 @@ int js_get_proto(js_vm* vm, js_object* o, js_object** out) {
 int js_set_proto(js_vm* vm, js_object* o, js_object* p) {
     if (o->h.cls == JS_CLASS_PROXY) return js_proxy_set_proto(vm, o, p);
     if (o->h.cls == JS_CLASS_NAMESPACE) return p == 0;  // SetImmutablePrototype
+    if (o == vm->proto[JS_PROTO_OBJECT]) return o->proto == p;  // %Object.prototype% is immutable too
     if (o->proto == p) return 1;
     if (!(o->h.aux & JS_O_EXTENSIBLE)) return 0;
     for (js_object* q = p; q; q = q->proto) {

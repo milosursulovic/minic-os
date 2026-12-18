@@ -181,6 +181,9 @@ struct js_node {
 #define JS_PARSE_MODULE 1  // goal symbol Module (strict, import/export, top-level await)
 #define JS_PARSE_STRICT 2  // a script that starts strict
 #define JS_PARSE_WTF8 4    // the source may hold lone surrogates as 3-byte sequences (eval of a JS string)
+#define JS_PARSE_NEW_TARGET 8  // eval code where new.target is allowed (inside a function)
+#define JS_PARSE_SUPER_PROP 16 // eval code where super.x is allowed (inside a method)
+#define JS_PARSE_NO_ARGUMENTS 32 // eval code in a class field initializer: `arguments` is a SyntaxError
 
 typedef struct {
     js_node* root;
@@ -196,6 +199,9 @@ typedef struct {
 // on false prog->err says why (a SyntaxError, or "out of memory" /
 // "too deeply nested"). js_program_free() releases the AST either way.
 bool js_parse(const uint8_t* src, uint32_t len, int flags, js_program* prog);
+// Direct eval code: privs holds the private names (without '#', each NUL-terminated) of the
+// classes around the eval, which its code may use.
+bool js_parse_eval(const uint8_t* src, uint32_t len, int flags, const char* privs, uint32_t privs_len, js_program* prog);
 void js_program_free(js_program* prog);
 
 // Appends prog's statements as S-expressions (js_dump.c) to out, src being

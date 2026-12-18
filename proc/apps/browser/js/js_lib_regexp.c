@@ -512,7 +512,7 @@ static int re_escape(js_vm* vm, jsv s, jsv* out) {
 static int string_method(js_vm* vm, int id, jsv this_val, jsv regexp, jsv* out) {
     if (jsv_is_nullish(this_val)) return lib_type_error(vm, "String.prototype method called on null or undefined");
     int sym = id == R_S_MATCH ? JS_SYM_MATCH : id == R_S_MATCH_ALL ? JS_SYM_MATCH_ALL : JS_SYM_SEARCH;
-    if (!jsv_is_nullish(regexp)) {
+    if (jsv_is_obj(regexp)) {  // a primitive's well-known symbol methods are never looked up
         if (id == R_S_MATCH_ALL) {
             bool isre;
             if (is_regexp(vm, regexp, &isre) < 0) return -1;
@@ -524,9 +524,8 @@ static int string_method(js_vm* vm, int id, jsv this_val, jsv regexp, jsv* out) 
                 if (!has_flag(f, 'g')) return lib_type_error(vm, "matchAll must be called with a global RegExp");
             }
         }
-        jsv m = JSV_UNDEF, ro = regexp;
-        if (!jsv_is_obj(ro) && js_to_object(vm, regexp, &ro) < 0) return -1;
-        if (js_get(vm, ro, vm->sym[sym], regexp, &m) < 0) return -1;
+        jsv m = JSV_UNDEF;
+        if (js_get(vm, regexp, vm->sym[sym], regexp, &m) < 0) return -1;
         if (!jsv_is_nullish(m)) {
             if (!js_is_callable(m)) return lib_type_error(vm, "Symbol method is not a function");
             return js_call(vm, m, regexp, 1, &this_val, out);

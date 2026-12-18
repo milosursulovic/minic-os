@@ -53,12 +53,14 @@ int lib_has_index(js_vm* vm, jsv o, double i);                 // HasProperty
 int lib_delete_index(js_vm* vm, jsv o, double i);              // DeletePropertyOrThrow
 int lib_index_key(js_vm* vm, double i, jsv* key);
 int lib_create_data(js_vm* vm, jsv o, jsv key, jsv v);         // CreateDataPropertyOrThrow
+int lib_ignoring_setter(js_vm* vm, jsv this_val, js_object* home, jsv key, jsv v);  // SetterThatIgnoresPrototypeProperties
 jsv lib_array_from_list(js_vm* vm, const jsv* v, uint32_t n);
 int lib_list_from_array_like(js_vm* vm, jsv o, jsv* arr);      // a dense array of the elements
 int lib_this_number(js_vm* vm, jsv this_val, double* out);
 int lib_this_string(js_vm* vm, jsv this_val, jsv* out);        // RequireObjectCoercible + ToString
 jsv lib_str(js_vm* vm, const char* s);
 bool lib_is_array(jsv v);
+int lib_obj_to_string(js_vm* vm, jsv this_val, jsv* out);  // Object.prototype.toString
 
 // the parts
 bool js_lib_array_init(js_vm* vm);
@@ -78,6 +80,7 @@ int js_lib_map_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const 
 bool js_lib_typed_init(js_vm* vm);
 bool js_lib_typed_host_init(js_vm* vm, js_object* target);  // $262.detachArrayBuffer
 int js_lib_typed_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
+double js_f16round(double d);  // Math.f16round: through binary16, ties to even
 bool js_lib_iter_init(js_vm* vm);
 int js_lib_iter_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
 bool js_lib_proxy_init(js_vm* vm);

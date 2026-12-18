@@ -874,7 +874,13 @@ int js_lib_string_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, con
     }
     case S_REPLACE: case S_REPLACE_ALL: {
         if (jsv_is_nullish(this_val)) return lib_type_error(vm, "String.prototype.replace called on null or undefined");
-        if (id == S_REPLACE_ALL && jsv_is_obj(a0) && OBJ(a0)->h.cls == JS_CLASS_REGEXP) {
+        bool isre = false;
+        if (id == S_REPLACE_ALL && jsv_is_obj(a0)) {  // IsRegExp
+            jsv m;
+            if (js_get(vm, a0, vm->sym[JS_SYM_MATCH], a0, &m) < 0) return -1;
+            isre = m != JSV_UNDEF ? js_to_bool(m) : OBJ(a0)->h.cls == JS_CLASS_REGEXP;
+        }
+        if (isre) {
             jsv fl;
             if (js_get(vm, a0, JS_A(vm, JS_ATOM_FLAGS), a0, &fl) < 0) return -1;
             if (jsv_is_nullish(fl)) return lib_type_error(vm, "flags is null or undefined");

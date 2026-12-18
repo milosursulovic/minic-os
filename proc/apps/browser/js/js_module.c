@@ -623,14 +623,39 @@ static js_module* module_at(js_env* env, uint32_t hops) {
 }
 
 // import(): a promise of the namespace, every failure a rejection
-int js_import_call(js_vm* vm, js_env* env, uint32_t hops, jsv spec, jsv* out) {
+// import()'s options: { with: { key: string, ... } }; only the key "type" is supported
+static int import_options(js_vm* vm, jsv opts) {
+    if (opts == JSV_UNDEF) return 0;
+    if (!jsv_is_obj(opts)) return lib_type_error(vm, "import() options must be an object");
+    jsv with, keys;
+    if (js_get(vm, opts, lib_atom(vm, "with"), opts, &with) < 0) return -1;
+    if (with == JSV_UNDEF) return 0;
+    if (!jsv_is_obj(with)) return lib_type_error(vm, "import() options.with must be an object");
+    if (js_own_keys(vm, A(with), &keys, JS_KEYS_STRINGS) < 0) return -1;
+    bool unsupported = false;
+    for (uint32_t i = 0; i < A(keys)->elen; i++) {
+        jsv key = A(keys)->elems[i], v;
+        js_desc d;
+        int r = js_get_own(vm, A(with), key, &d);
+        if (r < 0) return -1;
+        if (!r || !(d.attrs & JS_P_ENUMERABLE)) continue;
+        if (js_get(vm, with, key, with, &v) < 0) return -1;
+        if (!jsv_is_str(v)) return lib_type_error(vm, "import attribute values must be strings");
+        if (key != lib_atom(vm, "type")) unsupported = true;
+    }
+    if (unsupported) return lib_type_error(vm, "unsupported import attribute");
+    return 0;
+}
+
+int js_import_call(js_vm* vm, js_env* env, uint32_t hops, jsv spec, jsv opts, jsv* out) {
     jsv cap = js_promise_new(vm);
     if (cap == JSV_UNDEF) return lib_oom(vm);
     *out = cap;
     jsv referrer = hops == 0xFFFF ? vm->script_url : module_at(env, hops)->url;
     js_module* m;
     jsv p;
-    if (js_to_string(vm, spec, &spec) < 0 || load(vm, referrer, spec, false, &m) < 0 || link(vm, m) < 0 ||
+    if (js_to_string(vm, spec, &spec) < 0 || import_options(vm, opts) < 0 || load(vm, referrer, spec, false, &m) < 0 ||
+        link(vm, m) < 0 ||
         evaluate(vm, m, &p) < 0) {
         if (vm->interrupted) return -1;
         return js_promise_settle(vm, cap, true, take_exc(vm));

@@ -112,6 +112,27 @@ int lib_delete_index(js_vm* vm, jsv o, double i) {
     return js_delete(vm, OBJ(o), k, true) < 0 ? -1 : 0;
 }
 
+// SetterThatIgnoresPrototypeProperties(this, home, p, v)
+int lib_ignoring_setter(js_vm* vm, jsv this_val, js_object* home, jsv key, jsv v) {
+    if (!jsv_is_obj(this_val)) return lib_type_error(vm, "setter called on a non-object");
+    if (OBJ(this_val) == home) return lib_type_error(vm, "cannot set it on the prototype that holds the accessor");
+    js_desc d;
+    int r = js_get_own(vm, OBJ(this_val), key, &d);
+    if (r < 0) return -1;
+    if (!r) return lib_create_data(vm, this_val, key, v);
+    return js_set(vm, this_val, key, v, this_val, true) < 0 ? -1 : 0;
+}
+
+// a data property found along the prototype chain without running any code
+static jsv plain_data(js_object* o, jsv key) {
+    for (int n = 0; o && n < 64; o = o->proto, n++) {
+        if (o->h.cls == JS_CLASS_PROXY) return JSV_UNDEF;
+        js_prop* p = js_own_prop(o, key);
+        if (p) return (p->attrs & JS_P_ACCESSOR) ? JSV_UNDEF : p->value;
+    }
+    return JSV_UNDEF;
+}
+
 int lib_create_data(js_vm* vm, jsv o, jsv key, jsv v) {
     js_desc d = {.value = v, .attrs = JS_P_DEFAULT, .has = JS_D_VALUE | JS_D_WRITABLE | JS_D_ENUMERABLE | JS_D_CONFIGURABLE};
     return js_define(vm, OBJ(o), key, &d, true) < 0 ? -1 : 0;
@@ -168,7 +189,7 @@ enum {
     F_OP_HAS_OWN, F_OP_IS_PROTO_OF, F_OP_PROP_IS_ENUM, F_OP_TO_STRING, F_OP_TO_LOCALE, F_OP_VALUE_OF,
     F_OP_PROTO_GET, F_OP_PROTO_SET, F_OP_DEFINE_GETTER, F_OP_DEFINE_SETTER, F_OP_LOOKUP_GETTER, F_OP_LOOKUP_SETTER,
     F_FUNCTION, F_FP, F_FP_CALL, F_FP_APPLY, F_FP_BIND, F_FP_TO_STRING, F_FP_HAS_INSTANCE,
-    F_ERROR, F_ERR_TO_STRING,
+    F_ERROR, F_ERR_TO_STRING, F_ERR_IS_ERROR, F_ERR_STACK_GET, F_ERR_STACK_SET,
     F_BOOLEAN, F_BOOL_TO_STRING, F_BOOL_VALUE_OF,
     F_SYMBOL, F_SYM_FOR, F_SYM_KEY_FOR, F_SYM_TO_STRING, F_SYM_VALUE_OF, F_SYM_DESC, F_SYM_TO_PRIM,
     F_REF_APPLY, F_REF_CONSTRUCT, F_REF_DEFINE, F_REF_DELETE, F_REF_GET, F_REF_GOPD, F_REF_GET_PROTO, F_REF_HAS,
@@ -400,7 +421,9 @@ static int fn_to_string(js_vm* vm, jsv f, jsv* out) {
 }
 
 // new Function(p1, ..., body)
-static int create_dynamic_function(js_vm* vm, uint32_t argc, const jsv* argv, jsv* out) {
+// kind: 0 Function, 1 GeneratorFunction, 2 AsyncFunction, 3 AsyncGeneratorFunction
+static int create_dynamic_function(js_vm* vm, int kind, jsv self, jsv new_target, uint32_t argc, const jsv* argv,
+                                   jsv* out) {
     jsv params = JS_A(vm, JS_ATOM_EMPTY), body = JS_A(vm, JS_ATOM_EMPTY);
     jsv comma = lib_str(vm, ",");
     if (comma == JSV_UNDEF) return lib_oom(vm);
@@ -412,14 +435,46 @@ static int create_dynamic_function(js_vm* vm, uint32_t argc, const jsv* argv, js
         if (params == JSV_UNDEF) return lib_oom(vm);
     }
     if (argc && js_to_string(vm, argv[argc - 1], &body) < 0) return -1;
-    jsv a = lib_str(vm, "(function anonymous("), b = lib_str(vm, "\n) {\n"), c = lib_str(vm, "\n})");
+    const char* head = "(function anonymous(";
+    int slot = JS_PROTO_FUNCTION;
+    switch (kind) {
+    case 1: head = "(function* anonymous("; slot = JS_PROTO_GENERATOR_FUNCTION; break;
+    case 2: head = "(async function anonymous("; slot = JS_PROTO_ASYNC_FUNCTION; break;
+    case 3: head = "(async function* anonymous("; slot = JS_PROTO_ASYNC_GENERATOR_FUNCTION; break;
+    }
+    jsv a = lib_str(vm, head), b = lib_str(vm, "\n) {\n"), c = lib_str(vm, "\n})");
     if (a == JSV_UNDEF || b == JSV_UNDEF || c == JSV_UNDEF) return lib_oom(vm);
     jsv src = js_str_concat(vm, a, params);
     if (src != JSV_UNDEF) src = js_str_concat(vm, src, b);
     if (src != JSV_UNDEF) src = js_str_concat(vm, src, body);
     if (src != JSV_UNDEF) src = js_str_concat(vm, src, c);
     if (src == JSV_UNDEF) return lib_oom(vm);
-    return js_direct_eval(vm, src, false, 0, JSV_UNDEF, 0, out);
+    if (js_direct_eval(vm, src, false, 0, JSV_UNDEF, 0, JSV_UNDEF, 0, out) < 0) return -1;
+    if (new_target != JSV_UNDEF && new_target != self) {
+        js_object* p;
+        if (js_get_prototype_from_ctor(vm, new_target, slot, &p) < 0) return -1;
+        OBJ(*out)->proto = p;
+    }
+    return 0;
+}
+
+// %GeneratorFunction%, %AsyncFunction%, %AsyncGeneratorFunction%: not globals
+static bool dyn_ctors(js_vm* vm) {
+    for (int k = 1; k <= 3; k++) {
+        int slot = k == 1 ? JS_PROTO_GENERATOR_FUNCTION : k == 2 ? JS_PROTO_ASYNC_FUNCTION : JS_PROTO_ASYNC_GENERATOR_FUNCTION;
+        const char* name = k == 1 ? "GeneratorFunction" : k == 2 ? "AsyncFunction" : "AsyncGeneratorFunction";
+        jsv c = js_native_new(vm, F_FUNCTION, (uint32_t) k, name, 1);
+        if (c == JSV_UNDEF) return false;
+        js_object* co = OBJ(c);
+        co->h.aux |= JS_O_CONSTRUCTOR;
+        co->proto = vm->ctor[JS_PROTO_FUNCTION];
+        js_object* p = vm->proto[slot];
+        if (!js_define_value(vm, co, JS_A(vm, JS_ATOM_PROTOTYPE), mk_obj(p), 0) ||
+            !js_define_value(vm, p, JS_A(vm, JS_ATOM_CONSTRUCTOR), c, JS_P_CONFIGURABLE))
+            return false;
+        vm->ctor[slot] = co;
+    }
+    return true;
 }
 
 static int bind(js_vm* vm, jsv target, uint32_t argc, const jsv* argv, jsv* out) {
@@ -498,7 +553,7 @@ static jsv builtin_tag(js_vm* vm, jsv o) {
     return lib_str(vm, t);
 }
 
-static int obj_to_string(js_vm* vm, jsv this_val, jsv* out) {
+int lib_obj_to_string(js_vm* vm, jsv this_val, jsv* out) {
     jsv o = this_val, tag;
     if (!jsv_is_nullish(o) && js_to_object(vm, this_val, &o) < 0) return -1;
     tag = builtin_tag(vm, o);
@@ -760,17 +815,25 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
         return 0;
     }
     case F_OBJ_FROM_ENTRIES: {
-        jsv list;
         if (jsv_is_nullish(a0)) return lib_type_error(vm, "Object.fromEntries requires an iterable");
-        if (lib_list_from_array_like(vm, a0, &list) < 0) return -1;
-        jsv res = js_obj_plain(vm);
+        jsv res = js_obj_plain(vm), iter, next, e;
         if (res == JSV_UNDEF) return lib_oom(vm);
-        js_object* la = OBJ(list);
-        for (uint32_t i = 0; i < la->elen; i++) {
-            jsv e = la->elems[i], k, v, key;
-            if (!jsv_is_obj(e)) return lib_type_error(vm, "Iterator value is not an entry object");
-            if (lib_get_index(vm, e, 0, &k) < 0 || lib_get_index(vm, e, 1, &v) < 0) return -1;
-            if (js_to_key(vm, k, &key) < 0 || lib_create_data(vm, res, key, v) < 0) return -1;
+        if (js_get_iterator(vm, a0, &iter, &next) < 0) return -1;
+        for (;;) {
+            bool done;
+            if (js_iter_step(vm, iter, next, &e, &done) < 0) return -1;
+            if (done) break;
+            jsv k, v, key;
+            int st = 0;
+            if (!jsv_is_obj(e)) st = lib_type_error(vm, "Iterator value is not an entry object");
+            if (st == 0) st = lib_get_index(vm, e, 0, &k);
+            if (st == 0) st = lib_get_index(vm, e, 1, &v);
+            if (st == 0) st = js_to_key(vm, k, &key);
+            if (st == 0) st = lib_create_data(vm, res, key, v);
+            if (st < 0) {
+                if (!vm->interrupted) js_iter_close(vm, iter, true);
+                return -1;
+            }
         }
         *out = res;
         return 0;
@@ -802,7 +865,7 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
         *out = jsv_bool(r && (d.attrs & JS_P_ENUMERABLE));
         return 0;
     }
-    case F_OP_TO_STRING: return obj_to_string(vm, this_val, out);
+    case F_OP_TO_STRING: return lib_obj_to_string(vm, this_val, out);
     case F_OP_TO_LOCALE: {
         jsv fn;
         if (js_get(vm, this_val, JS_A(vm, JS_ATOM_TO_STRING), this_val, &fn) < 0) return -1;
@@ -855,7 +918,7 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
         return 0;
     }
     // ---- Function ----
-    case F_FUNCTION: return create_dynamic_function(vm, argc, argv, out);
+    case F_FUNCTION: return create_dynamic_function(vm, (int) f->magic, mk_obj(f), new_target, argc, argv, out);
     case F_FP: return 0;
     case F_FP_CALL:
         if (!js_is_callable(this_val)) return lib_type_error(vm, "Function.prototype.call called on non-function");
@@ -876,6 +939,9 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
         return 0;
     }
     // ---- errors ----
+    case F_ERR_IS_ERROR:  // [[ErrorData]]: every native error object, never a proxy
+        *out = jsv_bool(jsv_is_obj(a0) && OBJ(a0)->h.cls == JS_CLASS_ERROR);
+        return 0;
     case F_ERROR: {
         static const uint8_t protos[] = {JS_PROTO_ERROR, JS_PROTO_EVAL_ERROR, JS_PROTO_RANGE_ERROR,
                                          JS_PROTO_REFERENCE_ERROR, JS_PROTO_SYNTAX_ERROR, JS_PROTO_TYPE_ERROR,
@@ -902,6 +968,30 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
         *out = mk_obj(o);
         return 0;
     }
+    case F_ERR_STACK_GET: {
+        // implementation-defined for an error: "name: message" (no trace is kept),
+        // read from data properties only
+        if (!jsv_is_obj(this_val)) return lib_type_error(vm, "Error.prototype.stack getter called on non-object");
+        if (OBJ(this_val)->h.cls != JS_CLASS_ERROR) {
+            *out = JSV_UNDEF;
+            return 0;
+        }
+        jsv name = plain_data(OBJ(this_val), JS_A(vm, JS_ATOM_NAME)), msg = plain_data(OBJ(this_val), JS_A(vm, JS_ATOM_MESSAGE));
+        if (!jsv_is_str(name)) name = lib_str(vm, "Error");
+        jsv r = name;
+        if (jsv_is_str(msg) && ((js_string*) jsv_ptr(msg))->len) {
+            jsv sep = lib_str(vm, ": ");
+            r = sep == JSV_UNDEF || name == JSV_UNDEF ? JSV_UNDEF : js_str_concat(vm, name, sep);
+            if (r != JSV_UNDEF) r = js_str_concat(vm, r, msg);
+        }
+        if (r == JSV_UNDEF) return lib_oom(vm);
+        *out = r;
+        return 0;
+    }
+    case F_ERR_STACK_SET:
+        if (!jsv_is_obj(this_val)) return lib_type_error(vm, "Error.prototype.stack setter called on non-object");
+        if (!jsv_is_str(a0)) return lib_type_error(vm, "Error.prototype.stack must be set to a string");
+        return lib_ignoring_setter(vm, this_val, vm->proto[JS_PROTO_ERROR], lib_atom(vm, "stack"), a0);
     case F_ERR_TO_STRING: {
         if (!jsv_is_obj(this_val)) return lib_type_error(vm, "Error.prototype.toString called on non-object");
         jsv name, msg;
@@ -1048,7 +1138,7 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
             *out = a0;
             return 0;
         }
-        return js_direct_eval(vm, a0, false, 0, JSV_UNDEF, 0, out);
+        return js_direct_eval(vm, a0, false, 0, JSV_UNDEF, 0, JSV_UNDEF, 0, out);
     case F_IS_NAN: case F_IS_FINITE: {
         double d;
         if (js_to_number(vm, a0, &d) < 0) return -1;
@@ -1214,6 +1304,10 @@ bool js_lib_init(js_vm* vm) {
                 ep = pr;
                 ec = c;
                 FN(pr, "toString", F_ERR_TO_STRING, 0);
+                FN(c, "isError", F_ERR_IS_ERROR, 1);
+                jsv sg = js_native_new(vm, F_ERR_STACK_GET, 0, "get stack", 0), ss = js_native_new(vm, F_ERR_STACK_SET, 0, "set stack", 1);
+                if (sg == JSV_UNDEF || ss == JSV_UNDEF || !js_define_accessor(vm, pr, lib_atom(vm, "stack"), sg, ss, JS_P_CONFIGURABLE))
+                    return false;
             } else {
                 c->proto = ec;
             }
@@ -1317,7 +1411,7 @@ bool js_lib_init(js_vm* vm) {
     return js_lib_array_init(vm) && js_lib_string_init(vm) && js_lib_number_init(vm) && js_lib_json_init(vm) &&
            js_lib_regexp_init(vm) && js_lib_date_init(vm) && js_lib_promise_init(vm) && js_lib_map_init(vm) &&
            js_lib_typed_init(vm) && js_lib_iter_init(vm) && js_lib_proxy_init(vm) &&
-           js_lib_dispose_init(vm);
+           js_lib_dispose_init(vm) && dyn_ctors(vm);
 }
 
 // Host hooks for the test harness ($262): gc and evalScript.

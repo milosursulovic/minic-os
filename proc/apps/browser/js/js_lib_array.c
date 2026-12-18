@@ -11,7 +11,7 @@ enum {
     A_FIND_LAST_INDEX, A_FLAT, A_FLAT_MAP, A_FOR_EACH, A_INCLUDES, A_INDEX_OF, A_JOIN, A_KEYS, A_LAST_INDEX_OF,
     A_MAP, A_POP, A_PUSH, A_REDUCE, A_REDUCE_RIGHT, A_REVERSE, A_SHIFT, A_SLICE, A_SOME, A_SORT, A_SPLICE,
     A_TO_LOCALE_STRING, A_TO_STRING, A_UNSHIFT, A_VALUES, A_TO_REVERSED, A_TO_SORTED, A_TO_SPLICED, A_WITH,
-    A_ITER_NEXT, A_SPECIES,
+    A_ITER_NEXT, A_SPECIES, A_FROM_ASYNC, A_FA_OK, A_FA_ERR,
 };
 
 static int range_error(js_vm* vm, const char* m) {
@@ -68,13 +68,11 @@ static int is_concat_spreadable(js_vm* vm, jsv o) {
     jsv s;
     if (js_get(vm, o, vm->sym[JS_SYM_IS_CONCAT_SPREADABLE], o, &s) < 0) return -1;
     if (s != JSV_UNDEF) return js_to_bool(s);
-    return lib_is_array(o);
+    return js_is_array(vm, o);
 }
 
-// join with sep (toLocaleString when locale)
-static int join(js_vm* vm, jsv o, jsv sep, bool locale, jsv* out) {
-    double len;
-    if (lib_length(vm, o, &len) < 0) return -1;
+// join the first len elements with sep (toLocaleString when locale)
+static int join(js_vm* vm, jsv o, double len, jsv sep, bool locale, jsv* out) {
     if (sep == JSV_UNDEF) sep = js_str_from_ascii(vm, ",");
     if (sep == JSV_UNDEF) return lib_oom(vm);
     // collect pieces, then concatenate once
@@ -228,6 +226,161 @@ static int iter_result(js_vm* vm, jsv v, bool done, jsv* out) {
     return 0;
 }
 
+// ---- Array.fromAsync: a native async function, resumed by promise reactions ----
+// state: an internal array
+enum { FA_A, FA_ITER, FA_NEXT, FA_MAPFN, FA_THIS, FA_PROMISE, FA_K, FA_ITEMS, FA_LEN, FA_PHASE, FA_ERROR, FA_SIZE };
+enum { PH_NEXT, PH_MAP, PH_GET, PH_MAP_AL, PH_CLOSE };
+
+static jsv fa_take(js_vm* vm) {
+    jsv e = vm->exc;
+    vm->exc = JSV_UNDEF;
+    vm->has_exc = false;
+    return e;
+}
+
+static jsv* fa_st(jsv state) {
+    return OBJ(state)->elems;
+}
+
+static int fa_settle(js_vm* vm, jsv state, bool reject, jsv v) {
+    return js_promise_settle(vm, fa_st(state)[FA_PROMISE], reject, v);
+}
+
+// the pending exception rejects the promise
+static int fa_fail(js_vm* vm, jsv state) {
+    if (vm->interrupted) return -1;
+    return fa_settle(vm, state, true, fa_take(vm));
+}
+
+static int fa_await(js_vm* vm, jsv state, jsv v, int phase) {
+    fa_st(state)[FA_PHASE] = jsv_from_num(phase);
+    jsv ok = js_native_new(vm, A_FA_OK, 0, "", 1);
+    if (ok == JSV_UNDEF) return lib_oom(vm);
+    ((js_native*) OBJ(ok))->slots[0] = state;
+    jsv err = js_native_new(vm, A_FA_ERR, 0, "", 1);
+    if (err == JSV_UNDEF) return lib_oom(vm);
+    ((js_native*) OBJ(err))->slots[0] = state;
+    return js_promise_react(vm, v, ok, err);
+}
+
+// AsyncIteratorClose with a throw completion e: return() is called and awaited, then e rejects
+static int fa_close(js_vm* vm, jsv state, jsv e) {
+    if (vm->interrupted) return -1;
+    jsv* st = fa_st(state);
+    st[FA_ERROR] = e;
+    jsv it = st[FA_ITER], m, r;
+    if (js_get(vm, it, JS_A(vm, JS_ATOM_RETURN), it, &m) < 0 || jsv_is_nullish(m) || js_call(vm, m, it, 0, 0, &r) < 0 ||
+        fa_await(vm, state, r, PH_CLOSE) < 0) {
+        if (vm->interrupted) return -1;
+        fa_take(vm);
+        return fa_settle(vm, state, true, fa_st(state)[FA_ERROR]);
+    }
+    return 0;
+}
+
+static int fa_step(js_vm* vm, jsv state) {
+    jsv* st = fa_st(state);
+    double k = jsv_num(st[FA_K]);
+    if (st[FA_ITER] != JSV_UNDEF) {
+        jsv r;
+        if (k >= 9007199254740991.0) {
+            lib_type_error(vm, "Array.fromAsync: too many elements");
+            return fa_close(vm, state, fa_take(vm));
+        }
+        if (js_call(vm, st[FA_NEXT], st[FA_ITER], 0, 0, &r) < 0 || fa_await(vm, state, r, PH_NEXT) < 0)
+            return fa_fail(vm, state);
+        return 0;
+    }
+    if (k >= jsv_num(st[FA_LEN])) {
+        if (set_length(vm, st[FA_A], k) < 0) return fa_fail(vm, state);
+        return fa_settle(vm, state, false, fa_st(state)[FA_A]);
+    }
+    jsv v;
+    if (lib_get_index(vm, st[FA_ITEMS], k, &v) < 0 || fa_await(vm, state, v, PH_GET) < 0) return fa_fail(vm, state);
+    return 0;
+}
+
+// CreateDataPropertyOrThrow(A, k, v), k++, next step
+static int fa_define(js_vm* vm, jsv state, jsv v) {
+    jsv* st = fa_st(state);
+    double k = jsv_num(st[FA_K]);
+    jsv key;
+    if (lib_index_key(vm, k, &key) < 0 || lib_create_data(vm, st[FA_A], key, v) < 0)
+        return st[FA_ITER] != JSV_UNDEF ? fa_close(vm, state, fa_take(vm)) : fa_fail(vm, state);
+    fa_st(state)[FA_K] = jsv_from_num(k + 1);
+    return fa_step(vm, state);
+}
+
+static int fa_resume(js_vm* vm, jsv state, bool ok, jsv v) {
+    jsv* st = fa_st(state);
+    int phase = (int) jsv_num(st[FA_PHASE]);
+    if (phase == PH_CLOSE) return fa_settle(vm, state, true, st[FA_ERROR]);
+    if (!ok) {
+        if (phase == PH_MAP) return fa_close(vm, state, v);
+        return fa_settle(vm, state, true, v);
+    }
+    if (phase == PH_MAP || phase == PH_MAP_AL) return fa_define(vm, state, v);
+    jsv value = v;
+    if (phase == PH_NEXT) {
+        jsv done;
+        if (!jsv_is_obj(v)) {
+            lib_type_error(vm, "iterator result is not an object");
+            return fa_fail(vm, state);
+        }
+        if (js_get(vm, v, JS_A(vm, JS_ATOM_DONE), v, &done) < 0) return fa_fail(vm, state);
+        if (js_to_bool(done)) {
+            st = fa_st(state);
+            if (set_length(vm, st[FA_A], jsv_num(st[FA_K])) < 0) return fa_fail(vm, state);
+            return fa_settle(vm, state, false, fa_st(state)[FA_A]);
+        }
+        if (js_get(vm, v, JS_A(vm, JS_ATOM_VALUE), v, &value) < 0) return fa_fail(vm, state);
+    }
+    st = fa_st(state);
+    if (st[FA_MAPFN] == JSV_UNDEF) return fa_define(vm, state, value);
+    jsv args[2] = {value, st[FA_K]}, mapped;
+    if (js_call(vm, st[FA_MAPFN], st[FA_THIS], 2, args, &mapped) < 0 ||
+        fa_await(vm, state, mapped, phase == PH_NEXT ? PH_MAP : PH_MAP_AL) < 0)
+        return phase == PH_NEXT ? fa_close(vm, state, fa_take(vm)) : fa_fail(vm, state);
+    return 0;
+}
+
+static int from_async(js_vm* vm, jsv c, jsv items, jsv mapfn, jsv this_arg, jsv p) {
+    if (mapfn != JSV_UNDEF && !js_is_callable(mapfn)) return lib_type_error(vm, "Array.fromAsync: mapper is not a function");
+    jsv m, it = JSV_UNDEF, next = JSV_UNDEF, a, al = JSV_UNDEF;
+    double len = 0;
+    if (jsv_is_nullish(items)) return lib_type_error(vm, "Array.fromAsync: items is null or undefined");
+    if (js_get(vm, items, vm->sym[JS_SYM_ASYNC_ITERATOR], items, &m) < 0) return -1;
+    bool sync = jsv_is_nullish(m);
+    if (sync && js_get(vm, items, vm->sym[JS_SYM_ITERATOR], items, &m) < 0) return -1;
+    if (!jsv_is_nullish(m)) {
+        if (!js_is_callable(m)) return lib_type_error(vm, "iterator method is not a function");
+        if (js_call(vm, m, items, 0, 0, &it) < 0) return -1;
+        if (!jsv_is_obj(it)) return lib_type_error(vm, "iterator is not an object");
+        if (js_get(vm, it, JS_A(vm, JS_ATOM_NEXT), it, &next) < 0) return -1;
+        if (sync && js_async_from_sync(vm, it, next, &it, &next) < 0) return -1;
+        if (js_is_constructor(c)) {
+            if (js_construct(vm, c, 0, 0, c, &a) < 0) return -1;
+        } else if (array_create(vm, 0, &a) < 0) {
+            return -1;
+        }
+    } else {
+        if (js_to_object(vm, items, &al) < 0 || lib_length(vm, al, &len) < 0) return -1;
+        if (js_is_constructor(c)) {
+            jsv nv = jsv_from_num(len);
+            if (js_construct(vm, c, 1, &nv, c, &a) < 0) return -1;
+        } else if (array_create(vm, len, &a) < 0) {
+            return -1;
+        }
+    }
+    jsv state = js_array_new(vm, 0);
+    if (state == JSV_UNDEF) return lib_oom(vm);
+    jsv init[FA_SIZE] = {a, it, next, mapfn, this_arg, p, jsv_from_num(0), al, jsv_from_num(len), jsv_from_num(0),
+                         JSV_UNDEF};
+    for (int i = 0; i < FA_SIZE; i++)
+        if (!js_array_push(vm, OBJ(state), init[i])) return lib_oom(vm);
+    return fa_step(vm, state);
+}
+
 int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out) {
     jsv a0 = ARG(0), a1 = ARG(1);
     jsv o = this_val;
@@ -236,7 +389,7 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
     // the prototype methods start with ToObject(this) and the length
     if ((id == A_SORT || id == A_TO_SORTED) && a0 != JSV_UNDEF && !js_is_callable(a0))  // before ToObject(this)
         return lib_type_error(vm, "The comparison function must be either a function or undefined");
-    if (id >= A_AT && id <= A_WITH && id != A_ENTRIES && id != A_KEYS && id != A_VALUES) {
+    if (id >= A_AT && id <= A_WITH && id != A_ENTRIES && id != A_KEYS && id != A_VALUES && id != A_TO_STRING) {
         if (js_to_object(vm, this_val, &o) < 0 || lib_length(vm, o, &len) < 0) return -1;
     }
     switch (id) {
@@ -278,6 +431,17 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
         *out = a;
         return 0;
     }
+    case A_FROM_ASYNC: {
+        jsv p = js_promise_new(vm);
+        if (p == JSV_UNDEF) return lib_oom(vm);
+        *out = p;
+        if (from_async(vm, this_val, a0, a1, ARG(2), p) < 0) {
+            if (vm->interrupted) return -1;
+            return js_promise_settle(vm, p, true, fa_take(vm));
+        }
+        return 0;
+    }
+    case A_FA_OK: case A_FA_ERR: return fa_resume(vm, f->slots[0], id == A_FA_OK, a0);
     case A_FROM: {
         jsv mapfn = a1, this_arg = ARG(2);
         if (mapfn != JSV_UNDEF && callback(vm, mapfn) < 0) return -1;
@@ -543,15 +707,14 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
     case A_JOIN: {
         jsv sep = JSV_UNDEF;
         if (a0 != JSV_UNDEF && js_to_string(vm, a0, &sep) < 0) return -1;
-        return join(vm, o, sep, false, out);
+        return join(vm, o, len, sep, false, out);
     }
-    case A_TO_LOCALE_STRING: return join(vm, o, JSV_UNDEF, true, out);
+    case A_TO_LOCALE_STRING: return join(vm, o, len, JSV_UNDEF, true, out);
     case A_TO_STRING: {
         jsv fn;
-        if (js_get(vm, o, JS_A(vm, JS_ATOM_JOIN), o, &fn) < 0) return -1;
+        if (js_to_object(vm, this_val, &o) < 0 || js_get(vm, o, JS_A(vm, JS_ATOM_JOIN), o, &fn) < 0) return -1;
         if (js_is_callable(fn)) return js_call(vm, fn, o, 0, 0, out);
-        jsv ots = js_get_simple(vm, mk_obj(vm->proto[JS_PROTO_OBJECT]), JS_A(vm, JS_ATOM_TO_STRING));
-        return js_call(vm, ots, o, 0, 0, out);
+        return lib_obj_to_string(vm, o, out);  // %Object.prototype.toString%, whatever is installed
     }
     case A_POP: {
         if (len == 0) {
@@ -694,6 +857,7 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
     case A_SORT: case A_TO_SORTED: {
         if (a0 != JSV_UNDEF && !js_is_callable(a0)) return lib_type_error(vm, "The comparison function must be either a function or undefined");
         if (id == A_TO_SORTED) {
+            if (len > 4294967295.0) return js_throw_error(vm, JS_ERR_RANGE, "Invalid array length");
             jsv vals, a = JSV_UNDEF;
             if (sorted_values(vm, o, len, a0, false, &vals) < 0) return -1;
             if (array_create(vm, len, &a) < 0) return -1;
@@ -815,7 +979,7 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
             return lib_type_error(vm, "next called on incompatible receiver");
         js_for_in* it = (js_for_in*) OBJ(this_val);
         if (it->obj == JSV_UNDEF) return iter_result(vm, JSV_UNDEF, true, out);
-        double n;
+        double i = it->pos, n;  // the index is read before the length (a getter may call next)
         if (OBJ(it->obj)->h.cls == JS_CLASS_TYPED_ARRAY) {
             // a typed array's own length; detached or out of bounds is an error
             if (js_ta_length_oob(OBJ(it->obj))) return lib_type_error(vm, "typed array is detached or out of bounds");
@@ -823,11 +987,11 @@ int js_lib_array_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, cons
         } else if (lib_length(vm, it->obj, &n) < 0) {
             return -1;
         }
-        if (it->pos >= n) {
+        if (i >= n) {
             it->obj = JSV_UNDEF;
             return iter_result(vm, JSV_UNDEF, true, out);
         }
-        double i = it->pos++;
+        it->pos = i + 1;
         jsv v = jsv_from_num(i);
         if (it->pad != 0) {
             jsv e;
@@ -858,6 +1022,7 @@ bool js_lib_array_init(js_vm* vm) {
     FN(ac, "isArray", A_IS_ARRAY, 1);
     FN(ac, "of", A_OF, 0);
     FN(ac, "from", A_FROM, 1);
+    FN(ac, "fromAsync", A_FROM_ASYNC, 1);
     if (!lib_getter(vm, ac, vm->sym[JS_SYM_SPECIES], "get [Symbol.species]", A_SPECIES)) return false;
     FN(ap, "at", A_AT, 1);
     FN(ap, "concat", A_CONCAT, 1);

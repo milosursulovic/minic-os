@@ -137,6 +137,7 @@ enum {
     JS_CLASS_MODULE,        // js_module (a module record; never seen by scripts)
     JS_CLASS_NAMESPACE,     // js_namespace: a module namespace exotic object
     JS_CLASS_DISPOSABLE,    // js_for_in layout: keys = the resource list, pos = disposed, pad = async
+    JS_CLASS_RAW_JSON,      // JSON.rawJSON's result ([[IsRawJSON]]): an ordinary frozen object
 };
 
 // Property attributes.
@@ -262,6 +263,11 @@ typedef struct {
 #define JS_CODE_GLOBAL 4096   // script code
 #define JS_CODE_GENERATOR 8192
 #define JS_CODE_ASYNC 16384
+#define JS_CODE_EVAL_PARAMS 32768  // eval code called from parameter expressions
+#define JS_CODE_EVAL_ARGS 65536    // ... of a function with an arguments object (not an arrow)
+#define JS_CODE_NEW_TARGET 131072  // new.target is allowed here: a function, or an arrow inside one
+#define JS_CODE_NAME_FIELD 524288  // a field initializer that is an anonymous function: named after the field
+#define JS_CODE_FIELD_INIT 262144  // a class field initializer, or an arrow inside one (eval: no `arguments`)
 
 struct js_code {
     js_cell h;
@@ -381,7 +387,7 @@ typedef struct {
 js_env* js_env_new(js_vm* vm, uint32_t kind, uint32_t size, js_scope_names* names, js_env* parent);
 int js_run_module_code(js_vm* vm, js_code* code, js_env* env, jsv* out);
 int js_module_run(js_vm* vm, jsv referrer, jsv spec, jsv* out);   // load, link, evaluate: *out its promise
-int js_import_call(js_vm* vm, js_env* env, uint32_t hops, jsv spec, jsv* out);
+int js_import_call(js_vm* vm, js_env* env, uint32_t hops, jsv spec, jsv opts, jsv* out);
 int js_import_meta(js_vm* vm, js_env* env, uint32_t hops, jsv* out);
 int js_get_import(js_vm* vm, js_env* env, uint32_t hops, uint32_t idx, jsv name, jsv* out);
 // namespace objects (2: a symbol key, the ordinary method applies)
@@ -466,6 +472,7 @@ typedef struct {
     uint8_t* data;          // buffer (max_len bytes for a resizable one)
     uint64_t len, max_len;
     bool detached, resizable;
+    bool immutable;         // transferToImmutable / sliceToImmutable: never written, resized or detached
 } js_array_buffer;
 typedef struct {
     js_object o;
@@ -482,6 +489,7 @@ jsv js_ta_get(js_vm* vm, js_object* ta, uint64_t i);     // undefined only when 
 int js_ta_set(js_vm* vm, js_object* ta, double idx, jsv v);  // TypedArraySetElement
 uint64_t js_ta_length(js_object* ta);                       // 0 when out of bounds
 bool js_ta_fixed(js_object* ta);                            // IsTypedArrayFixedLength
+bool js_ta_immutable(js_object* o);       // its buffer is immutable: elements read-only
 bool js_ta_length_oob(js_object* ta);                       // IsTypedArrayOutOfBounds
 
 // ---- promises (js_lib_promise.c) ----
@@ -725,7 +733,9 @@ typedef struct {
     jsv value;        // completion value, or the exception
 } js_result;
 js_result js_eval_script(js_vm* vm, const uint8_t* src, uint32_t len, bool strict);
-int js_direct_eval(js_vm* vm, jsv src, bool strict, js_env* env, jsv this_val, js_function* fn, jsv* out);
+// in_params: called from parameter expressions (their bindings are a separate environment)
+int js_direct_eval(js_vm* vm, jsv src, bool strict, js_env* env, jsv this_val, js_function* fn, jsv new_target,
+                   int in_params, jsv* out);
 jsv js_error_to_string_simple(js_vm* vm, jsv exc);   // for reports
 
 // ---- js_math.c ----
@@ -756,6 +766,7 @@ typedef struct {
     bool in_function;       // eval inside a function (new.target, super ...)
     bool in_method;
     bool in_derived_ctor;
+    uint8_t in_params;      // eval called from parameter expressions: 1, 2 when the function has an arguments object
 } js_compile_opts;
 js_code* js_compile_module(js_vm* vm, const js_program* prog, const uint8_t* src, uint32_t len, jsv source,
                            js_code** body_out, jsv* desc_out, const char** err);

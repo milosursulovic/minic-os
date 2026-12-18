@@ -4,7 +4,7 @@
 
 #include "js_lib.h"
 
-enum { J_PARSE = NF_JSON, J_STRINGIFY };
+enum { J_PARSE = NF_JSON, J_STRINGIFY, J_RAW_JSON, J_IS_RAW_JSON };
 
 #define JSON_DEPTH 2000  // reviver / stringify recursion
 
@@ -116,20 +116,41 @@ static bool lit(js_string* s, uint32_t* i, const char* w) {
     return true;
 }
 
-static int json_parse(js_vm* vm, jsv text, jsv* out) {
-    jsv stack = js_array_new(vm, 0), keys = js_array_new(vm, 0);
+// A JSON Parse Record (with a reviver: the source text of primitives) is
+// an array: [value, source] for a primitive, [value, element records] for
+// an array, [value, null-prototype object of entry records] for an object.
+static jsv parse_record(js_vm* vm, jsv value, jsv second) {
+    jsv r = js_array_new(vm, 0);
+    if (r == JSV_UNDEF || !js_array_push(vm, OBJ(r), value) || !js_array_push(vm, OBJ(r), second)) return JSV_UNDEF;
+    return r;
+}
+
+// recs: the value's parse record too (NULL: none)
+static int json_parse(js_vm* vm, jsv text, jsv* out, jsv* recs) {
+    jsv stack = js_array_new(vm, 0), keys = js_array_new(vm, 0), rstack = JSV_UNDEF;
     if (stack == JSV_UNDEF || keys == JSV_UNDEF) return lib_oom(vm);
+    if (recs && (rstack = js_array_new(vm, 0)) == JSV_UNDEF) return lib_oom(vm);
     uint32_t i = 0;
-    jsv value = JSV_UNDEF;
+    jsv value = JSV_UNDEF, rec = JSV_UNDEF;
     for (;;) {
         js_string* s = sp(text);
         while (i < s->len && json_ws(s->u[i])) i++;
         if (i >= s->len) return syntax(vm, "Unexpected end of JSON input");
         uint16_t c = s->u[i];
+        uint32_t start = i;
         bool open = false;
         if (c == '{' || c == '[') {
             jsv cont = c == '{' ? js_obj_plain(vm) : js_array_new(vm, 0);
             if (cont == JSV_UNDEF) return lib_oom(vm);
+            if (recs) {
+                jsv sub = JSV_UNDEF;
+                if (c == '[') sub = js_array_new(vm, 0);
+                else {
+                    js_object* e = js_obj_new(vm, 0, JS_CLASS_OBJECT, sizeof(js_object));
+                    if (e) sub = mk_obj(e);
+                }
+                if (sub == JSV_UNDEF || (rec = parse_record(vm, cont, sub)) == JSV_UNDEF) return lib_oom(vm);
+            }
             i++;
             s = sp(text);
             while (i < s->len && json_ws(s->u[i])) i++;
@@ -137,6 +158,7 @@ static int json_parse(js_vm* vm, jsv text, jsv* out) {
                 i++;
                 value = cont;
             } else {
+                if (recs && !js_array_push(vm, OBJ(rstack), rec)) return lib_oom(vm);
                 jsv key = JSV_UNDEF;
                 if (c == '{') {
                     if (i >= s->len || s->u[i] != '"') return syntax(vm, "Expected property name in JSON");
@@ -163,6 +185,10 @@ static int json_parse(js_vm* vm, jsv text, jsv* out) {
             return syntax(vm, "Unexpected token in JSON");
         }
         if (open) continue;
+        if (recs && !jsv_is_obj(value)) {
+            jsv src = js_str_sub(vm, text, start, i);
+            if (src == JSV_UNDEF || (rec = parse_record(vm, value, src)) == JSV_UNDEF) return lib_oom(vm);
+        }
         // a complete value: store it in the open container, then , or a close
         for (;;) {
             js_object* st = OBJ(stack);
@@ -171,16 +197,23 @@ static int json_parse(js_vm* vm, jsv text, jsv* out) {
                 while (i < s->len && json_ws(s->u[i])) i++;
                 if (i < s->len) return syntax(vm, "Unexpected non-whitespace character after JSON");
                 *out = value;
+                if (recs) *recs = rec;
                 return 0;
             }
             jsv top = st->elems[st->elen - 1];
             jsv key = OBJ(keys)->elems[st->elen - 1];
             bool is_obj = key != JSV_UNDEF;
+            jsv k = JSV_UNDEF;
             if (is_obj) {
-                jsv k;
                 if (js_to_key(vm, key, &k) < 0 || lib_create_data(vm, top, k, value) < 0) return -1;
             } else if (!js_array_push(vm, OBJ(top), value)) {
                 return lib_oom(vm);
+            }
+            if (recs) {
+                js_object* rs = OBJ(rstack);
+                jsv sub = OBJ(rs->elems[rs->elen - 1])->elems[1];
+                if (is_obj ? !js_define_value(vm, OBJ(sub), k, rec, JS_P_DEFAULT) : !js_array_push(vm, OBJ(sub), rec))
+                    return lib_oom(vm);
             }
             s = sp(text);
             while (i < s->len && json_ws(s->u[i])) i++;
@@ -207,21 +240,34 @@ static int json_parse(js_vm* vm, jsv text, jsv* out) {
             OBJ(stack)->length--;
             OBJ(keys)->elen--;
             OBJ(keys)->length--;
+            if (recs) {
+                js_object* rs = OBJ(rstack);
+                rec = rs->elems[rs->elen - 1];
+                rs->elen--;
+                rs->length--;
+            }
         }
     }
 }
 
-static int internalize(js_vm* vm, jsv holder, jsv name, jsv reviver, uint32_t depth, jsv* out) {
+// InternalizeJSONProperty; rec: the value's parse record (JSV_UNDEF: none)
+static int internalize(js_vm* vm, jsv holder, jsv name, jsv reviver, uint32_t depth, jsv rec, jsv* out) {
     if (depth > JSON_DEPTH) return js_throw_error(vm, JS_ERR_RANGE, "Maximum call stack size exceeded");
     jsv val;
     if (js_get(vm, holder, name, holder, &val) < 0) return -1;
+    // the record only counts while the value is still the parsed one
+    if (rec != JSV_UNDEF && !js_same_value(OBJ(rec)->elems[0], val)) rec = JSV_UNDEF;
     if (jsv_is_obj(val)) {
-        if (lib_is_array(val)) {
+        int isa = js_is_array(vm, val);
+        if (isa < 0) return -1;
+        jsv sub = rec != JSV_UNDEF ? OBJ(rec)->elems[1] : JSV_UNDEF;
+        if (isa) {
             double len;
             if (lib_length(vm, val, &len) < 0) return -1;
             for (double i = 0; i < len; i++) {
-                jsv k, nv;
-                if (lib_index_key(vm, i, &k) < 0 || internalize(vm, val, k, reviver, depth + 1, &nv) < 0) return -1;
+                jsv k, nv, er = JSV_UNDEF;
+                if (sub != JSV_UNDEF && i < OBJ(sub)->elen) er = OBJ(sub)->elems[(uint32_t) i];
+                if (lib_index_key(vm, i, &k) < 0 || internalize(vm, val, k, reviver, depth + 1, er, &nv) < 0) return -1;
                 if (nv == JSV_UNDEF) {
                     if (js_delete(vm, OBJ(val), k, false) < 0) return -1;
                 } else if (js_define(vm, OBJ(val), k, &(js_desc) {.value = nv, .attrs = JS_P_DEFAULT,
@@ -234,8 +280,15 @@ static int internalize(js_vm* vm, jsv holder, jsv name, jsv reviver, uint32_t de
             if (js_own_keys(vm, OBJ(val), &keys, JS_KEYS_STRINGS | JS_KEYS_ENUM_ONLY) < 0) return -1;
             js_object* ka = OBJ(keys);
             for (uint32_t i = 0; i < ka->elen; i++) {
-                jsv k = ka->elems[i], nv;
-                if (internalize(vm, val, k, reviver, depth + 1, &nv) < 0) return -1;
+                jsv k = ka->elems[i], nv, er = JSV_UNDEF;
+                jsv ck;
+                if (sub != JSV_UNDEF && js_to_key(vm, k, &ck) == 0) {  // a string or symbol: no code runs
+                    js_desc d;  // an ordinary object: elements and properties
+                    int r = js_get_own(vm, OBJ(sub), ck, &d);
+                    if (r < 0) return -1;
+                    if (r) er = d.value;
+                }
+                if (internalize(vm, val, k, reviver, depth + 1, er, &nv) < 0) return -1;
                 if (nv == JSV_UNDEF) {
                     if (js_delete(vm, OBJ(val), k, false) < 0) return -1;
                 } else if (js_define(vm, OBJ(val), k, &(js_desc) {.value = nv, .attrs = JS_P_DEFAULT,
@@ -250,8 +303,12 @@ static int internalize(js_vm* vm, jsv holder, jsv name, jsv reviver, uint32_t de
         ns = js_num_to_str(vm, jsv_num(name));
         if (ns == JSV_UNDEF) return lib_oom(vm);
     }
-    jsv args[2] = {ns, val};
-    return js_call(vm, reviver, holder, 2, args, out);
+    jsv context = js_obj_plain(vm);
+    if (context == JSV_UNDEF) return lib_oom(vm);
+    if (rec != JSV_UNDEF && !jsv_is_obj(val) && lib_create_data(vm, context, lib_atom(vm, "source"), OBJ(rec)->elems[1]) < 0)
+        return -1;
+    jsv args[3] = {ns, val, context};
+    return js_call(vm, reviver, holder, 3, args, out);
 }
 
 // ---- stringify ----
@@ -455,6 +512,12 @@ static int serialize(js_vm* vm, jctx* x, jsv holder, jsv key, uint32_t depth, bo
             if (js_to_string(vm, v, &v) < 0) return -1;
             break;
         case JS_CLASS_BOOLEAN: case JS_CLASS_BIGINT: v = ((js_wrapper*) OBJ(v))->value; break;
+        case JS_CLASS_RAW_JSON: {
+            jsv raw;
+            if (js_get(vm, v, lib_atom(vm, "rawJSON"), v, &raw) < 0) return -1;
+            if (jsv_is_str(raw)) ub_str(vm, &x->out, raw);
+            return 0;
+        }
         }
     }
     if (v == JSV_NULL) {
@@ -482,7 +545,9 @@ static int serialize(js_vm* vm, jctx* x, jsv holder, jsv key, uint32_t depth, bo
     }
     if (jsv_is_big(v)) return lib_type_error(vm, "Do not know how to serialize a BigInt");
     if (jsv_is_obj(v) && !js_is_callable(v)) {
-        int r = lib_is_array(v) ? serialize_array(vm, x, v, depth) : serialize_object(vm, x, v, depth);
+        int isa = js_is_array(vm, v);
+        if (isa < 0) return -1;
+        int r = isa ? serialize_array(vm, x, v, depth) : serialize_object(vm, x, v, depth);
         if (r < 0) return -1;
         if (x->out.fail) return js_throw_error(vm, JS_ERR_RANGE, "Invalid string length");
         return 0;
@@ -497,9 +562,11 @@ static int json_stringify(js_vm* vm, uint32_t argc, const jsv* argv, jctx* x, js
     x->gap = x->indent = JS_A(vm, JS_ATOM_EMPTY);
     x->stack = js_array_new(vm, 0);
     if (x->stack == JSV_UNDEF) return lib_oom(vm);
+    int risa = jsv_is_obj(replacer) && !js_is_callable(replacer) ? js_is_array(vm, replacer) : 0;
+    if (risa < 0) return -1;
     if (js_is_callable(replacer)) {
         x->replacer = replacer;
-    } else if (lib_is_array(replacer)) {
+    } else if (risa) {
         jsv list = js_array_new(vm, 0), seen = js_obj_plain(vm);
         if (list == JSV_UNDEF || seen == JSV_UNDEF) return lib_oom(vm);
         double len;
@@ -560,15 +627,36 @@ int js_lib_json_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
     (void) this_val;
     (void) new_target;
     if (f->id == J_PARSE) {
-        jsv text, v = JSV_UNDEF;
-        if (js_to_string(vm, ARG(0), &text) < 0 || json_parse(vm, text, &v) < 0) return -1;
-        if (!js_is_callable(ARG(1))) {
+        jsv text, v = JSV_UNDEF, rec = JSV_UNDEF;
+        bool rev = js_is_callable(ARG(1));
+        if (js_to_string(vm, ARG(0), &text) < 0 || json_parse(vm, text, &v, rev ? &rec : 0) < 0) return -1;
+        if (!rev) {
             *out = v;
             return 0;
         }
         jsv root = js_obj_plain(vm);
         if (root == JSV_UNDEF || lib_create_data(vm, root, JS_A(vm, JS_ATOM_EMPTY), v) < 0) return lib_oom(vm);
-        return internalize(vm, root, JS_A(vm, JS_ATOM_EMPTY), ARG(1), 0, out);
+        return internalize(vm, root, JS_A(vm, JS_ATOM_EMPTY), ARG(1), 0, rec, out);
+    }
+    if (f->id == J_RAW_JSON) {
+        jsv text, v;
+        if (js_to_string(vm, ARG(0), &text) < 0) return -1;
+        js_string* s = sp(text);
+        if (s->len == 0) return syntax(vm, "JSON.rawJSON text is empty");
+        uint16_t a = s->u[0], b = s->u[s->len - 1];
+        if (a == 9 || a == 10 || a == 13 || a == 32 || b == 9 || b == 10 || b == 13 || b == 32)
+            return syntax(vm, "JSON.rawJSON text starts or ends with white space");
+        if (a == '{' || a == '[') return syntax(vm, "JSON.rawJSON text must be a primitive");
+        if (json_parse(vm, text, &v, 0) < 0) return -1;
+        js_object* o = js_obj_new(vm, 0, JS_CLASS_RAW_JSON, sizeof(js_object));
+        if (!o) return lib_oom(vm);
+        if (lib_create_data(vm, mk_obj(o), lib_atom(vm, "rawJSON"), text) < 0 || js_set_integrity(vm, o, true) < 0) return -1;
+        *out = mk_obj(o);
+        return 0;
+    }
+    if (f->id == J_IS_RAW_JSON) {
+        *out = jsv_bool(jsv_is_obj(ARG(0)) && OBJ(ARG(0))->h.cls == JS_CLASS_RAW_JSON);
+        return 0;
     }
     if (f->id == J_STRINGIFY) {
         jctx x = {0};
@@ -584,5 +672,6 @@ bool js_lib_json_init(js_vm* vm) {
     if (!j || !lib_val(vm, vm->global, "JSON", mk_obj(j), JS_P_WRITABLE | JS_P_CONFIGURABLE)) return false;
     jsv tag = lib_str(vm, "JSON");
     return tag != JSV_UNDEF && js_define_value(vm, j, vm->sym[JS_SYM_TO_STRING_TAG], tag, JS_P_CONFIGURABLE) &&
-           lib_fn(vm, j, "parse", J_PARSE, 2) != JSV_UNDEF && lib_fn(vm, j, "stringify", J_STRINGIFY, 3) != JSV_UNDEF;
+           lib_fn(vm, j, "parse", J_PARSE, 2) != JSV_UNDEF && lib_fn(vm, j, "stringify", J_STRINGIFY, 3) != JSV_UNDEF &&
+           lib_fn(vm, j, "rawJSON", J_RAW_JSON, 1) != JSV_UNDEF && lib_fn(vm, j, "isRawJSON", J_IS_RAW_JSON, 1) != JSV_UNDEF;
 }

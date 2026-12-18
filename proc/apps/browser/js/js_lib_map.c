@@ -10,7 +10,7 @@
 #include "js_lib.h"
 
 enum {
-    M_MAP = NF_MAP, M_SET, M_WEAKMAP, M_WEAKSET, M_GROUP_BY, M_SPECIES,
+    M_MAP = NF_MAP, M_SET, M_WEAKMAP, M_WEAKSET, M_GROUP_BY, M_OBJ_GROUP_BY, M_SPECIES,
     // shared by the four: magic = the class they accept
     M_GET, M_SET_ENTRY, M_HAS, M_GET_OR_INSERT, M_GET_OR_INSERT_COMPUTED, M_DELETE, M_CLEAR, M_SIZE, M_FOR_EACH, M_ADD,
     M_KEYS, M_VALUES, M_ENTRIES, M_ITER_NEXT,
@@ -380,8 +380,8 @@ int js_lib_map_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const 
         return fill(vm, m, a0, id == M_MAP || id == M_WEAKMAP);
     }
     case M_SPECIES: *out = this_val; return 0;
-    case M_GROUP_BY: {
-        // Map.groupBy(items, callback)
+    case M_GROUP_BY: case M_OBJ_GROUP_BY: {
+        // Map.groupBy / Object.groupBy(items, callback): groups collected in a Map (insertion order)
         if (!js_is_callable(a1)) return lib_type_error(vm, "callback is not a function");
         jsv res = new_map(vm, vm->proto[JS_PROTO_MAP], JS_CLASS_MAP), iter, next, v, key;
         bool done;
@@ -397,6 +397,10 @@ int js_lib_map_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const 
                 if (!vm->interrupted) js_iter_close(vm, iter, true);
                 return -1;
             }
+            if (id == M_OBJ_GROUP_BY && js_to_key(vm, key, &key) < 0) {
+                if (!vm->interrupted) js_iter_close(vm, iter, true);
+                return -1;
+            }
             if (jsv_is_num(key) && jsv_num(key) == 0) key = jsv_from_num(0);
             int64_t e = find(m, key);
             jsv list;
@@ -407,6 +411,14 @@ int js_lib_map_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const 
                 if (list == JSV_UNDEF || !put(vm, m, key, list)) return lib_oom(vm);
             }
             if (!js_array_push(vm, OBJ(list), v)) return lib_oom(vm);
+        }
+        if (id == M_OBJ_GROUP_BY) {
+            js_object* o = js_obj_new(vm, NULL, JS_CLASS_OBJECT, sizeof(js_object));
+            if (!o) return lib_oom(vm);
+            jsv ov = mk_obj(o);
+            for (uint32_t i = 0; i < m->len; i++)
+                if (m->keys[i] != JSV_HOLE && lib_create_data(vm, ov, m->keys[i], m->vals[i]) < 0) return -1;
+            res = ov;
         }
         *out = res;
         return 0;
@@ -548,6 +560,7 @@ bool js_lib_map_init(js_vm* vm) {
         while (*n) n++;
         n++;
     }
+    FN(vm->ctor[JS_PROTO_OBJECT], "groupBy", M_OBJ_GROUP_BY, 2);
     // %MapIteratorPrototype%, %SetIteratorPrototype%
     for (int k = 0; k < 2; k++) {
         js_object* ip = js_obj_new(vm, vm->proto[JS_PROTO_ITERATOR], JS_CLASS_OBJECT, sizeof(js_object));

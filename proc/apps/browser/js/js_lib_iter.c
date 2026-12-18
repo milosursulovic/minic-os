@@ -7,12 +7,17 @@
 #include "js_lib.h"
 
 enum {
-    I_ITERATOR = NF_ITER, I_FROM, I_CONCAT, I_TAG_GET, I_TAG_SET, I_CTOR_GET, I_CTOR_SET,
+    I_ITERATOR = NF_ITER, I_FROM, I_CONCAT, I_ZIP, I_ZIP_KEYED, I_TAG_GET, I_TAG_SET, I_CTOR_GET, I_CTOR_SET,
     I_MAP, I_FILTER, I_TAKE, I_DROP, I_FLAT_MAP, I_REDUCE, I_TO_ARRAY, I_FOR_EACH, I_SOME, I_EVERY, I_FIND,
+    I_CHUNKS, I_WINDOWS, I_INCLUDES, I_JOIN,
     I_HELPER_NEXT, I_HELPER_RETURN, I_WRAP_NEXT, I_WRAP_RETURN,
 };
 
-enum { H_MAP, H_FILTER, H_TAKE, H_DROP, H_FLAT_MAP, H_CONCAT };
+enum { H_MAP, H_FILTER, H_TAKE, H_DROP, H_FLAT_MAP, H_CONCAT, H_CHUNKS, H_WINDOWS, H_ZIP };
+enum { Z_SHORTEST, Z_LONGEST, Z_STRICT };
+// a zip helper's fn: [iters (iterator, next pairs; null once done in "longest"), open flags,
+// padding (or undefined), keys (zipKeyed; else undefined)]; counter: the mode
+enum { ZS_ITERS, ZS_OPEN, ZS_PADDING, ZS_KEYS, ZS_SIZE };
 enum { HS_START, HS_SUSPENDED, HS_RUNNING, HS_DONE };
 
 static js_iter_helper* as_helper(jsv v, uint32_t cls) {
@@ -29,6 +34,15 @@ static int step(js_vm* vm, jsv iter, jsv next, jsv* v) {
     bool done;
     if (js_iter_step(vm, iter, next, v, &done) < 0) return -1;
     return done ? 0 : 1;
+}
+
+// a step that reads done but not the value (drop's skipped results): 1 more, 0 done
+static int step_skip(js_vm* vm, jsv iter, jsv next) {
+    jsv r, d;
+    if (js_call(vm, next, iter, 0, 0, &r) < 0) return -1;
+    if (!jsv_is_obj(r)) return lib_type_error(vm, "iterator result is not an object");
+    if (js_get(vm, r, JS_A(vm, JS_ATOM_DONE), r, &d) < 0) return -1;
+    return js_to_bool(d) ? 0 : 1;
 }
 
 // IteratorClose(iter, ThrowCompletion(the pending exception)): -1 always
@@ -64,6 +78,186 @@ static jsv new_helper(js_vm* vm, int proto, uint32_t cls, uint32_t kind, jsv ite
     return mk_obj(h);
 }
 
+// ---- Iterator.zip / zipKeyed ----
+
+// IteratorCloseAll(open iterators of list, completion), last first: throwing keeps the pending
+// exception; a normal completion becomes the first close's error. -1 when it ends abrupt.
+static int close_all(js_vm* vm, jsv iters, jsv open, bool throwing) {
+    js_object* it = OBJ(iters);
+    js_object* op = OBJ(open);
+    for (uint32_t i = op->elen; i-- > 0;) {
+        if (op->elems[i] != JSV_TRUE) continue;
+        op->elems[i] = JSV_FALSE;
+        if (throwing) {
+            if (vm->interrupted) return -1;
+            js_iter_close(vm, it->elems[2 * i], true);
+        } else if (js_iter_close(vm, it->elems[2 * i], false) < 0) {
+            if (vm->interrupted) return -1;
+            throwing = true;
+        }
+    }
+    return throwing ? -1 : 0;
+}
+
+static int zip_next(js_vm* vm, js_iter_helper* h, jsv* out) {
+    js_object* st = OBJ(h->fn);
+    jsv iters = st->elems[ZS_ITERS], open = st->elems[ZS_OPEN];
+    uint32_t n = OBJ(open)->elen;
+    if (n == 0) return 0;
+    jsv results = js_array_new(vm, 0);
+    if (results == JSV_UNDEF) return lib_oom(vm);
+    for (uint32_t i = 0; i < n; i++) {
+        jsv iter = OBJ(iters)->elems[2 * i], v;
+        if (iter == JSV_NULL) {
+            v = OBJ(st->elems[ZS_PADDING])->elems[i];
+        } else {
+            int r = step(vm, iter, OBJ(iters)->elems[2 * i + 1], &v);
+            if (r < 0) {
+                OBJ(open)->elems[i] = JSV_FALSE;
+                return close_all(vm, iters, open, true);
+            }
+            if (!r) {
+                OBJ(open)->elems[i] = JSV_FALSE;
+                if (h->counter == Z_SHORTEST) return close_all(vm, iters, open, false) < 0 ? -1 : 0;
+                if (h->counter == Z_STRICT) {
+                    if (i != 0) {
+                        lib_type_error(vm, "Iterator.zip: iterators of different lengths (strict)");
+                        return close_all(vm, iters, open, true);
+                    }
+                    for (uint32_t k = 1; k < n; k++) {
+                        int s2 = step_skip(vm, OBJ(iters)->elems[2 * k], OBJ(iters)->elems[2 * k + 1]);
+                        if (s2 < 0) {
+                            OBJ(open)->elems[k] = JSV_FALSE;
+                            return close_all(vm, iters, open, true);
+                        }
+                        if (s2 == 0) {
+                            OBJ(open)->elems[k] = JSV_FALSE;
+                        } else {
+                            lib_type_error(vm, "Iterator.zip: iterators of different lengths (strict)");
+                            return close_all(vm, iters, open, true);
+                        }
+                    }
+                    return 0;
+                }
+                // longest: padding from now on, done once every iterator is
+                bool any = false;
+                for (uint32_t k = 0; k < n; k++) any = any || OBJ(open)->elems[k] == JSV_TRUE;
+                if (!any) return 0;
+                OBJ(iters)->elems[2 * i] = JSV_NULL;
+                v = OBJ(st->elems[ZS_PADDING])->elems[i];
+            }
+        }
+        if (!js_array_push(vm, OBJ(results), v)) return lib_oom(vm);
+    }
+    jsv keys = st->elems[ZS_KEYS];
+    if (keys != JSV_UNDEF) {
+        js_object* o = js_obj_new(vm, 0, JS_CLASS_OBJECT, sizeof(js_object));
+        if (!o) return lib_oom(vm);
+        for (uint32_t i = 0; i < n; i++)
+            if (lib_create_data(vm, mk_obj(o), OBJ(keys)->elems[i], OBJ(results)->elems[i]) < 0) return -1;
+        results = mk_obj(o);
+    }
+    *out = results;
+    return 1;
+}
+
+// Iterator.zip(iterables, options) / Iterator.zipKeyed(iterables, options)
+static int zip(js_vm* vm, bool keyed, jsv iterables, jsv options, jsv* out) {
+    if (!jsv_is_obj(iterables)) return lib_type_error(vm, "Iterator.zip: iterables is not an object");
+    int mode = Z_SHORTEST;
+    jsv padopt = JSV_UNDEF;
+    if (options != JSV_UNDEF) {
+        if (!jsv_is_obj(options)) return lib_type_error(vm, "Iterator.zip: options is not an object");
+        jsv m;
+        if (js_get(vm, options, lib_atom(vm, "mode"), options, &m) < 0) return -1;
+        if (m != JSV_UNDEF) {
+            if (jsv_is_str(m) && js_str_eq(m, lib_str(vm, "longest"))) mode = Z_LONGEST;
+            else if (jsv_is_str(m) && js_str_eq(m, lib_str(vm, "strict"))) mode = Z_STRICT;
+            else if (!jsv_is_str(m) || !js_str_eq(m, lib_str(vm, "shortest")))
+                return lib_type_error(vm, "Iterator.zip: mode must be \"shortest\", \"longest\" or \"strict\"");
+        }
+        if (mode == Z_LONGEST) {
+            if (js_get(vm, options, lib_atom(vm, "padding"), options, &padopt) < 0) return -1;
+            if (padopt != JSV_UNDEF && !jsv_is_obj(padopt)) return lib_type_error(vm, "Iterator.zip: padding is not an object");
+        }
+    }
+    jsv state = js_array_new(vm, 0), iters = js_array_new(vm, 0), open = js_array_new(vm, 0);
+    jsv keys = keyed ? js_array_new(vm, 0) : JSV_UNDEF;
+    if (state == JSV_UNDEF || iters == JSV_UNDEF || open == JSV_UNDEF || (keyed && keys == JSV_UNDEF)) return lib_oom(vm);
+    if (keyed) {
+        jsv own;
+        if (js_own_keys(vm, OBJ(iterables), &own, JS_KEYS_STRINGS | JS_KEYS_SYMBOLS) < 0) return -1;
+        for (uint32_t i = 0; i < OBJ(own)->elen; i++) {
+            jsv key = OBJ(own)->elems[i], v, it, nx;
+            js_desc d;
+            int r = js_get_own(vm, OBJ(iterables), key, &d);
+            if (r < 0) return close_all(vm, iters, open, true);
+            if (!r || !(d.attrs & JS_P_ENUMERABLE)) continue;
+            if (js_get(vm, iterables, key, iterables, &v) < 0) return close_all(vm, iters, open, true);
+            if (v == JSV_UNDEF) continue;
+            if (flattenable(vm, v, false, &it, &nx) < 0) return close_all(vm, iters, open, true);
+            if (!js_array_push(vm, OBJ(keys), key) || !js_array_push(vm, OBJ(iters), it) ||
+                !js_array_push(vm, OBJ(iters), nx) || !js_array_push(vm, OBJ(open), JSV_TRUE))
+                return lib_oom(vm);
+        }
+    } else {
+        jsv in_iter, in_next, v, it, nx;
+        if (js_get_iterator(vm, iterables, &in_iter, &in_next) < 0) return -1;
+        for (;;) {
+            int r = step(vm, in_iter, in_next, &v);
+            if (r < 0) return close_all(vm, iters, open, true);
+            if (!r) break;
+            if (flattenable(vm, v, false, &it, &nx) < 0) {  // IteratorCloseAll(« inputIter » + iters)
+                close_all(vm, iters, open, true);
+                if (!vm->interrupted) js_iter_close(vm, in_iter, true);
+                return -1;
+            }
+            if (!js_array_push(vm, OBJ(iters), it) || !js_array_push(vm, OBJ(iters), nx) ||
+                !js_array_push(vm, OBJ(open), JSV_TRUE))
+                return lib_oom(vm);
+        }
+    }
+    uint32_t n = OBJ(open)->elen;
+    jsv padding = JSV_UNDEF;
+    if (mode == Z_LONGEST) {
+        padding = js_array_new(vm, 0);
+        if (padding == JSV_UNDEF) return lib_oom(vm);
+        if (padopt == JSV_UNDEF || keyed) {
+            for (uint32_t i = 0; i < n; i++) {
+                jsv v = JSV_UNDEF;
+                if (padopt != JSV_UNDEF && js_get(vm, padopt, OBJ(keys)->elems[i], padopt, &v) < 0)
+                    return close_all(vm, iters, open, true);
+                if (!js_array_push(vm, OBJ(padding), v)) return lib_oom(vm);
+            }
+        } else {
+            jsv pit, pnx, v;
+            if (js_get_iterator(vm, padopt, &pit, &pnx) < 0) return close_all(vm, iters, open, true);
+            bool using = true;
+            for (uint32_t i = 0; i < n; i++) {
+                v = JSV_UNDEF;
+                if (using) {
+                    int r = step(vm, pit, pnx, &v);
+                    if (r < 0) return close_all(vm, iters, open, true);
+                    if (!r) {
+                        using = false;
+                        v = JSV_UNDEF;
+                    }
+                }
+                if (!js_array_push(vm, OBJ(padding), v)) return lib_oom(vm);
+            }
+            if (using && js_iter_close(vm, pit, false) < 0) return close_all(vm, iters, open, true);
+        }
+    }
+    jsv init[ZS_SIZE] = {iters, open, padding, keys};
+    for (int i = 0; i < ZS_SIZE; i++)
+        if (!js_array_push(vm, OBJ(state), init[i])) return lib_oom(vm);
+    jsv h = new_helper(vm, JS_PROTO_ITER_HELPER, JS_CLASS_ITER_HELPER, H_ZIP, JSV_UNDEF, JSV_UNDEF, state);
+    if (h == JSV_UNDEF) return lib_oom(vm);
+    ((js_iter_helper*) OBJ(h))->counter = mode;
+    *out = h;
+    return 0;
+}
+
 // ---- helper objects ----
 
 static int helper_next(js_vm* vm, js_iter_helper* h, jsv* out) {
@@ -73,6 +267,16 @@ static int helper_next(js_vm* vm, js_iter_helper* h, jsv* out) {
     h->state = HS_RUNNING;
     jsv v, r;
     int st;
+    if (h->kind == H_ZIP) {
+        jsv zr = JSV_UNDEF;
+        int z = zip_next(vm, h, &zr);
+        if (z <= 0) {
+            h->state = HS_DONE;
+            return z < 0 ? -1 : result(vm, JSV_UNDEF, true, out);
+        }
+        h->state = HS_SUSPENDED;
+        return result(vm, zr, false, out);
+    }
     for (;;) {
         if (h->kind == H_CONCAT) {
             // h->fn: the array of (iterable, method) pairs; counter: the next pair
@@ -118,9 +322,57 @@ static int helper_next(js_vm* vm, js_iter_helper* h, jsv* out) {
             }
             if (h->limit != 1.0 / 0.0) h->limit--;
         }
+        if (h->kind == H_CHUNKS || h->kind == H_WINDOWS) {
+            // limit: the size; windows: fn the current window, counter 1 for "allow-partial"
+            bool win = h->kind == H_WINDOWS;
+            jsv arr = win ? h->fn : JSV_UNDEF;
+            if (arr == JSV_UNDEF) {
+                arr = js_array_new(vm, 0);
+                if (arr == JSV_UNDEF) {
+                    lib_oom(vm);
+                    goto fail;
+                }
+                if (win) h->fn = arr;
+            }
+            for (;;) {
+                if (win && OBJ(arr)->elen == h->limit) {
+                    // a full window slides by one
+                    st = step(vm, h->iter, h->next, &v);
+                    if (st < 0) goto fail;
+                    if (!st) goto done;
+                    js_object* a = OBJ(arr);
+                    for (uint32_t i = 1; i < a->elen; i++) a->elems[i - 1] = a->elems[i];
+                    a->elems[a->elen - 1] = v;
+                    break;
+                }
+                st = step(vm, h->iter, h->next, &v);
+                if (st < 0) goto fail;
+                if (!st) {
+                    uint32_t n = OBJ(arr)->elen;
+                    // a partial last chunk; a partial window only when no window was full
+                    if (n == 0 || (win && h->counter == 0)) goto done;
+                    h->state = HS_DONE;
+                    jsv last = win ? lib_array_from_list(vm, OBJ(arr)->elems, n) : arr;
+                    if (last == JSV_UNDEF) return lib_oom(vm);
+                    return result(vm, last, false, out);
+                }
+                if (!js_array_push(vm, OBJ(arr), v)) {
+                    lib_oom(vm);
+                    goto fail;
+                }
+                if (OBJ(arr)->elen == h->limit) break;
+            }
+            h->state = HS_SUSPENDED;
+            if (win) {
+                h->counter = 0;  // a full window was yielded: no partial one at the end
+                arr = lib_array_from_list(vm, OBJ(arr)->elems, OBJ(arr)->elen);
+                if (arr == JSV_UNDEF) return lib_oom(vm);
+            }
+            return result(vm, arr, false, out);
+        }
         if (h->kind == H_DROP && prev == HS_START) {
             for (; h->limit > 0; h->limit != 1.0 / 0.0 ? h->limit-- : 0) {
-                st = step(vm, h->iter, h->next, &v);
+                st = step_skip(vm, h->iter, h->next);
                 if (st < 0) goto fail;
                 if (!st) goto done;
             }
@@ -170,25 +422,67 @@ fail:
 static int helper_return(js_vm* vm, js_iter_helper* h, jsv* out) {
     if (h->state == HS_RUNNING) return lib_type_error(vm, "Iterator helper is already running");
     if (h->state != HS_DONE) {
+        // a suspended helper resumes to close what it wraps: running meanwhile (a re-entrant call
+        // is a TypeError); one never started is completed first
         bool started = h->state != HS_START;
-        h->state = HS_DONE;
-        if (h->kind == H_CONCAT) {
-            if (h->inner != JSV_UNDEF && js_iter_close(vm, h->inner, false) < 0) return -1;
+        h->state = started ? HS_RUNNING : HS_DONE;
+        int r = 0;
+        if (h->kind == H_ZIP) {
+            js_object* st = OBJ(h->fn);
+            r = close_all(vm, st->elems[ZS_ITERS], st->elems[ZS_OPEN], false);
+        } else if (h->kind == H_CONCAT) {
+            if (h->inner != JSV_UNDEF) r = js_iter_close(vm, h->inner, false);
+        } else if (started && h->kind == H_FLAT_MAP && h->inner != JSV_UNDEF && js_iter_close(vm, h->inner, false) < 0) {
+            r = close_throw(vm, h->iter);
         } else {
-            if (started && h->kind == H_FLAT_MAP && h->inner != JSV_UNDEF && js_iter_close(vm, h->inner, false) < 0)
-                return close_throw(vm, h->iter);
-            if (js_iter_close(vm, h->iter, false) < 0) return -1;
+            r = js_iter_close(vm, h->iter, false);
         }
+        h->state = HS_DONE;
+        if (r < 0) return -1;
     }
     return result(vm, JSV_UNDEF, true, out);
 }
 
 // ---- Iterator.prototype methods ----
 
+// a size or count argument, never coerced: an integral Number in [lo, hi] (hi may be Infinity);
+// otherwise TypeError (not an integral finite Number) or RangeError, the iterator closed
+static int count_arg(js_vm* vm, jsv o, jsv v, double lo, double hi, bool inf_ok, double* out) {
+    double n = jsv_is_num(v) ? jsv_num(v) : 0.0 / 0.0;
+    bool inf = n == 1.0 / 0.0 || n == -1.0 / 0.0;
+    bool integral = n == n && (inf ? inf_ok : n == js_trunc(n));
+    if (!jsv_is_num(v) || !integral) {
+        lib_type_error(vm, "argument must be an integral Number");
+        return close_throw(vm, o);
+    }
+    if (n < lo || (n > hi && !(inf_ok && n == 1.0 / 0.0))) {
+        js_throw_error(vm, JS_ERR_RANGE, "argument is out of range");
+        return close_throw(vm, o);
+    }
+    *out = n == 0 ? 0 : n;
+    return 0;
+}
+
 static int proto_method(js_vm* vm, uint32_t id, jsv o, jsv fn, jsv init, uint32_t argc, jsv* out) {
     if (!jsv_is_obj(o)) return lib_type_error(vm, "Iterator.prototype method called on a non-object");
-    double limit = 0;
-    if (id == I_TAKE || id == I_DROP) {
+    double limit = 0, partial = 0;
+    jsv sep = JSV_UNDEF;
+    if (id == I_CHUNKS || id == I_WINDOWS) {
+        if (count_arg(vm, o, fn, 1, 4294967295.0, false, &limit) < 0) return -1;
+        if (id == I_WINDOWS && init != JSV_UNDEF) {
+            bool full = jsv_is_str(init) && js_str_eq(init, lib_str(vm, "only-full"));
+            partial = jsv_is_str(init) && js_str_eq(init, lib_str(vm, "allow-partial"));
+            if (!full && !partial) {
+                lib_type_error(vm, "undersized must be \"only-full\" or \"allow-partial\"");
+                return close_throw(vm, o);
+            }
+        }
+    } else if (id == I_INCLUDES) {
+        if (init != JSV_UNDEF && count_arg(vm, o, init, 0, 9007199254740991.0, true, &limit) < 0) return -1;
+    } else if (id == I_JOIN) {
+        sep = lib_str(vm, ",");
+        if (fn != JSV_UNDEF && js_to_string(vm, fn, &sep) < 0) return close_throw(vm, o);
+    } else if (id == I_TAKE || id == I_DROP) {
         double n;
         if (js_to_number(vm, fn, &n) < 0) return close_throw(vm, o);
         if (n != n) {
@@ -200,13 +494,57 @@ static int proto_method(js_vm* vm, uint32_t id, jsv o, jsv fn, jsv init, uint32_
             js_throw_error(vm, JS_ERR_RANGE, "limit is out of range");
             return close_throw(vm, o);
         }
-    } else if (id != I_TO_ARRAY && !js_is_callable(fn)) {
+    } else if (id != I_TO_ARRAY && id != I_CHUNKS && id != I_WINDOWS && !js_is_callable(fn)) {
         lib_type_error(vm, "Iterator.prototype method: argument is not a function");
         return close_throw(vm, o);
     }
     jsv next;
     if (js_get(vm, o, JS_A(vm, JS_ATOM_NEXT), o, &next) < 0) return -1;
     switch (id) {
+    case I_CHUNKS: case I_WINDOWS: {
+        jsv h = new_helper(vm, JS_PROTO_ITER_HELPER, JS_CLASS_ITER_HELPER, id == I_CHUNKS ? H_CHUNKS : H_WINDOWS, o, next,
+                           JSV_UNDEF);
+        if (h == JSV_UNDEF) return lib_oom(vm);
+        ((js_iter_helper*) OBJ(h))->limit = limit;
+        ((js_iter_helper*) OBJ(h))->counter = partial;
+        *out = h;
+        return 0;
+    }
+    case I_INCLUDES: {
+        jsv v;
+        for (double skipped = 0;; skipped++) {
+            int st = step(vm, o, next, &v);
+            if (st < 0) return -1;
+            if (!st) {
+                *out = JSV_FALSE;
+                return 0;
+            }
+            if (skipped < limit) continue;
+            if (js_same_value_zero(v, fn)) {
+                if (js_iter_close(vm, o, false) < 0) return -1;
+                *out = JSV_TRUE;
+                return 0;
+            }
+        }
+    }
+    case I_JOIN: {
+        jsv r = JS_A(vm, JS_ATOM_EMPTY), v, s;
+        for (bool first = true;; first = false) {
+            int st = step(vm, o, next, &v);
+            if (st < 0) return -1;
+            if (!st) break;
+            s = JS_A(vm, JS_ATOM_EMPTY);
+            if (!jsv_is_nullish(v) && js_to_string(vm, v, &s) < 0) return close_throw(vm, o);
+            if (!first) r = js_str_concat(vm, r, sep);
+            if (r != JSV_UNDEF) r = js_str_concat(vm, r, s);
+            if (r == JSV_UNDEF) {
+                js_throw_error(vm, JS_ERR_RANGE, "Invalid string length");
+                return close_throw(vm, o);
+            }
+        }
+        *out = r;
+        return 0;
+    }
     case I_MAP: case I_FILTER: case I_TAKE: case I_DROP: case I_FLAT_MAP: {
         static const uint8_t kinds[] = {H_MAP, H_FILTER, H_TAKE, H_DROP, H_FLAT_MAP};
         jsv h = new_helper(vm, JS_PROTO_ITER_HELPER, JS_CLASS_ITER_HELPER, kinds[id - I_MAP], o, next,
@@ -266,15 +604,8 @@ static int proto_method(js_vm* vm, uint32_t id, jsv o, jsv fn, jsv init, uint32_
     return 0;
 }
 
-// SetterThatIgnoresPrototypeProperties(this, home, p, v)
 static int ignoring_setter(js_vm* vm, jsv this_val, jsv key, jsv v) {
-    if (!jsv_is_obj(this_val)) return lib_type_error(vm, "setter called on a non-object");
-    if (OBJ(this_val) == vm->proto[JS_PROTO_ITERATOR]) return lib_type_error(vm, "cannot set it on Iterator.prototype");
-    js_desc d;
-    int r = js_get_own(vm, OBJ(this_val), key, &d);
-    if (r < 0) return -1;
-    if (!r) return lib_create_data(vm, this_val, key, v);
-    return js_set(vm, this_val, key, v, this_val, true) < 0 ? -1 : 0;
+    return lib_ignoring_setter(vm, this_val, vm->proto[JS_PROTO_ITERATOR], key, v);
 }
 
 int js_lib_iter_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out) {
@@ -315,6 +646,7 @@ int js_lib_iter_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
         *out = new_helper(vm, JS_PROTO_ITER_HELPER, JS_CLASS_ITER_HELPER, H_CONCAT, JSV_UNDEF, JSV_UNDEF, list);
         return *out == JSV_UNDEF ? lib_oom(vm) : 0;
     }
+    case I_ZIP: case I_ZIP_KEYED: return zip(vm, f->id == I_ZIP_KEYED, a0, ARG(1), out);
     case I_TAG_GET: *out = lib_str(vm, "Iterator"); return 0;
     case I_CTOR_GET: *out = mk_obj(vm->ctor[JS_PROTO_ITERATOR]); return 0;
     case I_TAG_SET: return ignoring_setter(vm, this_val, vm->sym[JS_SYM_TO_STRING_TAG], a0);
@@ -362,10 +694,13 @@ bool js_lib_iter_init(js_vm* vm) {
     if (js_define(vm, ip, vm->sym[JS_SYM_TO_STRING_TAG], &d, false) <= 0) return false;
     FN(c, "from", I_FROM, 1);
     FN(c, "concat", I_CONCAT, 0);
-    static const char names[] = "map\0filter\0take\0drop\0flatMap\0reduce\0toArray\0forEach\0some\0every\0find";
-    static const uint8_t lens[] = {1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1};
+    FN(c, "zip", I_ZIP, 1);
+    FN(c, "zipKeyed", I_ZIP_KEYED, 1);
+    static const char names[] = "map\0filter\0take\0drop\0flatMap\0reduce\0toArray\0forEach\0some\0every\0find\0"
+                                "chunks\0windows\0includes\0join";
+    static const uint8_t lens[] = {1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1};
     const char* n = names;
-    for (uint32_t i = 0; i <= I_FIND - I_MAP; i++) {
+    for (uint32_t i = 0; i <= I_JOIN - I_MAP; i++) {
         FN(ip, n, I_MAP + i, lens[i]);
         while (*n) n++;
         n++;

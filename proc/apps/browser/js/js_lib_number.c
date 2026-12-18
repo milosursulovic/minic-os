@@ -8,7 +8,7 @@ enum {
     N_TO_STRING, N_TO_LOCALE_STRING, N_VALUE_OF, N_TO_FIXED, N_TO_EXPONENTIAL, N_TO_PRECISION,
     M_ABS, M_ACOS, M_ACOSH, M_ASIN, M_ASINH, M_ATAN, M_ATANH, M_ATAN2, M_CBRT, M_CEIL, M_CLZ32, M_COS, M_COSH,
     M_EXP, M_EXPM1, M_FLOOR, M_FROUND, M_HYPOT, M_IMUL, M_LOG, M_LOG1P, M_LOG10, M_LOG2, M_MAX, M_MIN, M_POW,
-    M_RANDOM, M_ROUND, M_SIGN, M_SIN, M_SINH, M_SQRT, M_TAN, M_TANH, M_TRUNC,
+    M_RANDOM, M_ROUND, M_SIGN, M_SIN, M_SINH, M_SQRT, M_TAN, M_TANH, M_TRUNC, M_F16ROUND, M_SUM_PRECISE,
     B_BIGINT, B_AS_INT_N, B_AS_UINT_N, B_TO_STRING, B_TO_LOCALE_STRING, B_VALUE_OF,
 };
 
@@ -182,6 +182,135 @@ static double log1p_(double x) {
     return js_log(1 + x);
 }
 
+// ---- Math.sumPrecise: an exact fixed-point sum, rounded once ----
+// The accumulator holds sum * 2^1074 in base-2^32 limbs kept signed and carried lazily: every
+// finite double is a 53-bit integer times 2^(e - 1074), 0 <= e - 1074 + 1074 < 2098, and 2^53
+// of them need 53 more bits.
+#define SP_LIMBS 69
+
+static void sp_carry(int64_t* acc) {
+    for (int i = 0; i < SP_LIMBS - 1; i++) {
+        int64_t c = acc[i] >> 32;  // arithmetic: floor division
+        acc[i] -= c * ((int64_t) 1 << 32);
+        acc[i + 1] += c;
+    }
+}
+
+static void sp_add(int64_t* acc, double d) {
+    union { double d; uint64_t u; } x = {d};
+    int be = (int) ((x.u >> 52) & 0x7FF);
+    uint64_t m = x.u & (((uint64_t) 1 << 52) - 1);
+    int sh = 0;  // bit position of m's lowest bit in the accumulator
+    if (be) {
+        m |= (uint64_t) 1 << 52;
+        sh = be - 1;
+    }
+    int limb = sh >> 5, off = sh & 31;
+    // m << off spans at most 85 bits: three limbs
+    uint64_t lo = (m << off) & 0xFFFFFFFFu;
+    uint64_t mid = off ? (m >> (32 - off)) & 0xFFFFFFFFu : (m >> 32) & 0xFFFFFFFFu;
+    uint64_t hi = off ? m >> (64 - off) : 0;
+    int64_t sgn = (x.u >> 63) ? -1 : 1;
+    acc[limb] += sgn * (int64_t) lo;
+    acc[limb + 1] += sgn * (int64_t) mid;
+    acc[limb + 2] += sgn * (int64_t) hi;
+}
+
+static double sp_p2(int e) {  // 2^e, -1022 <= e <= 1023
+    union { uint64_t u; double d; } x = {(uint64_t) (e + 1023) << 52};
+    return x.d;
+}
+
+static double sp_pow2(int e) {  // 2^e for -1074 <= e <= 1023, exact
+    if (e < -1022) return sp_p2(e + 64) / 18446744073709551616.0;
+    return sp_p2(e);
+}
+
+static double sp_result(int64_t* acc) {
+    sp_carry(acc);
+    bool neg = acc[SP_LIMBS - 1] < 0;
+    if (neg) {  // negate: two's complement over the limbs
+        int64_t c = 0;
+        for (int i = 0; i < SP_LIMBS; i++) {
+            int64_t v = -acc[i] + c;
+            c = v >> 32;
+            acc[i] = v - c * ((int64_t) 1 << 32);
+        }
+    }
+    int top = -1;
+    for (int i = SP_LIMBS - 1; i >= 0 && top < 0; i--)
+        if (acc[i]) top = i * 32 + 31 - __builtin_clz((uint32_t) acc[i]);
+    if (top < 0) return 0;  // exact zero: +0 (some nonzero terms cancelled)
+#define SP_BIT(b) ((b) >= 0 && (int) ((uint32_t) acc[(b) >> 5] >> ((b) & 31) & 1))
+    double r;
+    if (top < 53) {
+        uint64_t m = 0;
+        for (int b = top; b >= 0; b--) m = m << 1 | (uint64_t) SP_BIT(b);
+        r = (double) m * sp_pow2(-1074);
+    } else {
+        uint64_t m = 0;
+        for (int b = top; b > top - 53; b--) m = m << 1 | (uint64_t) SP_BIT(b);
+        int rb = SP_BIT(top - 53), sticky = 0;
+        for (int b = top - 54; b >= 0 && !sticky; b--) sticky = SP_BIT(b);
+        int e = top - 52 - 1074;
+        if (rb && (sticky || (m & 1))) {
+            m++;
+            if (m >> 53) {
+                m >>= 1;
+                e++;
+            }
+        }
+        if (e + 52 > 1023) return neg ? -INF : INF;
+        r = (double) m;
+        if (e > 0) r *= sp_p2(e);
+        else if (e < 0) r *= sp_pow2(e);
+    }
+#undef SP_BIT
+    return neg ? -r : r;
+}
+
+static int sum_precise(js_vm* vm, jsv items, jsv* out) {
+    if (jsv_is_nullish(items)) return lib_type_error(vm, "Math.sumPrecise requires an iterable");
+    jsv iter, next, v;
+    if (js_get_iterator(vm, items, &iter, &next) < 0) return -1;
+    int64_t acc[SP_LIMBS];
+    __builtin_memset(acc, 0, sizeof acc);
+    bool any = false, pinf = false, ninf = false, nan = false;  // any: a term that isn't -0
+    uint32_t n = 0;
+    for (;;) {
+        bool done;
+        if (js_iter_step(vm, iter, next, &v, &done) < 0) return -1;
+        if (done) break;
+        if (!jsv_is_num(v)) {
+            lib_type_error(vm, "Math.sumPrecise: value is not a number");
+            js_iter_close(vm, iter, true);
+            return -1;
+        }
+        double d = jsv_num(v);
+        if (d != d) nan = true;
+        else if (d == INF) pinf = true;
+        else if (d == -INF) ninf = true;
+        else if (!(d == 0 && 1 / d < 0)) {
+            any = true;
+            if (d != 0) {
+                sp_add(acc, d);
+                if (++n == (1u << 28)) {
+                    sp_carry(acc);
+                    n = 0;
+                }
+            }
+        }
+    }
+    double r;
+    if (nan || (pinf && ninf)) r = 0.0 / 0.0;
+    else if (pinf) r = INF;
+    else if (ninf) r = -INF;
+    else if (!any) r = -0.0;
+    else r = sp_result(acc);
+    *out = jsv_from_num(r);
+    return 0;
+}
+
 static double math1(uint32_t id, double x) {
     switch (id) {
     case M_ABS: return x < 0 ? -x : x == 0 ? 0 : x;
@@ -214,6 +343,7 @@ static double math1(uint32_t id, double x) {
     case M_EXPM1: return expm1_(x);
     case M_FLOOR: return js_floor(x);
     case M_FROUND: return (double) (float) x;
+    case M_F16ROUND: return js_f16round(x);
     case M_LOG: return js_log(x);
     case M_LOG1P: return x < -1 ? 0.0 / 0.0 : x == -1 ? -INF : log1p_(x);
     case M_LOG10: {
@@ -449,6 +579,7 @@ int js_lib_number_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, con
         return 0;
     }
     case M_RANDOM: *out = jsv_from_num(random01()); return 0;
+    case M_SUM_PRECISE: return sum_precise(vm, a0, out);
     default: {
         double x;
         if (js_to_number(vm, a0, &x) < 0) return -1;
@@ -518,6 +649,8 @@ bool js_lib_number_init(js_vm* vm) {
         while (*n) n++;
         n++;
     }
+    FN(m, "f16round", M_F16ROUND, 1);
+    FN(m, "sumPrecise", M_SUM_PRECISE, 1);
 
     // BigInt
     js_object* bp = js_obj_new(vm, vm->proto[JS_PROTO_OBJECT], JS_CLASS_OBJECT, sizeof(js_object));

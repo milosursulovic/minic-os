@@ -8,7 +8,7 @@
 enum {
     P_PROMISE = NF_PROMISE, P_RESOLVE_FN, P_REJECT_FN, P_CAP_EXECUTOR,
     P_THEN, P_CATCH, P_FINALLY, P_S_RESOLVE, P_S_REJECT, P_ALL, P_ALL_SETTLED, P_ANY, P_RACE, P_WITH_RESOLVERS,
-    P_TRY, P_SPECIES, P_ELEMENT, P_THEN_FINALLY, P_CATCH_FINALLY, P_VALUE_THUNK, P_THROWER,
+    P_TRY, P_SPECIES, P_ALL_KEYED, P_ALL_SETTLED_KEYED, P_ELEMENT, P_THEN_FINALLY, P_CATCH_FINALLY, P_VALUE_THUNK, P_THROWER,
     P_AWAIT_FULFILL, P_AWAIT_REJECT, P_AGG_ERROR,
     P_ASYNC_ITER_SELF, P_AG_NEXT, P_AG_THROW, P_AG_RETURN, P_AFS_NEXT, P_AFS_RETURN, P_AFS_THROW, P_UNWRAP,
     P_CLOSE_REJECT,
@@ -433,6 +433,67 @@ close:
     return reject_cap(vm, cap, out);
 }
 
+// CreateKeyedPromiseCombinatorResultObject: a null-prototype object of keys[i]: values[i]
+static jsv keyed_result(js_vm* vm, jsv keys, jsv values) {
+    js_object* o = js_obj_new(vm, 0, JS_CLASS_OBJECT, sizeof(js_object));
+    if (!o) return lib_oom(vm), JSV_UNDEF;
+    for (uint32_t i = 0; i < OBJ(keys)->elen; i++)
+        if (lib_create_data(vm, mk_obj(o), OBJ(keys)->elems[i], OBJ(values)->elems[i]) < 0) return JSV_UNDEF;
+    return mk_obj(o);
+}
+
+// Promise.allKeyed / allSettledKeyed: the own enumerable properties of an object, awaited
+static int keyed_combinator(js_vm* vm, uint32_t id, jsv c, jsv promises, jsv* out) {
+    jsv cap[3];
+    if (new_capability(vm, c, cap) < 0) return -1;
+    jsv presolve, own;
+    if (js_get(vm, c, lib_atom(vm, "resolve"), c, &presolve) < 0) return reject_cap(vm, cap, out);
+    if (!js_is_callable(presolve)) {
+        lib_type_error(vm, "Promise resolve is not callable");
+        return reject_cap(vm, cap, out);
+    }
+    if (!jsv_is_obj(promises)) {
+        lib_type_error(vm, "Promise.allKeyed: argument is not an object");
+        return reject_cap(vm, cap, out);
+    }
+    if (js_own_keys(vm, OBJ(promises), &own, JS_KEYS_STRINGS | JS_KEYS_SYMBOLS) < 0) return reject_cap(vm, cap, out);
+    jsv values = js_array_new(vm, 0), keys = js_array_new(vm, 0);
+    jsv rec = js_array_new(vm, 0);  // [remaining, resolve, reject, keys]
+    if (values == JSV_UNDEF || keys == JSV_UNDEF || rec == JSV_UNDEF || !js_array_push(vm, OBJ(rec), jsv_from_num(1)) ||
+        !js_array_push(vm, OBJ(rec), cap[1]) || !js_array_push(vm, OBJ(rec), cap[2]) || !js_array_push(vm, OBJ(rec), keys))
+        return lib_oom(vm);
+    for (uint32_t i = 0, index = 0; i < OBJ(own)->elen; i++) {
+        jsv key = OBJ(own)->elems[i], v, np, r;
+        js_desc d;
+        int g = js_get_own(vm, OBJ(promises), key, &d);
+        if (g < 0) return reject_cap(vm, cap, out);
+        if (!g || !(d.attrs & JS_P_ENUMERABLE)) continue;
+        if (js_get(vm, promises, key, promises, &v) < 0) return reject_cap(vm, cap, out);
+        if (!js_array_push(vm, OBJ(keys), key) || !js_array_push(vm, OBJ(values), JSV_UNDEF)) return lib_oom(vm);
+        if (js_call(vm, presolve, c, 1, &v, &np) < 0) return reject_cap(vm, cap, out);
+        jsv flag = js_array_new(vm, 0);  // [already called], shared by an allSettledKeyed pair
+        if (flag == JSV_UNDEF || !js_array_push(vm, OBJ(flag), JSV_FALSE)) return lib_oom(vm);
+        jsv idx = jsv_from_num(index++);
+        jsv ok = native(vm, P_ELEMENT, 1, values, rec, idx, flag), err = cap[2];
+        if (ok != JSV_UNDEF) ((js_native*) OBJ(ok))->magic = id == P_ALL_KEYED ? EL_ALL : EL_SETTLED_OK;
+        if (id == P_ALL_SETTLED_KEYED) {
+            err = native(vm, P_ELEMENT, 1, values, rec, idx, flag);
+            if (err != JSV_UNDEF) ((js_native*) OBJ(err))->magic = EL_SETTLED_ERR;
+        }
+        if (ok == JSV_UNDEF || err == JSV_UNDEF) return lib_oom(vm);
+        OBJ(rec)->elems[0] = jsv_from_num(jsv_num(OBJ(rec)->elems[0]) + 1);
+        if (invoke_then(vm, np, ok, err, &r) < 0) return reject_cap(vm, cap, out);
+    }
+    double left = jsv_num(OBJ(rec)->elems[0]) - 1;
+    OBJ(rec)->elems[0] = jsv_from_num(left);
+    if (left == 0) {
+        jsv r, x = keyed_result(vm, keys, values);
+        if (x == JSV_UNDEF || js_call(vm, cap[1], JSV_UNDEF, 1, &x, &r) < 0) return reject_cap(vm, cap, out);
+    }
+    *out = cap[0];
+    return 0;
+}
+
 static int element(js_vm* vm, js_native* f, jsv x, jsv* out) {
     js_object* flag = OBJ(f->slots[3]);
     *out = JSV_UNDEF;
@@ -451,6 +512,10 @@ static int element(js_vm* vm, js_native* f, jsv x, jsv* out) {
     rec->elems[0] = jsv_from_num(left);
     if (left != 0) return 0;
     jsv r, res = mk_obj(values);
+    if (rec->elen > 3) {  // a keyed combinator
+        res = keyed_result(vm, rec->elems[3], res);
+        if (res == JSV_UNDEF) return -1;
+    }
     if (f->magic == EL_ANY) {
         res = aggregate_error(vm, res);
         if (res == JSV_UNDEF) return lib_oom(vm);
@@ -523,28 +588,33 @@ int js_lib_promise_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, co
         if (promise_resolve(vm, f->slots[1], r, &p) < 0) return -1;
         jsv thunk = native(vm, f->id == P_THEN_FINALLY ? P_VALUE_THUNK : P_THROWER, 0, a0, JSV_UNDEF, JSV_UNDEF, JSV_UNDEF);
         if (thunk == JSV_UNDEF) return lib_oom(vm);
-        return invoke_then(vm, p, thunk, JSV_UNDEF, out);
+        jsv then;  // Invoke(promise, "then", « thunk »): one argument
+        if (js_get(vm, p, lib_atom(vm, "then"), p, &then) < 0) return -1;
+        if (!js_is_callable(then)) return lib_type_error(vm, "then is not a function");
+        return js_call(vm, then, p, 1, &thunk, out);
     }
     case P_VALUE_THUNK: *out = f->slots[0]; return 0;
     case P_THROWER: return js_throw(vm, f->slots[0]);
     case P_S_RESOLVE:
         if (!jsv_is_obj(this_val)) return lib_type_error(vm, "Promise.resolve called on a non-object");
         return promise_resolve(vm, this_val, a0, out);
-    case P_S_REJECT: case P_WITH_RESOLVERS: case P_TRY: {
+    case P_TRY: {
+        // the callback's value goes through PromiseResolve (a promise of this constructor is returned as is)
+        if (!jsv_is_obj(this_val)) return lib_type_error(vm, "Promise.try called on a non-object");
+        jsv v, cap[3], r;
+        if (js_call(vm, a0, JSV_UNDEF, argc ? argc - 1 : 0, argv + (argc ? 1 : 0), &v) == 0)
+            return promise_resolve(vm, this_val, v, out);
+        if (vm->interrupted) return -1;
+        v = take_exc(vm);
+        if (new_capability(vm, this_val, cap) < 0 || js_call(vm, cap[2], JSV_UNDEF, 1, &v, &r) < 0) return -1;
+        *out = cap[0];
+        return 0;
+    }
+    case P_S_REJECT: case P_WITH_RESOLVERS: {
         jsv cap[3], r;
-        if (f->id == P_TRY && !jsv_is_obj(this_val)) return lib_type_error(vm, "Promise.try called on a non-object");
         if (new_capability(vm, this_val, cap) < 0) return -1;
         if (f->id == P_S_REJECT) {
             if (js_call(vm, cap[2], JSV_UNDEF, 1, &a0, &r) < 0) return -1;
-        } else if (f->id == P_TRY) {
-            jsv v;
-            if (js_call(vm, a0, JSV_UNDEF, argc ? argc - 1 : 0, argv + (argc ? 1 : 0), &v) < 0) {
-                if (vm->interrupted) return -1;
-                v = take_exc(vm);
-                if (js_call(vm, cap[2], JSV_UNDEF, 1, &v, &r) < 0) return -1;
-            } else if (js_call(vm, cap[1], JSV_UNDEF, 1, &v, &r) < 0) {
-                return -1;
-            }
         } else {
             jsv o = js_obj_plain(vm);
             if (o == JSV_UNDEF || !js_define_value(vm, OBJ(o), lib_atom(vm, "promise"), cap[0], JS_P_DEFAULT) ||
@@ -558,6 +628,7 @@ int js_lib_promise_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, co
         return 0;
     }
     case P_ALL: case P_ALL_SETTLED: case P_ANY: case P_RACE: return combinator(vm, f->id, this_val, a0, out);
+    case P_ALL_KEYED: case P_ALL_SETTLED_KEYED: return keyed_combinator(vm, f->id, this_val, a0, out);
     case P_SPECIES: *out = this_val; return 0;
     case P_ELEMENT: return element(vm, f, a0, out);
     case P_AWAIT_FULFILL: case P_AWAIT_REJECT:
@@ -627,6 +698,8 @@ bool js_lib_promise_init(js_vm* vm) {
     if (!c) return false;
     FN(c, "all", P_ALL, 1);
     FN(c, "allSettled", P_ALL_SETTLED, 1);
+    FN(c, "allKeyed", P_ALL_KEYED, 1);
+    FN(c, "allSettledKeyed", P_ALL_SETTLED_KEYED, 1);
     FN(c, "any", P_ANY, 1);
     FN(c, "race", P_RACE, 1);
     FN(c, "reject", P_S_REJECT, 1);
