@@ -84,6 +84,24 @@ bool js_uset_next(js_uset_iter* it, uint32_t* lo, uint32_t* hi) {
     return true;
 }
 
+_Static_assert(JS_USTR_MAX == sizeof ((js_ustr_iter*) 0)->s / 4, "js_ustr_iter.s");
+
+void js_ustr_open(int index, js_ustr_iter* it) {
+    uint32_t off = index >= 0 && index < JS_UPROP_COUNT ? js_uprop_str[index] : 0;
+    it->p = js_ustr_blob + off;
+    it->left = varint(&it->p);
+    it->len = 0;
+}
+
+bool js_ustr_next(js_ustr_iter* it) {
+    if (!it->left) return false;
+    it->left--;
+    uint32_t keep = varint(&it->p), rest = varint(&it->p);
+    for (uint32_t k = 0; k < rest; k++) it->s[keep + k] = varint(&it->p);
+    it->len = keep + rest;
+    return true;
+}
+
 static const int32_t* case_table(int table, uint32_t* n) {
     switch (table) {
     case JS_UC_UPPER: *n = sizeof js_case_upper / 12; return js_case_upper;

@@ -788,12 +788,15 @@ jstest-host: build/tools/js_host_test build/tools/js_host_test_o2 | $(TEST262)/t
 # Regenerates proc/apps/browser/js/js_unicode.h from the Unicode Character
 # Database (the version is pinned in mkunicode.py).
 UCD_URL := https://www.unicode.org/Public/17.0.0/ucd
+EMOJI_URL := https://www.unicode.org/Public/17.0.0/emoji
+UCD_FILES := DerivedCoreProperties.txt PropertyValueAliases.txt UnicodeData.txt CaseFolding.txt \
+	SpecialCasing.txt Scripts.txt ScriptExtensions.txt PropList.txt DerivedNormalizationProps.txt \
+	extracted/DerivedGeneralCategory.txt extracted/DerivedBinaryProperties.txt emoji/emoji-data.txt
 .PHONY: jsdata
 jsdata:
 	@mkdir -p build/js_test/ucd
-	curl -sSfL -o build/js_test/ucd/DerivedCoreProperties.txt $(UCD_URL)/DerivedCoreProperties.txt
-	curl -sSfL -o build/js_test/ucd/PropertyValueAliases.txt $(UCD_URL)/PropertyValueAliases.txt
-	curl -sSfL -o build/js_test/ucd/DerivedGeneralCategory.txt $(UCD_URL)/extracted/DerivedGeneralCategory.txt
+	for f in $(UCD_FILES); do curl -sSfL -o build/js_test/ucd/$$(basename $$f) $(UCD_URL)/$$f || exit 1; done
+	for f in emoji-sequences.txt emoji-zwj-sequences.txt; do curl -sSfL -o build/js_test/ucd/$$f $(EMOJI_URL)/$$f || exit 1; done
 	python3 tools/js_test/mkunicode.py build/js_test/ucd proc/apps/browser/js/js_unicode.h
 
 .PHONY: tlstest-host

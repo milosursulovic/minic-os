@@ -223,13 +223,24 @@ int js_uprop_kind(const char* name, uint32_t len);
 int js_uprop_index(const char* name, uint32_t len);  // -1 when unknown
 
 // A \p{} name's code point set as inclusive ranges in ascending order (scx:
-// a Script value's Script_Extensions set). Properties of strings are empty.
+// a Script value's Script_Extensions set; a property of strings: its single
+// code points).
 typedef struct {
     const uint8_t* p;
     uint32_t left, next;
 } js_uset_iter;
 void js_uprop_open(int index, bool scx, js_uset_iter* it);
 bool js_uset_next(js_uset_iter* it, uint32_t* lo, uint32_t* hi);
+
+// A property of strings' strings of two or more code points, sorted; each
+// js_ustr_next() leaves the next one in it->s[0 .. it->len) (none for other names).
+typedef struct {
+    const uint8_t* p;
+    uint32_t left, len;
+    uint32_t s[16];
+} js_ustr_iter;
+void js_ustr_open(int index, js_ustr_iter* it);
+bool js_ustr_next(js_ustr_iter* it);
 
 // Case data: simple mappings, simple case folding (C + S) and the RegExp
 // Canonicalize of patterns without u / v (code units).

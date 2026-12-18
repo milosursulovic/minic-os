@@ -39,6 +39,8 @@ enum {
     R_STAR,      // min, max; F_LAZY; a single-character instruction follows
     R_FAIL,
     R_MATCH,
+    R_SWITCH,    // n, n pairs (c, off) sorted by c: reads a character (canonicalized
+                 // with F_ICASE) and goes on at pc + off of its pair, else fails
 };
 
 #define F_BACK (1u << 8)
@@ -56,6 +58,9 @@ enum { H_FLAGS, H_NCAPS, H_NREGS, H_NAMES, H_CODE, H_SIZE };
 
 #define RE_STEP_LIMIT 200000000ull
 #define RE_STACK_LIMIT (1u << 24)  // backtrack words (64MB)
+// Words of v-mode class strings a pattern may make while compiling (16MB;
+// each \p{RGI_Emoji} is ~16.5k): past it "regular expression too large".
+#define RE_STR_WORK (1u << 22)
 
 // ---- growable word buffers (JS heap) ----
 typedef struct {
@@ -79,6 +84,7 @@ typedef struct {
     rbuf nm;         // name records: length, code points
     rbuf tmp;
     uint32_t depth;
+    uint64_t strwork;  // words of class strings made (RE_STR_WORK)
 } rc;
 
 static bool rb_grow(rc* c, rbuf* b, uint32_t extra) {
@@ -273,8 +279,10 @@ static uint32_t canon(uint32_t x, bool uni) {
 // ---- code point sets: sorted, merged inclusive ranges in an rbuf ----
 typedef struct {
     rbuf r;        // pairs
-    rbuf strs;     // v mode: strings as length, code points
+    rbuf strs;     // v mode: strings as length, code points (never one code point:
+                   // those are in r)
     bool sorted;
+    bool strs_unsorted;  // strs may be out of order or hold duplicates
 } cset;
 
 static void cs_free(rc* c, cset* s) {
@@ -368,6 +376,114 @@ static void cs_complement(rc* c, cset* s, uint32_t maxcp) {
     s->sorted = true;
 }
 
+// ---- class strings ----
+// Accounts for n words of strings made; false (and the error) past RE_STR_WORK.
+static bool str_work(rc* c, uint64_t n) {
+    c->strwork += n;
+    if (c->strwork <= RE_STR_WORK) return true;
+    if (!c->err) c->err = "regular expression too large";
+    return false;
+}
+
+// The k-th code point of the string at offset o, from its end when rev.
+static uint32_t str_at(const uint32_t* p, uint32_t o, uint32_t k, bool rev) {
+    return p[o + 1 + (rev ? p[o] - 1 - k : k)];
+}
+
+static int str_cmp(const uint32_t* p, uint32_t a, uint32_t b, bool rev) {
+    uint32_t la = p[a], lb = p[b], n = la < lb ? la : lb;
+    for (uint32_t k = 0; k < n; k++) {
+        uint32_t x = str_at(p, a, k, rev), y = str_at(p, b, k, rev);
+        if (x != y) return x < y ? -1 : 1;
+    }
+    return la < lb ? -1 : la > lb;
+}
+
+// Two strings (length, code points) in the forward order.
+static int str_cmp2(const uint32_t* a, const uint32_t* b) {
+    uint32_t n = a[0] < b[0] ? a[0] : b[0];
+    for (uint32_t k = 1; k <= n; k++)
+        if (a[k] != b[k]) return a[k] < b[k] ? -1 : 1;
+    return a[0] < b[0] ? -1 : a[0] > b[0];
+}
+
+static void str_sift(const uint32_t* p, uint32_t* a, uint32_t i, uint32_t n, bool rev) {
+    for (;;) {
+        uint32_t l = 2 * i + 1, m = i;
+        if (l < n && str_cmp(p, a[l], a[m], rev) > 0) m = l;
+        if (l + 1 < n && str_cmp(p, a[l + 1], a[m], rev) > 0) m = l + 1;
+        if (m == i) return;
+        uint32_t t = a[i];
+        a[i] = a[m];
+        a[m] = t;
+        i = m;
+    }
+}
+
+// The offsets of s's strings into idx, in order (compared from their ends
+// when rev), without duplicates.
+static void strs_index(rc* c, const cset* s, bool rev, rbuf* idx) {
+    idx->n = 0;
+    for (uint32_t k = 0; k < s->strs.n; k += 1 + s->strs.p[k]) rb_put(c, idx, k);
+    if (c->oom) return;
+    const uint32_t* p = s->strs.p;
+    uint32_t* a = idx->p;
+    uint32_t n = idx->n;
+    for (uint32_t k = n / 2; k-- > 0;) str_sift(p, a, k, n, rev);
+    for (uint32_t k = n; k-- > 1;) {
+        uint32_t t = a[0];
+        a[0] = a[k];
+        a[k] = t;
+        str_sift(p, a, 0, k, rev);
+    }
+    uint32_t m = 0;
+    for (uint32_t k = 0; k < n; k++)
+        if (!m || str_cmp(p, a[m - 1], a[k], rev) != 0) a[m++] = a[k];
+    idx->n = m;
+}
+
+// Sorts s's strings and drops duplicates.
+static void strs_norm(rc* c, cset* s) {
+    if (!s->strs_unsorted) return;
+    rbuf idx = {0}, o = {0};
+    strs_index(c, s, false, &idx);
+    for (uint32_t k = 0; k < idx.n && !c->oom; k++) {
+        uint32_t off = idx.p[k];
+        for (uint32_t e = 0; e <= s->strs.p[off]; e++) rb_put(c, &o, s->strs.p[off + e]);
+    }
+    rb_free(c, &idx);
+    rb_free(c, &s->strs);
+    s->strs = o;
+    s->strs_unsorted = false;
+}
+
+// Appends a string of len code points to s.
+static void strs_add(rc* c, cset* s, const uint32_t* cps, uint32_t len) {
+    if (!str_work(c, 1 + len) || !rb_grow(c, &s->strs, 1 + len)) return;
+    s->strs.p[s->strs.n++] = len;
+    for (uint32_t k = 0; k < len; k++) s->strs.p[s->strs.n++] = cps[k];
+    s->strs_unsorted = true;
+}
+
+// The ranges of a = a & b
+static void cs_intersect_ranges(rc* c, cset* a, const cset* b) {
+    rbuf o = {0};
+    uint32_t i = 0, j = 0;
+    while (i < a->r.n && j < b->r.n) {
+        uint32_t lo = a->r.p[i] > b->r.p[j] ? a->r.p[i] : b->r.p[j];
+        uint32_t hi = a->r.p[i + 1] < b->r.p[j + 1] ? a->r.p[i + 1] : b->r.p[j + 1];
+        if (lo <= hi) {
+            rb_put(c, &o, lo);
+            rb_put(c, &o, hi);
+        }
+        if (a->r.p[i + 1] < b->r.p[j + 1]) i += 2;
+        else j += 2;
+    }
+    rb_free(c, &a->r);
+    a->r = o;
+    a->sorted = true;
+}
+
 // a = a & b (sets), or a - b
 static void cs_combine(rc* c, cset* a, cset* b, bool subtract) {
     cs_norm(c, a);
@@ -377,42 +493,30 @@ static void cs_combine(rc* c, cset* a, cset* b, bool subtract) {
         for (uint32_t k = 0; k < b->r.n; k++) rb_put(c, &nb.r, b->r.p[k]);
         nb.sorted = true;
         cs_complement(c, &nb, 0x10FFFF);
-        cs_combine(c, a, &nb, false);
+        cs_intersect_ranges(c, a, &nb);
         cs_free(c, &nb);
     } else {
-        rbuf o = {0};
-        uint32_t i = 0, j = 0;
-        while (i < a->r.n && j < b->r.n) {
-            uint32_t lo = a->r.p[i] > b->r.p[j] ? a->r.p[i] : b->r.p[j];
-            uint32_t hi = a->r.p[i + 1] < b->r.p[j + 1] ? a->r.p[i + 1] : b->r.p[j + 1];
-            if (lo <= hi) {
-                rb_put(c, &o, lo);
-                rb_put(c, &o, hi);
-            }
-            if (a->r.p[i + 1] < b->r.p[j + 1]) i += 2;
-            else j += 2;
-        }
-        rb_free(c, &a->r);
-        a->r = o;
-        a->sorted = true;
+        cs_intersect_ranges(c, a, b);
     }
-    // strings: keep those of a that are (not) in b
+    // strings (sorted): keep those of a that are (not) in b
+    if (!a->strs.n) return;
+    strs_norm(c, a);
+    strs_norm(c, b);
+    if (c->oom) return;
     rbuf o = {0};
-    for (uint32_t k = 0; k < a->strs.n;) {
-        uint32_t len = a->strs.p[k];
-        bool found = false;
-        for (uint32_t q = 0; q < b->strs.n && !found;) {
-            uint32_t l2 = b->strs.p[q];
-            if (l2 == len) {
-                uint32_t e = 0;
-                while (e < len && a->strs.p[k + 1 + e] == b->strs.p[q + 1 + e]) e++;
-                found = e == len;
-            }
-            q += 1 + l2;
+    const uint32_t *ap = a->strs.p, *bp = b->strs.p;
+    uint32_t q = 0;
+    for (uint32_t k = 0; k < a->strs.n; k += 1 + ap[k]) {
+        // advance q past b's strings below a's string k
+        int d = -1;
+        while (q < b->strs.n) {
+            d = str_cmp2(ap + k, bp + q);
+            if (d <= 0) break;
+            q += 1 + bp[q];
         }
-        if (found != subtract)
-            for (uint32_t e = 0; e <= len; e++) rb_put(c, &o, a->strs.p[k + e]);
-        k += 1 + len;
+        bool in_b = q < b->strs.n && d == 0;
+        if (in_b != subtract)
+            for (uint32_t e = 0; e <= ap[k]; e++) rb_put(c, &o, ap[k + e]);
     }
     rb_free(c, &a->strs);
     a->strs = o;
@@ -420,7 +524,11 @@ static void cs_combine(rc* c, cset* a, cset* b, bool subtract) {
 
 static void cs_union(rc* c, cset* a, cset* b) {
     for (uint32_t k = 0; k < b->r.n; k++) rb_put(c, &a->r, b->r.p[k]);
-    for (uint32_t k = 0; k < b->strs.n; k++) rb_put(c, &a->strs, b->strs.p[k]);
+    if (b->strs.n) {
+        if (!str_work(c, b->strs.n)) return;
+        for (uint32_t k = 0; k < b->strs.n; k++) rb_put(c, &a->strs, b->strs.p[k]);
+        a->strs_unsorted = true;
+    }
     a->sorted = false;
 }
 
@@ -534,8 +642,9 @@ static bool add_property(rc* c, cset* s, bool negated) {
         for (uint32_t j = 0; j < n; j++) key[k++] = buf[j];
     }
     int idx = js_uprop_index(key, k);
-    if (idx >= 0 && js_uprop_kind(key, k) == 4) {
-        c->err = "unsupported: properties of strings";
+    bool strings = idx >= 0 && js_uprop_kind(key, k) == 4;
+    if (strings && (negated || !c->v)) {
+        c->err = "invalid property name";  // js_regexp_check() refuses these
         return false;
     }
     cset t = {0};
@@ -544,11 +653,22 @@ static bool add_property(rc* c, cset* s, bool negated) {
     uint32_t lo, hi;
     while (js_uset_next(&it, &lo, &hi)) cs_add(c, &t, lo, hi);
     t.sorted = true;
-    if (c->icase) cs_close(c, &t);
+    if (strings) {
+        js_ustr_iter si;
+        js_ustr_open(idx, &si);
+        while (js_ustr_next(&si) && !c->err && !c->oom) {
+            if (c->icase)
+                for (uint32_t e = 0; e < si.len; e++) si.s[e] = canon(si.s[e], true);
+            strs_add(c, &t, si.s, si.len);
+        }
+    }
+    // v: MaybeSimpleCaseFolding, then the complement (22.2.2.9). Without v the
+    // set stays as it is: emit_set() closes the whole class.
+    if (c->icase && c->v) cs_close(c, &t);
     if (negated) cs_complement(c, &t, 0x10FFFF);
     cs_union(c, s, &t);
     cs_free(c, &t);
-    return true;
+    return !c->err;
 }
 
 // A CharacterEscape (and the class-only ones), c->i after the backslash.
@@ -717,36 +837,27 @@ static void set_operand(rc* c, cset* s, int32_t* single) {
         uint32_t d = at(c, 1);
         if (d == 'q') {
             c->i += 3;  // \q{
-            uint32_t start = s->strs.n;
-            rb_put(c, &s->strs, 0);
+            rbuf one = {0};
             for (;;) {
                 uint32_t e = at(c, 0);
                 if (e == '}' || e == '|' || c->i >= c->len) {
-                    uint32_t len = s->strs.p[start];
-                    if (len == 1) {
+                    if (one.n == 1) {
                         // a single character is a character
-                        uint32_t ch = s->strs.p[start + 1];
-                        s->strs.n = start;
-                        cs_add(c, s, ch, ch);
+                        cs_add(c, s, one.p[0], one.p[0]);
+                    } else {
+                        // strings compare canonicalized under i
+                        if (c->icase)
+                            for (uint32_t k = 0; k < one.n; k++) one.p[k] = canon(one.p[k], true);
+                        strs_add(c, s, one.p, one.n);
                     }
+                    one.n = 0;
                     c->i++;
-                    if (e != '|') break;
-                    start = s->strs.n;
-                    rb_put(c, &s->strs, 0);
+                    if (e != '|' || c->err || c->oom) break;
                     continue;
                 }
-                int32_t v = set_char(c);
-                rb_put(c, &s->strs, (uint32_t) v);
-                s->strs.p[start]++;
+                rb_put(c, &one, (uint32_t) set_char(c));
             }
-            if (c->icase) {
-                // compare strings canonicalized
-                for (uint32_t k = 0; k < s->strs.n;) {
-                    uint32_t len = s->strs.p[k];
-                    for (uint32_t e = 1; e <= len; e++) s->strs.p[k + e] = canon(s->strs.p[k + e], true);
-                    k += 1 + len;
-                }
-            }
+            rb_free(c, &one);
             return;
         }
         if (d == 'd' || d == 'D' || d == 's' || d == 'S' || d == 'w' || d == 'W' || d == 'p' || d == 'P') {
@@ -847,50 +958,117 @@ static void emit_char(rc* c, uint32_t x, bool back) {
     }
 }
 
-// A class: its strings (longest first) as alternatives, then the set.
+static void emit_jmp_done(rc* c, rbuf* jumps) {
+    rb_put(c, jumps, c->code.n);
+    emit(c, R_JMP);
+    emit(c, 0);
+}
+
+// A class. Its strings (2+ code points, or empty) go first, longest first
+// (22.2.2.9 CompileAtom), as a trie of their code points in matching order.
+// A node is `[split rest]; switch (or char); subtrees; rest:`, rest being
+// the end of a string there (at the root: the single code points, then the
+// empty string). That is longest first: the branches of a node start with
+// different code points, so only a string and its own extensions can both
+// match, and the extensions go first. R_SWITCH finds the branch by binary
+// search - \p{RGI_Emoji} has ~1000 at its root. The trie is walked with an
+// explicit stack: a \q{} string is as long as the pattern.
 static void emit_set(rc* c, cset* s, bool neg, bool back, tinfo* ti) {
     cs_norm(c, s);
     if (c->icase && !c->v) cs_close(c, s);
     if (c->oom) return;
-    uint32_t nstr = 0, maxlen = 0;
-    for (uint32_t k = 0; k < s->strs.n; k += 1 + s->strs.p[k]) {
-        nstr++;
-        if (s->strs.p[k] > maxlen) maxlen = s->strs.p[k];
-    }
-    ti->single = nstr == 0;
+    ti->single = s->strs.n == 0;
     ti->nullable = false;
-    rbuf jumps = {0};
-    if (nstr) {
-        // longest first; equal lengths in order
-        for (uint32_t len = maxlen + 1; len-- > 0;) {
-            for (uint32_t k = 0; k < s->strs.n; k += 1 + s->strs.p[k]) {
-                if (s->strs.p[k] != len) continue;
-                // duplicates are harmless
-                uint32_t split = c->code.n;
-                emit(c, R_SPLIT_ST);
-                emit(c, 0);
-                for (uint32_t e = 0; e < len; e++) {
-                    uint32_t ch = s->strs.p[k + 1 + (back ? len - 1 - e : e)];
-                    emit(c, R_CHAR | rflags(c, back) | (c->icase ? F_ICASE : 0));
-                    emit(c, ch);
-                }
-                if (len == 0) ti->nullable = true;
-                rb_put(c, &jumps, c->code.n);
-                emit(c, R_JMP);
-                emit(c, 0);
-                if (!c->oom) c->code.p[split + 1] = c->code.n - split;
-            }
-        }
-    }
-    if (nstr && s->r.n == 0) {
-        emit(c, R_FAIL);
-    } else {
+    if (!s->strs.n) {
         emit(c, R_CLASS | rflags(c, back) | (neg ? F_NEG : 0));
         emit(c, s->r.n / 2);
         for (uint32_t k = 0; k < s->r.n; k++) emit(c, s->r.p[k]);
+        return;
+    }
+    rbuf idx = {0}, stack = {0}, jumps = {0};
+    strs_index(c, s, back, &idx);
+    const uint32_t* p = s->strs.p;
+    uint32_t chf = R_CHAR | rflags(c, back) | (c->icase ? F_ICASE : 0);
+    // the empty string sorts first
+    bool empty = idx.n && p[idx.p[0]] == 0;
+    ti->nullable = empty;
+    // frames: lo (next string), hi, depth, accepts here, root, started,
+    // split + 1, switch + 1, its next pair
+    enum { FL, FH, FD, FA, FR, FST, FS, FW, FI, FN };
+    uint32_t root[FN] = {empty ? 1u : 0u, idx.n, 0, 0, 1, 0, 0, 0, 0};
+    for (uint32_t k = 0; k < FN; k++) rb_put(c, &stack, root[k]);
+    while (stack.n && !c->oom) {
+        uint32_t* f = stack.p + stack.n - FN;
+        uint32_t d = f[FD];
+        if (!f[FST]) {
+            f[FST] = 1;
+            uint32_t k = 0;
+            for (uint32_t j = f[FL]; j < f[FH]; j++)
+                if (j == f[FL] || str_at(p, idx.p[j], d, back) != str_at(p, idx.p[j - 1], d, back)) k++;
+            // what follows the branches: a string ending here, the root's rest
+            // (without branches it just runs: a second path to the same
+            // place would double the backtracking at every repetition)
+            if (k && (f[FA] || (f[FR] && (s->r.n || empty)))) {
+                f[FS] = c->code.n + 1;
+                emit(c, R_SPLIT_ST);
+                emit(c, 0);
+            }
+            if (k >= 2) {
+                f[FW] = c->code.n + 1;
+                emit(c, R_SWITCH | rflags(c, back) | (c->icase ? F_ICASE : 0));
+                emit(c, k);
+                for (uint32_t j = 0; j < 2 * k; j++) emit(c, 0);
+            }
+            if (c->oom) break;
+        }
+        if (f[FL] < f[FH]) {
+            uint32_t lo = f[FL], hi = f[FL];
+            uint32_t ch = str_at(p, idx.p[lo], d, back);
+            while (hi < f[FH] && str_at(p, idx.p[hi], d, back) == ch) hi++;
+            f[FL] = hi;
+            if (f[FW]) {
+                uint32_t sw = f[FW] - 1, j = f[FI]++;
+                c->code.p[sw + 2 + 2 * j] = ch;
+                c->code.p[sw + 3 + 2 * j] = c->code.n - sw;
+            } else {
+                emit(c, chf);
+                emit(c, ch);
+            }
+            // the child: strings lo..hi share d + 1 code points; one may end there.
+            // Its code never falls through, so the next branch can follow it.
+            bool ends = p[idx.p[lo]] == d + 1;
+            uint32_t child[FN] = {ends ? lo + 1 : lo, hi, d + 1, ends ? 1u : 0u, 0, 0, 0, 0, 0};
+            for (uint32_t k = 0; k < FN; k++) rb_put(c, &stack, child[k]);
+            continue;
+        }
+        if (f[FS]) c->code.p[f[FS] - 1 + 1] = c->code.n - (f[FS] - 1);
+        if (f[FR]) {
+            if (s->r.n) {
+                uint32_t split = c->code.n;
+                if (empty) {
+                    emit(c, R_SPLIT_ST);
+                    emit(c, 0);
+                }
+                emit(c, R_CLASS | rflags(c, back) | (neg ? F_NEG : 0));
+                emit(c, s->r.n / 2);
+                for (uint32_t k = 0; k < s->r.n; k++) emit(c, s->r.p[k]);
+                if (empty) {
+                    emit_jmp_done(c, &jumps);
+                    if (!c->oom) c->code.p[split + 1] = c->code.n - split;
+                }
+            } else if (!empty) {
+                emit(c, R_FAIL);
+            }
+            // the empty string falls through to the end
+        } else if (f[FA]) {
+            emit_jmp_done(c, &jumps);
+        }
+        stack.n -= FN;
     }
     for (uint32_t k = 0; k < jumps.n && !c->oom; k++) c->code.p[jumps.p[k] + 1] = c->code.n - jumps.p[k];
     rb_free(c, &jumps);
+    rb_free(c, &stack);
+    rb_free(c, &idx);
 }
 
 static void disjunction(rc* c, bool back, tinfo* ti);
@@ -1578,6 +1756,22 @@ static int run(rm* m, uint32_t start) {
         case R_JMP:
             pc += code[pc + 1];
             continue;
+        case R_SWITCH: {
+            uint32_t p = pos, x;
+            if (!rd(m, &p, w, &x)) goto fail;
+            if (w & F_ICASE) x = canon(x, (w & F_UNI) != 0);
+            const uint32_t* t = code + pc + 2;
+            uint32_t lo = 0, hi = code[pc + 1];
+            while (lo < hi) {
+                uint32_t mid = (lo + hi) / 2;
+                if (t[2 * mid] < x) lo = mid + 1;
+                else hi = mid;
+            }
+            if (lo >= code[pc + 1] || t[2 * lo] != x) goto fail;
+            pos = p;
+            pc += t[2 * lo + 1];
+            continue;
+        }
         case R_SAVE: {
             uint32_t k = code[pc + 1];
             if (!push(m, BT_CAP, k, (uint32_t) m->caps[k], 0)) return -1;

@@ -11,14 +11,17 @@
 # It also generates the data the RegExp engine and String's case conversion
 # run on: simple case mappings and foldings (as runs), the RegExp
 # Canonicalize of non-Unicode patterns, SpecialCasing's unconditional
-# mappings, and for every \p{} name its code point set (varint ranges).
+# mappings, and for every \p{} name its code point set (varint ranges) and,
+# for a property of strings, its strings.
 #
 # <ucd dir> holds DerivedCoreProperties.txt, PropertyValueAliases.txt,
 # DerivedGeneralCategory.txt, UnicodeData.txt, CaseFolding.txt,
 # SpecialCasing.txt, Scripts.txt, ScriptExtensions.txt, PropList.txt,
 # DerivedBinaryProperties.txt, DerivedNormalizationProps.txt (from
 # https://www.unicode.org/Public/<version>/ucd/, extracted/ ones at the top
-# level or under extracted/) and emoji-data.txt (ucd/emoji/).
+# level or under extracted/), emoji-data.txt (ucd/emoji/) and
+# emoji-sequences.txt, emoji-zwj-sequences.txt (Public/<version>/emoji/).
+# `make jsdata` fetches them all.
 import os, re, sys
 
 UNICODE_VERSION = '17.0.0'
@@ -319,8 +322,56 @@ def main():
         for n in ns:
             bin_alias[n] = ns[0]
 
+    # ---- properties of strings (emoji-sequences.txt, emoji-zwj-sequences.txt) ----
+    str_cps, str_seqs = {}, {}
+    for fname in ('emoji-sequences.txt', 'emoji-zwj-sequences.txt'):
+        for line in open(find(ucd, fname), encoding='utf-8'):
+            line = line.split('#')[0].strip()
+            if not line:
+                continue
+            f = [x.strip() for x in line.split(';')]
+            if f[1] not in STRINGS:
+                sys.exit('unknown property of strings ' + f[1])
+            if '..' in f[0]:
+                a, _, b = f[0].partition('..')
+                str_cps.setdefault(f[1], set()).update(range(int(a, 16), int(b, 16) + 1))
+                continue
+            cps = tuple(int(x, 16) for x in f[0].split())
+            if len(cps) == 1:
+                str_cps.setdefault(f[1], set()).add(cps[0])
+            else:
+                str_seqs.setdefault(f[1], set()).add(cps)
+    # RGI_Emoji (ED-27) is the union of the others
+    for n in STRINGS[:-1]:
+        if n not in str_cps and n not in str_seqs:
+            sys.exit('no data for ' + n)
+        str_cps.setdefault('RGI_Emoji', set()).update(str_cps.get(n, ()))
+        str_seqs.setdefault('RGI_Emoji', set()).update(str_seqs.get(n, ()))
+    STR_MAX = 16  # js_ustr_next's buffer
+    strblob = bytearray(b'\0')  # offset 0: no strings
+
+    def put_strings(seqs):
+        # varint count, then per string (sorted): the length of the prefix it shares with
+        # the previous one, the length of the rest, the rest's code points
+        seqs = sorted(seqs)
+        off = len(strblob)
+        strblob.extend(varint(len(seqs)))
+        prev = ()
+        for s in seqs:
+            if len(s) > STR_MAX:
+                sys.exit('string longer than %d code points' % STR_MAX)
+            k = 0
+            while k < len(s) and k < len(prev) and s[k] == prev[k]:
+                k += 1
+            strblob.extend(varint(k))
+            strblob.extend(varint(len(s) - k))
+            for c in s[k:]:
+                strblob.extend(varint(c))
+            prev = s
+        return off
+
     setblob = bytearray(b'\0')  # offset 0: the empty set
-    set_off, scx_off = [], []
+    set_off, scx_off, str_off = [], [], []
     cache = {}
 
     def put(rs):
@@ -332,8 +383,11 @@ def main():
 
     for k in keys:
         kind = names[k]
-        so, xo = 0, 0
-        if kind == 1:
+        so, xo, to = 0, 0, 0
+        if kind == 4:
+            so = put(ranges_from_set(str_cps.get(k, ())))
+            to = put_strings(str_seqs.get(k, ()))
+        elif kind == 1:
             long_name = bin_alias[k]
             if long_name not in binary:
                 sys.exit('no data for binary property ' + long_name)
@@ -346,6 +400,7 @@ def main():
             xo = put(scx_sets.get(ln, []))
         set_off.append(so)
         scx_off.append(xo)
+        str_off.append(to)
 
     blob = ''.join(k + '\0' for k in keys)
     offs, o = [], 0
@@ -372,12 +427,23 @@ def main():
         f.write('static const uint8_t js_uprop_kind_tab[%d] = {%s};\n' % (len(keys), ','.join(str(names[k]) for k in keys)))
         f.write('\n// Each name\'s code point set (Script values: Script, then Script_Extensions) as an\n')
         f.write('// offset into js_uset_blob: a varint count, then per range the gap from the previous\n')
-        f.write('// range\'s end + 1 and the length - 1. Offset 0 is the empty set (properties of strings).\n')
+        f.write('// range\'s end + 1 and the length - 1. Offset 0 is the empty set. For a property\n')
+        f.write('// of strings it is the set of its single code points.\n')
         f.write('static const uint32_t js_uprop_set[%d] = {%s};\n' % (len(keys), ','.join(map(str, set_off))))
         f.write('static const uint32_t js_uprop_scx[%d] = {%s};\n' % (len(keys), ','.join(map(str, scx_off))))
         f.write('static const uint8_t js_uset_blob[%d] = {\n' % len(setblob))
         for i in range(0, len(setblob), 24):
             f.write('    %s,\n' % ','.join(str(x) for x in setblob[i:i + 24]))
+        f.write('};\n')
+        f.write('\n// A property of strings\' strings of 2+ code points (emoji-sequences.txt,\n')
+        f.write('// emoji-zwj-sequences.txt; RGI_Emoji is the union) as an offset into js_ustr_blob:\n')
+        f.write('// a varint count, then per string, sorted: the length of the prefix it shares with\n')
+        f.write('// the previous string, the length of the rest and its code points, all varints.\n')
+        f.write('#define JS_USTR_MAX %d\n' % STR_MAX)
+        f.write('static const uint32_t js_uprop_str[%d] = {%s};\n' % (len(keys), ','.join(map(str, str_off))))
+        f.write('static const uint8_t js_ustr_blob[%d] = {\n' % len(strblob))
+        for i in range(0, len(strblob), 24):
+            f.write('    %s,\n' % ','.join(str(x) for x in strblob[i:i + 24]))
         f.write('};\n')
         f.write('\n// Case mappings as runs: start, count << 8 | stride, delta - the code points\n')
         f.write('// start + k * stride (k < count) map to themselves + delta.\n')

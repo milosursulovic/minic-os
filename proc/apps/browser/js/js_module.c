@@ -80,7 +80,7 @@ static int create(js_vm* vm, jsv url, jsv source, bool json, js_module** out) {
         uint32_t n = js_str_to_wtf8(source, u8, (uint32_t) cap);
         js_program prog = {0};
         if (!js_parse((const uint8_t*) u8, n, JS_PARSE_MODULE | JS_PARSE_WTF8, &prog)) {
-            jsv msg = js_str_from_utf8(vm, prog.err, (uint32_t) __builtin_strlen(prog.err));
+            jsv msg = lib_str(vm, prog.err);
             js_program_free(&prog);
             html_pages_free(u8, cap);
             return js_throw(vm, js_make_error(vm, JS_ERR_SYNTAX, msg));
