@@ -1,5 +1,6 @@
 // Number (constructor, statics, Number.prototype formatting), Math, and
-// the global parseInt / parseFloat.
+// the global parseInt / parseFloat, and Atomics.pause (Atomics has only it:
+// there are no shared memory agents to synchronize).
 
 #include "js_lib.h"
 
@@ -9,7 +10,7 @@ enum {
     M_ABS, M_ACOS, M_ACOSH, M_ASIN, M_ASINH, M_ATAN, M_ATANH, M_ATAN2, M_CBRT, M_CEIL, M_CLZ32, M_COS, M_COSH,
     M_EXP, M_EXPM1, M_FLOOR, M_FROUND, M_HYPOT, M_IMUL, M_LOG, M_LOG1P, M_LOG10, M_LOG2, M_MAX, M_MIN, M_POW,
     M_RANDOM, M_ROUND, M_SIGN, M_SIN, M_SINH, M_SQRT, M_TAN, M_TANH, M_TRUNC, M_F16ROUND, M_SUM_PRECISE,
-    B_BIGINT, B_AS_INT_N, B_AS_UINT_N, B_TO_STRING, B_TO_LOCALE_STRING, B_VALUE_OF,
+    B_BIGINT, B_AS_INT_N, B_AS_UINT_N, B_TO_STRING, B_TO_LOCALE_STRING, B_VALUE_OF, A_PAUSE,
 };
 
 // thisBigIntValue
@@ -387,6 +388,17 @@ int js_lib_number_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, con
     uint32_t id = f->id;
     char buf[256];
     switch (id) {
+    case A_PAUSE:
+        // N: undefined or an integral Number, a hint the spin-wait iteration count;
+        // one PAUSE whatever it says (a huge N must not hold the thread)
+        if (a0 != JSV_UNDEF) {
+            double n = jsv_is_num(a0) ? jsv_num(a0) : 0.5;
+            bool integral = n - n == 0 && (n >= 4503599627370496.0 || n <= -4503599627370496.0 || n == (double) (int64_t) n);
+            if (!integral) return lib_type_error(vm, "Atomics.pause argument must be an integral Number");
+        }
+        __builtin_ia32_pause();
+        *out = JSV_UNDEF;
+        return 0;
     case N_NUMBER: {
         double d = 0;
         if (argc) {
@@ -651,6 +663,12 @@ bool js_lib_number_init(js_vm* vm) {
     }
     FN(m, "f16round", M_F16ROUND, 1);
     FN(m, "sumPrecise", M_SUM_PRECISE, 1);
+
+    js_object* at = js_obj_new(vm, vm->proto[JS_PROTO_OBJECT], JS_CLASS_OBJECT, sizeof(js_object));
+    if (!at || !lib_val(vm, vm->global, "Atomics", mk_obj(at), JS_P_WRITABLE | JS_P_CONFIGURABLE)) return false;
+    jsv atag = lib_str(vm, "Atomics");
+    if (atag == JSV_UNDEF || !js_define_value(vm, at, vm->sym[JS_SYM_TO_STRING_TAG], atag, JS_P_CONFIGURABLE)) return false;
+    FN(at, "pause", A_PAUSE, 0);
 
     // BigInt
     js_object* bp = js_obj_new(vm, vm->proto[JS_PROTO_OBJECT], JS_CLASS_OBJECT, sizeof(js_object));
