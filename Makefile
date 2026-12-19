@@ -778,8 +778,13 @@ build/js_test/test262/test:
 	git -C build/js_test/test262 checkout -q FETCH_HEAD
 
 .PHONY: jstest-host
-jstest-host: build/tools/js_host_test build/tools/js_host_test_o2 | $(TEST262)/test
+build/js_test/ucd/NormalizationTest.txt:
+	@mkdir -p build/js_test/ucd
+	curl -sSfL -o $@ $(UCD_URL)/NormalizationTest.txt
+
+jstest-host: build/tools/js_host_test build/tools/js_host_test_o2 build/js_test/ucd/NormalizationTest.txt | $(TEST262)/test
 	build/tools/js_host_test selfcheck
+	python3 tools/js_test/norm_test.py build/tools/js_host_test build/js_test/ucd/NormalizationTest.txt build/js_test/norm
 	python3 tools/js_test/run_test262.py build/tools/js_host_test $(TEST262) --min 99.9
 	python3 tools/js_test/run_test262_rt.py build/tools/js_host_test $(TEST262) --min 97 --fails build/js_test/rt_fails.txt
 	JS_STACK_KB=8192 python3 tools/js_test/stress.py build/tools/js_host_test build/js_test/stress

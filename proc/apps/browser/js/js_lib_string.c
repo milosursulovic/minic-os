@@ -249,6 +249,42 @@ static int substitution(js_vm* vm, jsv matched, jsv str, uint32_t pos, jsv repl,
     return 0;
 }
 
+// s in a normalization form (js_normalize); s itself when nothing changed
+static int normalize(js_vm* vm, jsv s, bool compat, bool compose, jsv* out) {
+    js_string* str = sp(s);
+    bool plain = true;  // below U+00A0 nothing decomposes, combines or composes
+    for (uint32_t k = 0; k < str->len && plain; k++) plain = str->u[k] < 0xA0;
+    if (plain) {
+        *out = s;
+        return 0;
+    }
+    uint64_t m = js_norm_decomposed_len(str->u, str->len, compat);
+    if (m > (1u << 30)) return js_throw_error(vm, JS_ERR_RANGE, "Invalid string length");
+    uint32_t* buf = (uint32_t*) js_buf_alloc(vm, m * 8 + 8);
+    if (!buf) return lib_oom(vm);
+    str = sp(s);
+    uint32_t n = js_normalize(str->u, str->len, compat, compose, buf, buf + m), units = 0;
+    for (uint32_t k = 0; k < n; k++) units += buf[k] >= 0x10000 ? 2 : 1;
+    js_string* r = js_str_new(vm, units);
+    if (!r) {
+        js_buf_free(vm, buf);
+        return lib_oom(vm);
+    }
+    uint32_t o = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        uint32_t c = buf[k];
+        if (c >= 0x10000) {
+            r->u[o++] = (uint16_t) (0xD800 + ((c - 0x10000) >> 10));
+            r->u[o++] = (uint16_t) (0xDC00 + (c & 0x3FF));
+        } else {
+            r->u[o++] = (uint16_t) c;
+        }
+    }
+    js_buf_free(vm, buf);
+    *out = JSV_MK(JSV_TAG_STR, (uintptr_t) r);
+    return 0;
+}
+
 static int string_iter_result(js_vm* vm, jsv v, bool done, jsv* out) {
     jsv r = js_obj_plain(vm);
     if (r == JSV_UNDEF || !js_define_value(vm, OBJ(r), JS_A(vm, JS_ATOM_VALUE), v, JS_P_DEFAULT) ||
@@ -900,32 +936,37 @@ int js_lib_string_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, con
         return replace_string(vm, s, t, a1, id == S_REPLACE_ALL, out);
     }
     case S_LOCALE_COMPARE: {
+        // code unit order of the NFD forms: canonically equivalent strings are equal
         jsv t;
-        if (js_to_string(vm, a0, &t) < 0) return -1;
+        if (js_to_string(vm, a0, &t) < 0 || normalize(vm, s, false, false, &s) < 0 || normalize(vm, t, false, false, &t) < 0)
+            return -1;
         int c = js_str_cmp(s, t);
         *out = jsv_from_num(c < 0 ? -1 : c > 0 ? 1 : 0);
         return 0;
     }
     case S_NORMALIZE: {
+        int nf = 0;  // NFC, NFD, NFKC, NFKD
         if (a0 != JSV_UNDEF) {
-            jsv form;
-            if (js_to_string(vm, a0, &form) < 0) return -1;
+            jsv name;
+            if (js_to_string(vm, a0, &name) < 0) return -1;
             static const char forms[] = "NFC\0NFD\0NFKC\0NFKD";
             bool ok = false;
+            int form_i = 0;
             const char* fp = forms;
             for (int i = 0; i < 4 && !ok; i++) {
                 uint32_t n = 0;
                 while (fp[n]) n++;
-                if (sp(form)->len == n) {
+                if (sp(name)->len == n) {
                     ok = true;
-                    for (uint32_t j = 0; j < n; j++) ok = ok && sp(form)->u[j] == (uint8_t) fp[j];
+                    for (uint32_t j = 0; j < n; j++) ok = ok && sp(name)->u[j] == (uint8_t) fp[j];
+                    if (ok) form_i = i;
                 }
                 fp += n + 1;
             }
             if (!ok) return js_throw_error(vm, JS_ERR_RANGE, "The normalization form should be one of NFC, NFD, NFKC, NFKD");
+            nf = form_i;
         }
-        *out = s;
-        return 0;
+        return normalize(vm, s, nf >= 2, !(nf & 1), out);
     }
     case S_TO_STRING: case S_VALUE_OF: return this_string_value(vm, this_val, out);
     case S_ITERATOR: {

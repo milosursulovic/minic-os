@@ -154,3 +154,138 @@ uint32_t js_uc_special(bool upper, uint32_t c, uint32_t out[3]) {
     for (uint32_t k = 0; k < e[1]; k++) out[k] = e[2 + k];
     return e[1];
 }
+
+// ---- normalization (UAX #15) ----
+
+enum { SBASE = 0xAC00, LBASE = 0x1100, VBASE = 0x1161, TBASE = 0x11A7, LCOUNT = 19, VCOUNT = 21, TCOUNT = 28,
+       NCOUNT = VCOUNT * TCOUNT, SCOUNT = LCOUNT * NCOUNT };
+
+static uint32_t norm_ccc(uint32_t c) {
+    if (c < 0x300) return 0;
+    uint32_t lo = 0, hi = sizeof js_norm_ccc / 4;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2, k = js_norm_ccc[mid] >> 8;
+        if (k == c) return js_norm_ccc[mid] & 0xFF;
+        if (k < c) lo = mid + 1;
+        else hi = mid;
+    }
+    return 0;
+}
+
+// c's full decomposition entry of kind (0 canonical, 1 compatibility); -1: none
+static int32_t norm_dentry(uint32_t c, uint32_t kind) {
+    uint32_t key = c << 1 | kind, lo = 0, hi = sizeof js_norm_dkey / 4;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (js_norm_dkey[mid] == key) return (int32_t) mid;
+        if (js_norm_dkey[mid] < key) lo = mid + 1;
+        else hi = mid;
+    }
+    return -1;
+}
+
+// c's full canonical (or compatibility) decomposition into out (JS_NORM_MAX
+// code points at most); the count
+static uint32_t norm_decompose(uint32_t c, bool compat, uint32_t* out) {
+    if (c < 0xA0) {
+        out[0] = c;
+        return 1;
+    }
+    if (c >= SBASE && c < SBASE + SCOUNT) {
+        uint32_t s = c - SBASE, t = s % TCOUNT;
+        out[0] = LBASE + s / NCOUNT;
+        out[1] = VBASE + s % NCOUNT / TCOUNT;
+        if (!t) return 2;
+        out[2] = TBASE + t;
+        return 3;
+    }
+    int32_t e = compat ? norm_dentry(c, 1) : -1;
+    if (e < 0) e = norm_dentry(c, 0);
+    if (e < 0) {
+        out[0] = c;
+        return 1;
+    }
+    uint32_t v = js_norm_dval[e], n = v & 31;
+    for (uint32_t i = 0; i < n; i++) out[i] = js_norm_dpool[(v >> 5) + i];
+    return n;
+}
+
+// the primary composite of (a, b), or 0
+static uint32_t norm_compose(uint32_t a, uint32_t b) {
+    if (a >= LBASE && a < LBASE + LCOUNT && b >= VBASE && b < VBASE + VCOUNT)
+        return SBASE + ((a - LBASE) * VCOUNT + (b - VBASE)) * TCOUNT;
+    if (a >= SBASE && a < SBASE + SCOUNT && (a - SBASE) % TCOUNT == 0 && b > TBASE && b < TBASE + TCOUNT) return a + (b - TBASE);
+    uint64_t key = (uint64_t) a << 21 | b;
+    uint32_t lo = 0, hi = sizeof js_norm_comp_key / 8;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (js_norm_comp_key[mid] == key) return js_norm_comp_val[mid];
+        if (js_norm_comp_key[mid] < key) lo = mid + 1;
+        else hi = mid;
+    }
+    return 0;
+}
+
+static uint32_t next_cp(const uint16_t* s, uint32_t n, uint32_t* i) {
+    uint32_t c = s[(*i)++];
+    if (c >= 0xD800 && c < 0xDC00 && *i < n && s[*i] >= 0xDC00 && s[*i] < 0xE000) c = 0x10000 + ((c - 0xD800) << 10) + (s[(*i)++] - 0xDC00);
+    return c;
+}
+
+uint64_t js_norm_decomposed_len(const uint16_t* s, uint32_t n, bool compat) {
+    uint64_t total = 0;
+    uint32_t tmp[JS_NORM_MAX];
+    for (uint32_t i = 0; i < n;) total += norm_decompose(next_cp(s, n, &i), compat, tmp);
+    return total;
+}
+
+// Normalizes s[0 .. n) into buf (js_norm_decomposed_len code points; tmp as
+// many): decomposition, the canonical ordering (stable by combining class -
+// a counting sort for long runs, never quadratic), then with compose the
+// canonical composition. Lone surrogates pass through. Returns the count.
+uint32_t js_normalize(const uint16_t* s, uint32_t n, bool compat, bool compose, uint32_t* buf, uint32_t* tmp) {
+    uint32_t m = 0;
+    for (uint32_t i = 0; i < n;) m += norm_decompose(next_cp(s, n, &i), compat, buf + m);
+    for (uint32_t i = 0; i < m;) {
+        if (!norm_ccc(buf[i])) {
+            i++;
+            continue;
+        }
+        uint32_t j = i;
+        while (j < m && norm_ccc(buf[j])) j++;
+        if (j - i <= 16) {
+            for (uint32_t k = i + 1; k < j; k++) {
+                uint32_t x = buf[k], cx = norm_ccc(x), l = k;
+                for (; l > i && norm_ccc(buf[l - 1]) > cx; l--) buf[l] = buf[l - 1];
+                buf[l] = x;
+            }
+        } else {
+            uint32_t count[257] = {0};
+            for (uint32_t k = i; k < j; k++) count[norm_ccc(buf[k]) + 1]++;
+            for (uint32_t c = 1; c < 257; c++) count[c] += count[c - 1];
+            for (uint32_t k = i; k < j; k++) tmp[i + count[norm_ccc(buf[k])]++] = buf[k];
+            for (uint32_t k = i; k < j; k++) buf[k] = tmp[k];
+        }
+        i = j;
+    }
+    if (!compose) return m;
+    uint32_t out = 0, last_cc = 0;
+    int64_t starter = -1;
+    for (uint32_t i = 0; i < m; i++) {
+        uint32_t c = buf[i], cc = norm_ccc(c);
+        if (starter >= 0) {
+            bool adjacent = (int64_t) out - 1 == starter;
+            if (adjacent || (last_cc != 0 && last_cc < cc)) {
+                uint32_t p = norm_compose(buf[starter], c);
+                if (p) {
+                    buf[starter] = p;
+                    continue;
+                }
+            }
+        }
+        if (cc == 0) starter = out;
+        buf[out++] = c;
+        last_cc = cc;
+    }
+    return out;
+}

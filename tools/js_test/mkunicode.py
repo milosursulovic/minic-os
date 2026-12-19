@@ -11,8 +11,9 @@
 # It also generates the data the RegExp engine and String's case conversion
 # run on: simple case mappings and foldings (as runs), the RegExp
 # Canonicalize of non-Unicode patterns, SpecialCasing's unconditional
-# mappings, and for every \p{} name its code point set (varint ranges) and,
-# for a property of strings, its strings.
+# mappings, for every \p{} name its code point set (varint ranges) and, for a
+# property of strings, its strings, and String.prototype.normalize's tables
+# (combining classes, full decompositions, primary composites).
 #
 # <ucd dir> holds DerivedCoreProperties.txt, PropertyValueAliases.txt,
 # DerivedGeneralCategory.txt, UnicodeData.txt, CaseFolding.txt,
@@ -233,6 +234,39 @@ def main():
             continue
         if cu != c:
             canon.append((c, cu))
+
+    # ---- normalization (UAX #15) ----
+    ccc, dmap = {}, {}
+    for line in open(find(ucd, 'UnicodeData.txt'), encoding='utf-8'):
+        f = line.rstrip('\n').split(';')
+        c = int(f[0], 16)
+        if int(f[3]):
+            ccc[c] = int(f[3])
+        if f[5]:
+            d = f[5].split()
+            compat = d[0].startswith('<')
+            dmap[c] = (compat, [int(x, 16) for x in d[1:] if not x.startswith('<')] if compat else [int(x, 16) for x in d])
+
+    def full(c, compat):
+        if c in dmap and (compat or not dmap[c][0]):
+            return [y for x in dmap[c][1] for y in full(x, compat)]
+        return [c]
+
+    fce = set()
+    for a_, b_ in ranges_of(find(ucd, 'DerivedNormalizationProps.txt'), 'Full_Composition_Exclusion'):
+        fce.update(range(a_, b_ + 1))
+    dkeys, dpool, dvals = [], [], []
+    for c in sorted(dmap):
+        cf, kf = full(c, False), full(c, True)
+        for kind, v in ((0, cf), (1, kf)):
+            if v == [c] or (kind == 1 and v == cf):
+                continue  # NFKD falls back to the canonical entry
+            assert len(v) < 32
+            dkeys.append(c << 1 | kind)
+            dvals.append(len(dpool) << 5 | len(v))
+            dpool.extend(v)
+    comp = sorted((v[1][0] << 21 | v[1][1], c) for c, v in dmap.items() if not v[0] and len(v[1]) == 2 and c not in fce)
+    norm_max = max(v & 31 for v in dvals)
 
     def special_blob(d):
         out = []
@@ -457,6 +491,19 @@ def main():
         for nm, d in (('js_special_upper', sp_upper), ('js_special_lower', sp_lower)):
             b = special_blob(d)
             f.write('static const uint32_t %s[%d] = {%s};\n' % (nm, len(b), ','.join('0x%X' % x for x in b)))
+        f.write('\n// Normalization: nonzero canonical combining classes (code point << 8 | ccc),\n')
+        f.write('// full decompositions (key code point << 1 | 1 for compatibility ones that differ\n')
+        f.write('// from the canonical one, value offset into js_norm_dpool << 5 | length) and the\n')
+        f.write('// primary composites (first << 21 | second -> composite). Hangul is algorithmic.\n')
+        f.write('#define JS_NORM_MAX %d\n' % norm_max)
+        for nm, typ, arr in (('js_norm_ccc', 'uint32_t', sorted(c << 8 | v for c, v in ccc.items())),
+                             ('js_norm_dkey', 'uint32_t', dkeys), ('js_norm_dval', 'uint32_t', dvals),
+                             ('js_norm_dpool', 'uint32_t', dpool), ('js_norm_comp_key', 'uint64_t', [k for k, _ in comp]),
+                             ('js_norm_comp_val', 'uint32_t', [v for _, v in comp])):
+            f.write('static const %s %s[%d] = {\n' % (typ, nm, len(arr)))
+            for i in range(0, len(arr), 12):
+                f.write('    %s,\n' % ','.join('0x%X' % x for x in arr[i:i + 12]))
+            f.write('};\n')
 
 
 main()

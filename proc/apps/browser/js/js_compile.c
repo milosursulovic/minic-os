@@ -1870,6 +1870,11 @@ static void cg_update(comp* c, js_node* n, bool keep) {
 // An assignment target's reference is evaluated before its value:
 // pushes the member's object (and key). Returns how many values.
 static uint32_t bind_prep(comp* c, js_node* t, int mode) {
+    if (t->type == JN_IDENT && mode != BM_LET && dyn_name(c, t->v.atom)) {
+        // a name inside with / under direct eval: resolved before the value is read
+        op_u32(c, OP_REF_NAME, name_const(c, t->v.atom));
+        return 4;
+    }
     if (mode != BM_ASSIGN || t->type != JN_MEMBER) return 0;
     if (t->a->type == JN_SUPER) {
         cg_super_ref(c, t, false);
@@ -1890,7 +1895,14 @@ static uint32_t bind_prep(comp* c, js_node* t, int mode) {
 // [reference] v ->
 static void bind_store(comp* c, js_node* t, int mode, uint32_t refs) {
     switch (t->type) {
-    case JN_IDENT: emit_set(c, t->v.atom, mode == BM_LET, false); return;
+    case JN_IDENT:
+        if (refs == 4) {
+            op_u32(c, OP_PUT_REF, name_const(c, t->v.atom));
+            op(c, OP_POP);
+            return;
+        }
+        emit_set(c, t->v.atom, mode == BM_LET, false);
+        return;
     case JN_MEMBER:
         if (refs == 3) op(c, OP_SET_SUPER_REF);
         else if (special_member(t)) op(c, special_set(t));

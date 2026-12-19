@@ -242,6 +242,12 @@ typedef struct {
 void js_ustr_open(int index, js_ustr_iter* it);
 bool js_ustr_next(js_ustr_iter* it);
 
+// Normalization (String.prototype.normalize): the length of s's full
+// decomposition in code points, then the normalization into buf (that many
+// code points, tmp as many); returns the count.
+uint64_t js_norm_decomposed_len(const uint16_t* s, uint32_t n, bool compat);
+uint32_t js_normalize(const uint16_t* s, uint32_t n, bool compat, bool compose, uint32_t* buf, uint32_t* tmp);
+
 // Case data: simple mappings, simple case folding (C + S) and the RegExp
 // Canonicalize of patterns without u / v (code units).
 enum { JS_UC_UPPER, JS_UC_LOWER, JS_UC_FOLD, JS_UC_RE_CANON };
