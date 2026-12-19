@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html><head><title>select</title></head>
+<body><pre id="log">qs 1 2 null
+qsa 1,2,three | 1,2,three,s | 1,three
+scoped 1,2,three | 1,2,three | 1,2,three
+attr 1
+has three not 1,three
+byId a null LI
+byTag 3 3 17 1
+byClass 4 1 0 0
+matches true true false true
+closest list three item null
+invalid "" SyntaxError true
+invalid "[" SyntaxError true
+invalid "a:nope" SyntaxError true
+valid "::before"
+invalid "a,,b" SyntaxError true
+invalid "#1" SyntaxError true
+invalid "li!" SyntaxError true
+pseudo-element 0
+after insert 0 1 three
+has getElementById
+detached 2 2
+quirks CSS1Compat
+</pre>
+<ul id="list" class="menu main"><li class="item">0</li><li class="item">1</li><li class="item sel">2</li><li class="item" id="three">3<span class="item">s</span></li></ul>
+<div id="dup">a</div><div id="dup">b</div>
+<form><input name="q" type="text"><input type="checkbox" checked=""></form>
+<template><li class="item">hidden</li></template>
+<script>
+function log(s) { document.getElementById('log').appendChild(document.createTextNode(s + '\n')); }
+function ids(list) { return Array.prototype.map.call(list, function (e) { return e.id || e.textContent; }).join(','); }
+log('qs ' + document.querySelector('.item').textContent + ' ' + document.querySelector('li.sel').textContent + ' ' + document.querySelector('nope'));
+log('qsa ' + ids(document.querySelectorAll('li')) + ' | ' + ids(document.querySelectorAll('.item')) + ' | ' + ids(document.querySelectorAll('ul > .item:nth-child(odd)')));
+var list = document.getElementById('list');
+log('scoped ' + ids(list.querySelectorAll(':scope > li')) + ' | ' + ids(list.querySelectorAll('ul li')) + ' | ' + ids(list.querySelectorAll('body li')));
+log('attr ' + ids(document.querySelectorAll('input[type=checkbox]:checked')) + document.querySelectorAll('[name="q"]').length);
+log('has ' + ids(document.querySelectorAll('li:has(span)')) + ' not ' + ids(document.querySelectorAll('li:not(.sel)')));
+log('byId ' + document.getElementById('dup').textContent + ' ' + document.getElementById('none') + ' ' + document.getElementById('three').nodeName);
+log('byTag ' + document.getElementsByTagName('li').length + ' ' + document.getElementsByTagName('LI').length + ' ' + document.getElementsByTagName('*').length + ' ' + list.getElementsByTagName('span').length);
+log('byClass ' + document.getElementsByClassName('item').length + ' ' + document.getElementsByClassName('item sel').length + ' ' + document.getElementsByClassName('  ').length + ' ' + document.getElementsByClassName('MENU').length);
+var s = list.querySelector('span');
+log('matches ' + s.matches('li > span') + ' ' + s.matches('.menu span') + ' ' + s.matches('div span') + ' ' + s.webkitMatchesSelector('*'));
+log('closest ' + s.closest('ul').id + ' ' + s.closest('li').id + ' ' + s.closest('span').className + ' ' + s.closest('table'));
+['', '[', 'a:nope', '::before', 'a,,b', '#1', 'li!'].forEach(function (sel) {
+  try { document.querySelector(sel); log('valid ' + JSON.stringify(sel)); } catch (e) { log('invalid ' + JSON.stringify(sel) + ' ' + e.name + ' ' + (e instanceof DOMException)); }
+});
+log('pseudo-element ' + document.querySelectorAll('li::before').length);
+var li = document.createElement('li');
+li.className = 'item';
+list.insertBefore(li, list.firstChild);
+li.textContent = '0';
+log('after insert ' + ids(document.querySelectorAll('li:first-child')) + ' ' + ids(document.querySelectorAll('li:nth-child(2)')) + ' ' + ids(document.querySelectorAll('li:last-of-type')));
+var frag = document.querySelector('template').content;
+log('template content ' + ids(frag.querySelectorAll('li')) + ' ' + frag.getElementById ? 'has getElementById' : '');
+var d = document.createElement('div');
+d.innerHTML = '<p class=x>1</p><p class=x>2</p>';
+log('detached ' + ids(d.querySelectorAll('p:nth-child(2)')) + ' ' + d.querySelectorAll('.x').length);
+log('quirks ' + document.compatMode);
+</script>
+
+</body></html>

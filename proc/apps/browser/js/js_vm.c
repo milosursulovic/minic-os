@@ -3555,7 +3555,7 @@ bool js_vm_init(js_vm* vm) {
     vm->stack = (jsv*) html_pages_alloc((uint64_t) JS_STACK_SLOTS * sizeof(jsv));
     vm->frames = (js_frame*) html_pages_alloc((uint64_t) JS_MAX_FRAMES * sizeof(js_frame));
     if (!vm->stack || !vm->frames) return false;
-    vm->exc = vm->eval_fn = vm->throw_type_error = JSV_UNDEF;
+    vm->exc = vm->eval_fn = vm->throw_type_error = vm->host_roots = JSV_UNDEF;
     vm->no_gc++;
     const char* p = g_atom_names;
     for (uint32_t i = 0; i < JS_ATOM_COUNT; i++) {

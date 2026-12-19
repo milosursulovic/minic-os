@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html><head><title>markup</title></head>
+<body><pre id="log">inner &lt;p&gt;a&lt;b&gt;b&lt;/b&gt;&lt;/p&gt;&lt;script&gt;var inner = 1 &lt; 2 &amp;&amp; "&lt;/p&gt;";&lt;/script&gt;&lt;style&gt;p &gt; b { color: red }&lt;/style&gt;&lt;textarea&gt;x &amp;amp; y&lt;/textarea&gt;&amp;nbsp;&amp;lt;&amp;amp;&amp;gt;"
+outer &lt;p&gt;a&lt;b&gt;b&lt;/b&gt;&lt;/p&gt;
+parsed &lt;table&gt;&lt;tbody&gt;&lt;tr&gt;&lt;td&gt;cell&lt;/td&gt;&lt;/tr&gt;&lt;/tbody&gt;&lt;/table&gt;&lt;p&gt;x&lt;/p&gt;&lt;p&gt;y&lt;svg&gt;&lt;foreignObject&gt;&lt;b&gt;f&lt;/b&gt;&lt;/foreignObject&gt;&lt;path d="M0"&gt;&lt;/path&gt;&lt;/svg&gt;&lt;br&gt;&lt;img src="x"&gt;&lt;/p&gt;
+table &lt;tbody&gt;&lt;tr&gt;&lt;td&gt;1&lt;/td&gt;&lt;td&gt;2&lt;/td&gt;&lt;/tr&gt;&lt;/tbody&gt;
+tr &lt;tr&gt;&lt;td&gt;3&lt;/td&gt;&lt;td&gt;4&lt;/td&gt;&lt;/tr&gt;
+scripts in innerHTML ran: 0
+raw &lt;template&gt;&lt;p&gt;t&lt;/p&gt;&lt;template&gt;&lt;i&gt;n&lt;/i&gt;&lt;/template&gt;&lt;/template&gt;&lt;noscript&gt;&lt;b&gt;ns&lt;/b&gt;&lt;/noscript&gt;&lt;xmp&gt;&lt;b&gt;&lt;/xmp&gt;&lt;plaintext&gt;p&lt;/plaintext&gt;
+template &lt;u&gt;replaced&lt;/u&gt; 0 1
+outerHTML set &lt;em&gt;e1&lt;/em&gt;&lt;em&gt;e2&lt;/em&gt;
+adjacent &lt;div&gt;&lt;wbr&gt;&lt;i&gt;ab&lt;/i&gt;&lt;em&gt;e1&lt;/em&gt;&lt;em&gt;e2&lt;/em&gt;&lt;i&gt;be&lt;/i&gt;&amp;lt;text&amp;gt;&lt;/div&gt;
+bad position SyntaxError
+outer of root NoModificationAllowedError
+chars a&lt;!--x--&gt;b&lt;!---- y ----&gt;&amp;nbsp;&amp;lt;&amp;amp;&amp;gt;"
+style &lt;style&gt;a &lt; b &amp; c &gt; d&lt;/style&gt;
+textarea &lt;textarea&gt;a &amp;lt; b &amp;amp; c&lt;/textarea&gt;
+void &lt;br&gt;&lt;input&gt;&lt;source&gt;
+void with child &lt;br&gt;
+null ""
+in body after
+</pre>
+<div id="d">after</div>
+<script>
+function log(s) { document.getElementById('log').appendChild(document.createTextNode(s + '\n')); }
+var d = document.getElementById('d');
+log('inner ' + d.innerHTML);
+log('outer ' + d.firstChild.outerHTML);
+d.innerHTML = '<table><tr><td>cell</table><p>x<p>y<svg><foreignObject><b>f</b></foreignObject><path d="M0"/></svg><br><img src=x>';
+log('parsed ' + d.innerHTML);
+d.firstChild.innerHTML = '<tr><td>1<td>2';
+log('table ' + d.firstChild.innerHTML);
+var tr = d.querySelector('tr');
+tr.innerHTML = '<td>3</td><td>4';
+log('tr ' + tr.outerHTML);
+var ran = 0;
+d.innerHTML = '<script>ran = 1<\/script><img onerror="ran = 2">';
+log('scripts in innerHTML ran: ' + ran);
+d.innerHTML = '<template><p>t</p><template><i>n</i></template></template><noscript><b>ns</b></noscript><xmp><b></xmp><plaintext>p';
+log('raw ' + d.innerHTML);
+var t = d.firstChild;
+t.innerHTML = '<u>replaced</u>';
+log('template ' + t.innerHTML + ' ' + t.childNodes.length + ' ' + t.content.childNodes.length);
+var o = document.createElement('div');
+o.innerHTML = '<span>s</span>';
+document.body.appendChild(o);
+o.firstChild.outerHTML = '<em>e1</em><em>e2</em>';
+log('outerHTML set ' + o.innerHTML);
+o.insertAdjacentHTML('beforebegin', '<hr id=bb>');
+o.insertAdjacentHTML('afterbegin', '<i>ab</i>');
+o.insertAdjacentHTML('beforeend', '<i>be</i>');
+o.insertAdjacentHTML('afterend', '<hr id=ae>');
+o.insertAdjacentText('beforeend', '<text>');
+o.insertAdjacentElement('afterbegin', document.createElement('wbr'));
+log('adjacent ' + o.outerHTML);
+try { o.insertAdjacentHTML('middle', 'x'); } catch (e) { log('bad position ' + e.name); }
+try { document.documentElement.outerHTML = 'x'; } catch (e) { log('outer of root ' + e.name); }
+var c = document.createElement('div');
+c.innerHTML = 'a<!--x-->b';
+c.appendChild(document.createComment('-- y --'));
+c.appendChild(document.createTextNode('\u00a0<&>"'));
+log('chars ' + c.innerHTML);
+var st = document.createElement('style');
+st.textContent = 'a < b & c > d';
+log('style ' + st.outerHTML);
+var ta = document.createElement('textarea');
+ta.textContent = 'a < b & c';
+log('textarea ' + ta.outerHTML);
+log('void ' + document.createElement('br').outerHTML + document.createElement('input').outerHTML + document.createElement('source').outerHTML);
+var bad = document.createElement('br');
+bad.appendChild(document.createTextNode('kid'));
+log('void with child ' + bad.outerHTML);
+d.innerHTML = null;
+log('null ' + JSON.stringify(d.innerHTML));
+d.innerHTML = '<frameset></frameset>after';
+log('in body ' + d.innerHTML);
+</script><hr id="bb"><div><wbr><i>ab</i><em>e1</em><em>e2</em><i>be</i>&lt;text&gt;</div><hr id="ae">
+
+</body></html>

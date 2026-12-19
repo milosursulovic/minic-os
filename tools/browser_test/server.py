@@ -31,6 +31,9 @@ PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages")
 CSS_PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "css_test", "pages")
 LAYOUT_PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "layout_test", "pages")
 PAINT_PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "layout_test", "paint")
+DOM_PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "dom_test", "pages")
+DOM_TYPES = {".html": b"text/html; charset=utf-8", ".js": b"text/javascript", ".mjs": b"text/javascript",
+             ".json": b"application/json"}
 
 
 def generated_page():
@@ -150,6 +153,14 @@ def respond(path, host, https, conn):
         if "/" not in name and name.endswith(".html") and os.path.isfile(os.path.join(PAINT_PAGES, name)):
             with open(os.path.join(PAINT_PAGES, name), "rb") as f:
                 return fixed(b"200 OK", f.read(), b"text/html; charset=utf-8")
+    if path.startswith("/dompages/"):
+        # tools/dom_test/pages: the pages whose scripts run, their scripts and modules
+        parts = path[len("/dompages/"):].split("/")
+        name = os.path.join(DOM_PAGES, *parts)
+        ext = os.path.splitext(name)[1]
+        if all(x not in ("", ".", "..") for x in parts) and ext in DOM_TYPES and os.path.isfile(name):
+            with open(name, "rb") as f:
+                return fixed(b"200 OK", f.read(), DOM_TYPES[ext])
     if path == "/to-http" and https:
         name = host.split(b":")[0]
         return fixed(b"302 Found", b"", extra=[(b"Location", b"http://" + name + b":8100/plain")])

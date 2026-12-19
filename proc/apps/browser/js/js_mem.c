@@ -178,6 +178,10 @@ static uint64_t cell_size(js_vm* vm, void* p);
 
 void* js_cell_alloc(js_vm* vm, uint32_t type, uint64_t size) {
     if (size < sizeof(js_cell) + 8) size = sizeof(js_cell) + 8;
+    // an allocation (and its share of collecting) costs about as much as a few
+    // instructions: counted against the step limit, so code that allocates in
+    // natives (promise jobs, say) is bounded like code that doesn't
+    vm->steps += 2 + (size >> 7);
     if (vm->allocated > vm->gc_threshold && !vm->gc_running) js_gc(vm);
     js_cell* c = (js_cell*) alloc_raw(vm, size);
     if (!c) {
@@ -369,6 +373,7 @@ static void trace(js_vm* vm, js_cell* c) {
             mark_vs(vm, ((js_native*) o)->slots, 4);
             push_mark(vm, (js_cell*) ((js_native*) o)->realm);
             break;
+        case JS_CLASS_HOST: mark_v(vm, ((js_host*) o)->extra); break;
         case JS_CLASS_REALM: {
             js_realm* r = (js_realm*) o;
             push_mark(vm, (js_cell*) r->global);
@@ -584,6 +589,7 @@ void js_gc(js_vm* vm) {
     mark_v(vm, vm->jobs);
     mark_v(vm, vm->modules);
     mark_v(vm, vm->script_url);
+    mark_v(vm, vm->host_roots);
     scan_c_stack(vm);
     drain(vm);
     while (vm->mark_overflow) {

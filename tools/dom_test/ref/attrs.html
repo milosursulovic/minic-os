@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html><head><title>attrs</title></head>
+<body><pre id="log">get a b|1|2|null|d|a b
+names id,class,data-x,data-y
+set id,class,data-x,data-y,title T "q" &amp; &lt;x&gt; c e
+has true false true false
+toggle true false true true false
+many 25 39 null
+svg svg a 0 0 10 10|null #x en xlink:href,xml:lang
+ns http://www.w3.org/1999/xhtml http://www.w3.org/2000/svg svg div DIV
+svg2 linearGradient http://www.w3.org/2000/svg DIV foo
+value &lt;div a="&amp;nbsp;&amp;amp;&amp;lt;&amp;gt;&amp;quot;'"&gt;&lt;/div&gt;
+</pre>
+<div id="d2" class="c e" data-y="2" title="T &quot;q&quot; &amp; &lt;x&gt;" hidden="" a1="1" a3="3" a5="5" a7="7" a9="9" a11="11" a13="13" a15="15" a17="17" a19="19" a21="21" a23="23" a25="25" a27="27" a29="29" a31="31" a33="33" a35="35" a37="37" a39="39"></div>
+<svg id="s" viewBox="0 0 10 10" VIEWBOX="1"><a xlink:href="#x" xml:lang="en" Fill="red"><circle r="1"></circle></a><linearGradient></linearGradient></svg>
+<script>
+function log(s) { document.getElementById('log').appendChild(document.createTextNode(s + '\n')); }
+var d = document.getElementById('d');
+log('get ' + d.getAttribute('class') + '|' + d.getAttribute('DATA-X') + '|' + d.getAttribute('data-y') + '|' + d.getAttribute('nope') + '|' + d.id + '|' + d.className);
+log('names ' + d.getAttributeNames().join(','));
+d.setAttribute('Title', 'T "q" & <x>');
+d.setAttribute('class', 'c');
+d.id = 'd2';
+d.className += ' e';
+log('set ' + d.getAttributeNames().join(',') + ' ' + d.getAttribute('title') + ' ' + d.className);
+log('has ' + d.hasAttribute('TITLE') + ' ' + d.hasAttribute('zz') + ' ' + d.hasAttributes() + ' ' + document.createElement('p').hasAttributes());
+d.removeAttribute('data-x');
+d.removeAttribute('missing');
+log('toggle ' + d.toggleAttribute('hidden') + ' ' + d.toggleAttribute('hidden') + ' ' + d.toggleAttribute('hidden', true) + ' ' + d.toggleAttribute('hidden', true) + ' ' + d.toggleAttribute('open', false));
+for (var i = 0; i < 40; i++) d.setAttribute('a' + i, i);
+for (var i = 0; i < 40; i += 2) d.removeAttribute('a' + i);
+log('many ' + d.getAttributeNames().length + ' ' + d.getAttribute('a39') + ' ' + d.getAttribute('a38'));
+var s = document.getElementById('s'), a = s.firstChild;
+log('svg ' + s.tagName + ' ' + a.tagName + ' ' + s.getAttribute('viewBox') + '|' + s.getAttribute('viewbox') + ' ' + a.getAttribute('xlink:href') + ' ' + a.getAttribute('xml:lang') + ' ' + a.getAttributeNames().join(','));
+log('ns ' + d.namespaceURI + ' ' + s.namespaceURI + ' ' + s.localName + ' ' + d.localName + ' ' + d.tagName);
+a.setAttribute('Fill', 'red');
+s.setAttribute('VIEWBOX', '1');
+var e = document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient');
+s.appendChild(e);
+log('svg2 ' + e.tagName + ' ' + e.namespaceURI + ' ' + document.createElement('DIV').tagName + ' ' + document.createElement('Foo').localName);
+var x = document.createElement('div');
+x.setAttribute('a', '\u00a0&<>"\'');
+document.body.appendChild(x);
+log('value ' + x.outerHTML);
+</script><div a="&nbsp;&amp;&lt;&gt;&quot;'"></div>
+
+</body></html>

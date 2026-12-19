@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html><head><title>tree</title></head>
+<body><pre id="log">types 9:#document 10:html 1:DIV 3:#text 8:#comment
+nav P SPAN P #text(text) BODY BODY null #document
+children 5 3 3 P SPAN SPAN
+moved P P #comment #text(text) SPAN P
+replaced P null HR
+removed #text(text)
+errors HierarchyRequestError HierarchyRequestError NotFoundError NotFoundError HierarchyRequestError HierarchyRequestError HierarchyRequestError TypeError InvalidCharacterError InvalidCharacterError InvalidCharacterError InvalidCharacterError
+fragment 5 I U
+fragment after 0 10
+child nodes P #comment SPAN HR #comment I #text(t1) #text(b1) EM STRONG #text(rw) #text(a1) #text(t2)
+contains true false true false
+position 10 20 4 2 0
+normalize #text(ab) BR #text(c)
+clone 0 13 box true false true true
+template #document-fragment 0 1 in template true
+root P X true true null
+replaceChildren &lt;b&gt;&lt;/b&gt;y
+hasChildNodes true false
+constants 1 3 8 9 11
+instanceof true true true true true false false true
+identity true true true true true
+expando 42
+ctors tx cm 11 TypeError TypeError
+</pre>
+<div id="box"><p>two</p><!--c--><span>three</span><hr><!--pre--><i>i1</i>t1b1<em></em><strong></strong>rwa1t2</div>
+<script>
+function log(s) { document.getElementById('log').appendChild(document.createTextNode(s + '\n')); }
+function name(n) { return n === null ? 'null' : n.nodeName + (n.nodeType === 3 ? '(' + n.data + ')' : ''); }
+function err(f) { try { f(); return 'no error'; } catch (e) { return e.name; } }
+var box = document.getElementById('box');
+log('types ' + [document, document.doctype, box, box.firstChild.firstChild, box.childNodes[2]].map(function (n) { return n.nodeType + ':' + n.nodeName; }).join(' '));
+log('nav ' + [box.firstChild, box.lastChild, box.firstChild.nextSibling, box.lastChild.previousSibling, box.parentNode, box.parentElement, document.documentElement.parentElement, document.documentElement.parentNode].map(name).join(' '));
+log('children ' + box.childNodes.length + ' ' + box.children.length + ' ' + box.childElementCount + ' ' + name(box.firstElementChild) + ' ' + name(box.lastElementChild) + ' ' + name(box.childNodes[2].nextElementSibling));
+var p = document.createElement('p');
+p.appendChild(document.createTextNode('new'));
+box.insertBefore(p, box.firstChild);
+box.appendChild(box.children[1]);
+log('moved ' + Array.prototype.map.call(box.childNodes, name).join(' '));
+var r = box.replaceChild(document.createElement('hr'), box.lastChild);
+log('replaced ' + name(r) + ' ' + name(r.parentNode) + ' ' + box.lastChild.nodeName);
+log('removed ' + name(box.removeChild(box.childNodes[3])));
+log('errors ' + [
+  err(function () { box.appendChild(box.parentNode); }),
+  err(function () { box.appendChild(box); }),
+  err(function () { box.removeChild(document.body); }),
+  err(function () { box.insertBefore(p, document.body); }),
+  err(function () { document.appendChild(document.createElement('x')); }),
+  err(function () { document.appendChild(document.createTextNode('x')); }),
+  err(function () { box.appendChild(document); }),
+  err(function () { box.appendChild('str'); }),
+  err(function () { document.createElement('a b'); }),
+  err(function () { document.createElement(''); }),
+  err(function () { box.setAttribute('a b', 1); }),
+  err(function () { document.createElement('1x'); })
+].join(' '));
+var f = document.createDocumentFragment();
+f.appendChild(document.createElement('i')).textContent = 'i1';
+f.append('t1', document.createElement('u'), 't2');
+f.prepend(document.createComment('pre'));
+log('fragment ' + f.childNodes.length + ' ' + f.firstElementChild.nodeName + ' ' + f.lastElementChild.nodeName);
+box.appendChild(f);
+log('fragment after ' + f.childNodes.length + ' ' + box.childNodes.length);
+var u = box.querySelector('u');
+u.before('b1', document.createElement('em'));
+u.after('a1');
+u.replaceWith(document.createElement('strong'), 'rw');
+box.firstChild.remove();
+log('child nodes ' + Array.prototype.map.call(box.childNodes, name).join(' '));
+log('contains ' + document.body.contains(box) + ' ' + box.contains(document.body) + ' ' + box.contains(box) + ' ' + box.contains(null));
+log('position ' + box.compareDocumentPosition(document.body) + ' ' + document.body.compareDocumentPosition(box) + ' ' + box.firstChild.compareDocumentPosition(box.lastChild) + ' ' + box.lastChild.compareDocumentPosition(box.firstChild) + ' ' + box.compareDocumentPosition(box));
+var n = document.createElement('div');
+n.appendChild(document.createTextNode('a'));
+n.appendChild(document.createTextNode(''));
+n.appendChild(document.createTextNode('b'));
+n.appendChild(document.createElement('br'));
+n.appendChild(document.createTextNode('c'));
+n.normalize();
+log('normalize ' + Array.prototype.map.call(n.childNodes, name).join(' '));
+var c1 = box.cloneNode(), c2 = box.cloneNode(true);
+log('clone ' + c1.childNodes.length + ' ' + c2.childNodes.length + ' ' + c2.id + ' ' + (c2.parentNode === null) + ' ' + c2.isConnected + ' ' + box.isConnected + ' ' + (c2.ownerDocument === document));
+document.body.appendChild(c2).id = 'copy';
+var t = document.createElement('template');
+t.innerHTML = '<b>in template</b>';
+var tc = t.cloneNode(true);
+log('template ' + t.content.nodeName + ' ' + t.childNodes.length + ' ' + t.content.childNodes.length + ' ' + tc.content.firstChild.textContent + ' ' + (tc.content !== t.content));
+document.body.appendChild(tc);
+log('root ' + name(p.getRootNode()) + ' ' + name(document.createElement('x').getRootNode()) + ' ' + p.isSameNode(p) + ' ' + (p.ownerDocument === document) + ' ' + document.ownerDocument);
+var e = document.createElement('section');
+e.replaceChildren('x', document.createElement('a'));
+e.replaceChildren(document.createElement('b'), 'y');
+log('replaceChildren ' + e.innerHTML);
+log('hasChildNodes ' + e.hasChildNodes() + ' ' + document.createElement('a').hasChildNodes());
+log('constants ' + Node.ELEMENT_NODE + ' ' + Node.TEXT_NODE + ' ' + Node.COMMENT_NODE + ' ' + document.DOCUMENT_NODE + ' ' + Node.DOCUMENT_FRAGMENT_NODE);
+log('instanceof ' + (box instanceof HTMLElement) + ' ' + (box instanceof Element) + ' ' + (box instanceof Node) + ' ' + (box instanceof EventTarget) + ' ' + (document instanceof Document) + ' ' + (box.firstChild instanceof Text) + ' ' + (box.firstChild instanceof CharacterData) + ' ' + (window instanceof Window));
+log('identity ' + (box.firstChild === box.firstChild) + ' ' + (document.body === document.body) + ' ' + (window === self) + ' ' + (window === globalThis) + ' ' + (window.document === document));
+box.expando = 42;
+log('expando ' + document.getElementById('box').expando);
+log('ctors ' + new Text('tx').data + ' ' + new Comment('cm').data + ' ' + new DocumentFragment().nodeType + ' ' + err(function () { new Node(); }) + ' ' + err(function () { Text('x'); }));
+</script><div id="copy"><p>two</p><!--c--><span>three</span><hr><!--pre--><i>i1</i>t1b1<em></em><strong></strong>rwa1t2</div><template><b>in template</b></template>
+
+</body></html>

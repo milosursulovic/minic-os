@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html><head><title>markup</title></head>
+<body><pre id=log></pre>
+<div id=d><p>a<b>b</b></p><script>var inner = 1 < 2 && "</p>";</script><style>p > b { color: red }</style><textarea>x &amp; y</textarea>&nbsp;&lt;&amp;&gt;"</div>
+<script>
+function log(s) { document.getElementById('log').appendChild(document.createTextNode(s + '\n')); }
+var d = document.getElementById('d');
+log('inner ' + d.innerHTML);
+log('outer ' + d.firstChild.outerHTML);
+d.innerHTML = '<table><tr><td>cell</table><p>x<p>y<svg><foreignObject><b>f</b></foreignObject><path d="M0"/></svg><br><img src=x>';
+log('parsed ' + d.innerHTML);
+d.firstChild.innerHTML = '<tr><td>1<td>2';
+log('table ' + d.firstChild.innerHTML);
+var tr = d.querySelector('tr');
+tr.innerHTML = '<td>3</td><td>4';
+log('tr ' + tr.outerHTML);
+var ran = 0;
+d.innerHTML = '<script>ran = 1<\/script><img onerror="ran = 2">';
+log('scripts in innerHTML ran: ' + ran);
+d.innerHTML = '<template><p>t</p><template><i>n</i></template></template><noscript><b>ns</b></noscript><xmp><b></xmp><plaintext>p';
+log('raw ' + d.innerHTML);
+var t = d.firstChild;
+t.innerHTML = '<u>replaced</u>';
+log('template ' + t.innerHTML + ' ' + t.childNodes.length + ' ' + t.content.childNodes.length);
+var o = document.createElement('div');
+o.innerHTML = '<span>s</span>';
+document.body.appendChild(o);
+o.firstChild.outerHTML = '<em>e1</em><em>e2</em>';
+log('outerHTML set ' + o.innerHTML);
+o.insertAdjacentHTML('beforebegin', '<hr id=bb>');
+o.insertAdjacentHTML('afterbegin', '<i>ab</i>');
+o.insertAdjacentHTML('beforeend', '<i>be</i>');
+o.insertAdjacentHTML('afterend', '<hr id=ae>');
+o.insertAdjacentText('beforeend', '<text>');
+o.insertAdjacentElement('afterbegin', document.createElement('wbr'));
+log('adjacent ' + o.outerHTML);
+try { o.insertAdjacentHTML('middle', 'x'); } catch (e) { log('bad position ' + e.name); }
+try { document.documentElement.outerHTML = 'x'; } catch (e) { log('outer of root ' + e.name); }
+var c = document.createElement('div');
+c.innerHTML = 'a<!--x-->b';
+c.appendChild(document.createComment('-- y --'));
+c.appendChild(document.createTextNode('\u00a0<&>"'));
+log('chars ' + c.innerHTML);
+var st = document.createElement('style');
+st.textContent = 'a < b & c > d';
+log('style ' + st.outerHTML);
+var ta = document.createElement('textarea');
+ta.textContent = 'a < b & c';
+log('textarea ' + ta.outerHTML);
+log('void ' + document.createElement('br').outerHTML + document.createElement('input').outerHTML + document.createElement('source').outerHTML);
+var bad = document.createElement('br');
+bad.appendChild(document.createTextNode('kid'));
+log('void with child ' + bad.outerHTML);
+d.innerHTML = null;
+log('null ' + JSON.stringify(d.innerHTML));
+d.innerHTML = '<frameset></frameset>after';
+log('in body ' + d.innerHTML);
+</script>
+</body></html>

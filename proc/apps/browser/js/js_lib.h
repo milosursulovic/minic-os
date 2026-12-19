@@ -32,6 +32,7 @@ enum {
     NF_MODULE = 1900,  // js_module.c: the reactions of module evaluation and import()
     NF_DISPOSE = 2000, // js_lib_dispose.c: SuppressedError, DisposableStack, AsyncDisposableStack
     NF_END = 2100,
+    NF_HOST = 0x4000,  // the embedder's natives: vm->host_call
 };
 
 // js_lib.c helpers

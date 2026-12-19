@@ -29,8 +29,15 @@
 # layout_host_test render); anything else must answer "none". The clicks on
 # /html/links.html must go where CLICKS says.
 #
+# And a `jsrun` line: "off" for pages loaded without scripts (all but
+# /dompages/); for /dompages/ the scripts ran in QEMU (inline, external,
+# modules fetched over HTTP) and tools/dom_test/dom_host_test runs them on
+# the served files - counts, size and SHA-256 of the document after them
+# must match. Those pages' other lines aren't compared (the host tools
+# parse without scripts).
+#
 # usage: check.py <serial log> <build/tls_test dir> [html_host_test] [css_host_test] [layout_host_test]
-#                 [js_host_test]
+#                 [js_host_test] [dom_host_test]
 import hashlib
 import os
 import re
@@ -43,11 +50,13 @@ HTML_HOST_TEST = sys.argv[3] if len(sys.argv) > 3 else "build/tools/html_host_te
 CSS_HOST_TEST = sys.argv[4] if len(sys.argv) > 4 else "build/tools/css_host_test"
 LAYOUT_HOST_TEST = sys.argv[5] if len(sys.argv) > 5 else "build/tools/layout_host_test"
 JS_HOST_TEST = sys.argv[6] if len(sys.argv) > 6 else "build/tools/js_host_test"
+DOM_HOST_TEST = sys.argv[7] if len(sys.argv) > 7 else "build/tools/dom_host_test"
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Where server.py serves each page from, so its relative sheets resolve.
 SERVED = {"/html/": os.path.join(HERE, "pages"), "/csspages/": os.path.join(HERE, "..", "css_test", "pages"),
           "/layoutpages/": os.path.join(HERE, "..", "layout_test", "pages"),
-          "/paintpages/": os.path.join(HERE, "..", "layout_test", "paint")}
+          "/paintpages/": os.path.join(HERE, "..", "layout_test", "paint"),
+          "/dompages/": os.path.join(HERE, "..", "dom_test", "pages")}
 CA = os.path.join(certs, "root_ec.crt")
 
 CLICKS = {
@@ -108,6 +117,15 @@ def expected_js(body_path):
     c = re.search(rb"scripts (\d+) external (\d+) ok (\d+)", r.stderr)
     return "%s %s %s %d %s" % (c.group(1).decode(), c.group(2).decode(), c.group(3).decode(), len(r.stdout),
                                hashlib.sha256(r.stdout).hexdigest())
+
+
+def expected_jsrun(url):
+    if "/dompages/" not in url:
+        return "off"
+    r = subprocess.run([DOM_HOST_TEST, "jsrun", served_file(url)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       check=True)
+    c = re.search(rb"run (\d+) external (\d+) failed (\d+) errors (\d+) modules (\d+) stopped (\d+)", r.stderr)
+    return "%s %d %s" % (" ".join(x.decode() for x in c.groups()), len(r.stdout), hashlib.sha256(r.stdout).hexdigest())
 
 
 def served_file(url):
@@ -172,6 +190,7 @@ def expected(url, got_style, got_layout):
 
 
 got, finals, doms, jss, styles, layouts, renders, clicks, click_finals = {}, {}, {}, {}, {}, {}, {}, {}, {}
+jsruns = {}
 resized = {}  # (tag, url) -> {"style": ..., "layout": ..., "render": ...}
 for raw in open(log, "rb").read().decode(errors="replace").splitlines():
     raw = re.sub(r" \[task=[^]]*\]", "", raw).strip()
@@ -184,6 +203,10 @@ for raw in open(log, "rb").read().decode(errors="replace").splitlines():
     m = re.search(r"browser: (\S+) dom=(.*) end=0x0$", raw)
     if m:
         doms[m.group(1)] = m.group(2).strip()
+    m = re.search(r"browser: (\S+) jsrun=(.*) end=0x0$", raw)
+    if m:
+        jsruns[m.group(1)] = m.group(2).strip()
+        continue
     m = re.search(r"browser: (\S+) js=(.*) end=0x0$", raw)
     if m:
         jss[m.group(1)] = m.group(2).strip()
@@ -216,17 +239,23 @@ for url, line in got.items():
         print("%-4s %-45s %s (curl exit %s)" % ("ok" if ok else "FAIL", url, line, code))
     else:
         want, code, final, dom, js, style, layout, render = expected(url, styles.get(url), layouts.get(url))
-        ok = (line == want and finals.get(url) == final and doms.get(url) == dom and jss.get(url) == js
-              and style is not None and styles.get(url) == style
-              and layout is not None and layouts.get(url) == layout and renders.get(url) == render)
+        jsrun = expected_jsrun(url)
+        if "/dompages/" in url:  # scripts ran: only the response and the document after them
+            ok = line == want and finals.get(url) == final and jsruns.get(url) == jsrun
+        else:
+            ok = (line == want and finals.get(url) == final and doms.get(url) == dom and jss.get(url) == js
+                  and style is not None and styles.get(url) == style
+                  and layout is not None and layouts.get(url) == layout and renders.get(url) == render
+                  and jsruns.get(url) == jsrun)
         print("%-4s %-45s %s  dom %s  style %s  layout %s  render %s" % (
             "ok" if ok else "FAIL", url, line[:30], (doms.get(url) or "-")[:20], (styles.get(url) or "-")[:30],
             (layouts.get(url) or "-")[:24], (renders.get(url) or "-")[:24]))
         if not ok:
-            print("     want %s final=%s dom=%s js=%s style=%s layout=%s render=%s" % (
-                want, final, dom, js, style, layout, render))
-            print("     got  %s final=%s dom=%s js=%s style=%s layout=%s render=%s" % (
-                line, finals.get(url), doms.get(url), jss.get(url), styles.get(url), layouts.get(url), renders.get(url)))
+            print("     want %s final=%s dom=%s js=%s style=%s layout=%s render=%s jsrun=%s" % (
+                want, final, dom, js, style, layout, render, jsrun))
+            print("     got  %s final=%s dom=%s js=%s style=%s layout=%s render=%s jsrun=%s" % (
+                line, finals.get(url), doms.get(url), jss.get(url), styles.get(url), layouts.get(url), renders.get(url),
+                jsruns.get(url)))
     failures += not ok
 # After each resize the page was styled and laid out again for the new
 # viewport: the host does the same at that size.

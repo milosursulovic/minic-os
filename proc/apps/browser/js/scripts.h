@@ -22,6 +22,10 @@ typedef struct {
 // classic one with nomodule, and not empty. Each inline one is parsed (as a
 // script or a module) and appended to out as "classic ok\n<js_dump>\n" or
 // "module error <line>:<col> <message>\n". False when out of memory.
+// A script element's type: from its type / language attributes.
+enum { KIND_NONE, KIND_CLASSIC, KIND_MODULE };
+int js_script_kind(const dom_node* el);
+
 bool js_scripts_dump(const dom_node* root, hbuf* out, js_page_scripts* st);
 
 #pragma GCC visibility pop

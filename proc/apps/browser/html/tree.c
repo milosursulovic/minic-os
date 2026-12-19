@@ -60,6 +60,8 @@ typedef struct {
     dom_node* form;
     dom_node* context;  // fragment context element (not in any tree)
     bool scripting;
+    void (*on_script)(void* ctx, dom_node* script);
+    void* script_ctx;
     bool frameset_ok;
     bool foster;
     bool skip_lf;
@@ -1492,6 +1494,10 @@ static int in_head(parser* p, tk* t) {
             return DONE;
         case TAG_SCRIPT:
             insert_html(p, t);
+            if (current(p) != NULL) {
+                // the parser document is set; fragment parsing marks it already started
+                current(p)->flags |= p->context != NULL ? DOM_FLAG_SCRIPT_STARTED : DOM_FLAG_PARSER_SCRIPT;
+            }
             set_tokenizer(p, HTML_STATE_SCRIPT_DATA);
             p->original_mode = p->mode;
             p->mode = M_TEXT;
@@ -2150,13 +2156,22 @@ static int text_mode(parser* p, tk* t) {
         return DONE;
     }
     if (t->type == HTML_TOK_EOF) {
+        dom_node* el = current(p);
+        if (el != NULL && el->type == DOM_ELEMENT && el->ns == DOM_NS_HTML && el->tag == TAG_SCRIPT) {
+            el->flags |= DOM_FLAG_SCRIPT_STARTED;
+        }
         pop(p);
         p->mode = p->original_mode;
         return REPROCESS;
     }
     if (t->type == HTML_TOK_END) {
+        dom_node* el = current(p);
         pop(p);
         p->mode = p->original_mode;
+        if (p->on_script != NULL && p->context == NULL && el != NULL && el->type == DOM_ELEMENT && el->ns == DOM_NS_HTML
+            && el->tag == TAG_SCRIPT) {
+            p->on_script(p->script_ctx, el);
+        }
     }
     return DONE;
 }
@@ -2925,6 +2940,10 @@ bool html_parse(dom_document* doc, const uint32_t* in, uint32_t len, const html_
     }
     p.doc = doc;
     p.scripting = opt != NULL && opt->scripting;
+    if (opt != NULL && !opt->fragment) {
+        p.on_script = opt->on_script;
+        p.script_ctx = opt->script_ctx;
+    }
     p.frameset_ok = true;
     p.mode = M_INITIAL;
     html_tokenizer_init(&p.tok, in, len);

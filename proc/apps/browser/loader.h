@@ -70,6 +70,9 @@ void loader_use_test_roots(void);
 // Body bytes received so far by the running load (progress display).
 uint64_t loader_progress(void);
 
+// Seconds since the epoch (UTC) from the RTC; false if it can't be read.
+bool loader_unix_now(int64_t* now);
+
 // A stable short name for each error ("dns", "cert", ...).
 const char* load_error_name(load_error e);
 

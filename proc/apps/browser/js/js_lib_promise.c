@@ -236,6 +236,14 @@ int js_run_jobs(js_vm* vm) {
         vm->job_head += 5;
         if (run_job(vm, kind, a, b, c, d) < 0) return -1;
         if (vm->interrupted) return -1;
+        // a queue that keeps refilling itself: drop the done part now and then
+        q = OBJ(vm->jobs);
+        if (vm->job_head >= 5 * 4096 && vm->job_head * 2 >= q->elen) {
+            uint32_t rest = q->elen - vm->job_head;
+            for (uint32_t i = 0; i < rest; i++) q->elems[i] = q->elems[vm->job_head + i];
+            q->elen = q->length = rest;
+            vm->job_head = 0;
+        }
     }
     if (jsv_is_obj(vm->jobs)) {
         OBJ(vm->jobs)->elen = 0;

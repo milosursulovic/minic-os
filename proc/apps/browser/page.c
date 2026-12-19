@@ -6,6 +6,7 @@
 #include "../../lib/http/http.h"
 #include "../../lib/http/url.h"
 #include "../../lib/image/image.h"
+#include "dom/serialize.h"
 #include "html/tree.h"
 #include "loader.h"
 
@@ -18,10 +19,114 @@ void html_pages_free(void* p, uint64_t bytes) {
     gt_mem_unmap((uint64_t) p, bytes == 0 ? 1 : bytes);
 }
 
-void page_parse(const uint8_t* body, size_t len, page_dom* out) {
+// ---- scripts ----
+
+typedef struct {
+    volatile bool* cancel;
+    const char* url;  // the page's
+} script_fetch;
+
+static uint32_t cstrlen(const char* s) {
+    uint32_t n = 0;
+    while (s[n]) {
+        n++;
+    }
+    return n;
+}
+
+static bool copy_z(char* out, uint32_t cap, const char* s, uint32_t len) {
+    if (len >= cap) {
+        return false;
+    }
+    for (uint32_t k = 0; k < len; k++) {
+        if (s[k] == 0) {
+            return false;
+        }
+        out[k] = s[k];
+    }
+    out[len] = 0;
+    return true;
+}
+
+static url_t g_script_base;
+static url_t g_script_url;
+
+static bool script_resolve(void* ctx, const char* base, uint32_t base_len, const char* spec, uint32_t len, hbuf* out) {
+    script_fetch* f = (script_fetch*) ctx;
+    char b[LOAD_URL_MAX];
+    char ref[LOAD_URL_MAX];
+    char abs[LOAD_URL_MAX];
+    if (base == NULL) {
+        base = f->url;
+        base_len = cstrlen(f->url);
+    }
+    if (!copy_z(b, sizeof(b), base, base_len) || !copy_z(ref, sizeof(ref), spec, len) || !url_parse(b, &g_script_base)
+        || !url_resolve(&g_script_base, ref, &g_script_url)) {
+        return false;
+    }
+    size_t n = url_format(&g_script_url, abs, sizeof(abs));
+    return n != 0 && hbuf_push(out, abs, (uint32_t) n);
+}
+
+// One load_result per fetch: import() may load a module while a classic
+// script's body is still held. The held ones are found again by their body.
+#define SCRIPT_LOADS 8
+static load_result* g_script_loads[SCRIPT_LOADS];
+static const uint8_t g_empty_body[1];
+
+static bool script_fetch_url(void* ctx, const char* url, uint32_t len, const uint8_t** out, uint32_t* out_len) {
+    script_fetch* f = (script_fetch*) ctx;
+    char u[LOAD_URL_MAX];
+    int slot = 0;
+    while (slot < SCRIPT_LOADS && g_script_loads[slot] != NULL) {
+        slot++;
+    }
+    if (*f->cancel || slot == SCRIPT_LOADS || !copy_z(u, sizeof(u), url, len)) {
+        return false;
+    }
+    load_result* r = (load_result*) html_pages_alloc(sizeof(load_result));
+    if (r == NULL) {
+        return false;
+    }
+    loader_run(u, r, f->cancel);
+    if (r->error != LOAD_OK || r->status < 200 || r->status > 299 || r->body.len > PAGE_SCRIPT_MAX) {
+        load_result_free(r);
+        html_pages_free(r, sizeof(load_result));
+        return false;
+    }
+    if (r->body.len == 0) {  // nothing mapped: the empty body is ours
+        load_result_free(r);
+        html_pages_free(r, sizeof(load_result));
+        *out = g_empty_body;
+        *out_len = 0;
+        return true;
+    }
+    g_script_loads[slot] = r;
+    *out = r->body.p;
+    *out_len = (uint32_t) r->body.len;
+    return true;
+}
+
+static void script_release(void* ctx, const uint8_t* p, uint32_t len) {
+    (void) ctx;
+    (void) len;
+    for (int k = 0; k < SCRIPT_LOADS; k++) {
+        load_result* r = g_script_loads[k];
+        if (r != NULL && r->body.p == p) {
+            load_result_free(r);
+            html_pages_free(r, sizeof(load_result));
+            g_script_loads[k] = NULL;
+            return;
+        }
+    }
+}
+
+void page_parse(const uint8_t* body, size_t len, page_dom* out, const char* url, bool scripts,
+                volatile bool* cancel) {
     uint64_t start = gt_get_ticks();
     out->status = PAGE_NONE;
     out->have_doc = false;
+    out->have_jsrun = false;
     if (len > PAGE_PARSE_MAX) {
         out->status = PAGE_TOO_LARGE;
         return;
@@ -38,10 +143,45 @@ void page_parse(const uint8_t* body, size_t len, page_dom* out) {
     out->have_doc = true;
     uint32_t n = html_decode_utf8(body, (uint32_t) len, cps);
     html_parse_options opt = {0};
+    dom_page_js* pj = NULL;
+    script_fetch f = {cancel, url};
+    if (scripts) {
+        dom_script_host host = {0};
+        host.resolve = script_resolve;
+        host.fetch = script_fetch_url;
+        host.release = script_release;
+        host.ctx = &f;
+        host.url = url;
+        host.url_len = cstrlen(url);
+        int64_t now = 0;
+        if (loader_unix_now(&now)) {
+            host.now = (double) now * 1000.0;
+        }
+        out->have_jsrun = true;
+        out->jsrun_ok = false;
+        pj = dom_js_new(&out->doc, &host, NULL);
+        if (pj != NULL) {
+            opt.scripting = true;
+            opt.on_script = dom_js_on_script;
+            opt.script_ctx = pj;
+        }
+    }
     bool ok = html_parse(&out->doc, cps, n, &opt, NULL);
     html_pages_free(cps, cp_bytes);
     out->status = ok ? PAGE_OK : PAGE_MEMORY;
     out->ticks = gt_get_ticks() - start;
+    if (pj != NULL) {
+        uint64_t js_start = gt_get_ticks();
+        dom_js_finish(pj);
+        out->jsrun = *dom_js_get_stats(pj);
+        dom_js_free(pj);
+        hbuf dump = {0};
+        out->jsrun_ok = ok && dom_serialize_document(out->doc.root, true, &dump) && !dump.failed;
+        out->jsrun_len = dump.len;
+        hash_once(HASH_SHA256, dump.p ? dump.p : (const uint8_t*) "", dump.len, out->jsrun_digest);
+        hbuf_free(&dump);
+        out->jsrun_ticks = gt_get_ticks() - js_start;
+    }
 }
 
 void page_scripts(page_dom* p) {
@@ -743,6 +883,38 @@ void page_describe(const page_dom* p, char* out, size_t cap) {
     append(out, cap, " ");
     append_sha256(out, cap, dump.p, dump.len);
     hbuf_free(&dump);
+}
+
+void page_describe_jsrun(const page_dom* p, char* out, size_t cap) {
+    out[0] = 0;
+    if (p->status == PAGE_NONE) {
+        append(out, cap, "none");
+        return;
+    }
+    if (!p->have_jsrun) {
+        append(out, cap, "off");
+        return;
+    }
+    if (!p->jsrun_ok) {
+        append(out, cap, "error memory");
+        return;
+    }
+    const dom_js_stats* st = &p->jsrun;
+    append_dec(out, cap, st->run);
+    append(out, cap, " ");
+    append_dec(out, cap, st->external);
+    append(out, cap, " ");
+    append_dec(out, cap, st->failed);
+    append(out, cap, " ");
+    append_dec(out, cap, st->errors);
+    append(out, cap, " ");
+    append_dec(out, cap, st->modules);
+    append(out, cap, " ");
+    append_dec(out, cap, st->stopped);
+    append(out, cap, " ");
+    append_dec(out, cap, p->jsrun_len);
+    append(out, cap, " ");
+    append_digest(out, cap, p->jsrun_digest);
 }
 
 void page_describe_js(const page_dom* p, char* out, size_t cap) {

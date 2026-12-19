@@ -25,9 +25,7 @@ static const char js_mimes[] =
     "text/javascript1.1\0text/javascript1.2\0text/javascript1.3\0text/javascript1.4\0"
     "text/javascript1.5\0text/jscript\0text/livescript\0text/x-ecmascript\0text/x-javascript\0";
 
-enum { KIND_NONE, KIND_CLASSIC, KIND_MODULE };
-
-static int script_kind(const dom_node* el) {
+int js_script_kind(const dom_node* el) {
     const dom_attr* type = dom_get_attr(el, "type");
     const dom_attr* lang = dom_get_attr(el, "language");
     if (type ? type->value_len == 0 : (lang == 0 || lang->value_len == 0)) return KIND_CLASSIC;
@@ -101,7 +99,7 @@ bool js_scripts_dump(const dom_node* root, hbuf* out, js_page_scripts* st) {
     const dom_node* n = root;
     while (n && ok) {
         if (n->type == DOM_ELEMENT && n->ns == DOM_NS_HTML && n->tag == TAG_SCRIPT) {
-            int kind = script_kind(n);
+            int kind = js_script_kind(n);
             if (kind == KIND_CLASSIC && dom_get_attr(n, "nomodule")) kind = KIND_NONE;
             if (kind != KIND_NONE) {
                 if (dom_get_attr(n, "src")) st->external++;

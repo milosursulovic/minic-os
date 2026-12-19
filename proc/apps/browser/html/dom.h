@@ -47,6 +47,8 @@ typedef struct {
 } dom_attr;
 
 #define DOM_FLAG_HTML_INTEGRATION 1  // a MathML annotation-xml with encoding text/html or application/xhtml+xml
+#define DOM_FLAG_SCRIPT_STARTED 2      // a script's "already started" (dom/runner.c)
+#define DOM_FLAG_PARSER_SCRIPT 4       // a script the parser inserted ("parser document" set)
 #define DOM_FLAG_OPEN 0x80             // on the parser's stack of open elements (tree.c only)
 
 typedef struct dom_node dom_node;
@@ -84,6 +86,8 @@ struct dom_node {
     uint32_t sib[4];
     // Element, text: its layout box (layout/), NULL if it has none.
     void* box;
+    // Its JavaScript wrapper (a js value, dom/bindings.c), 0 if none yet.
+    uint64_t js;
 };
 
 typedef struct {

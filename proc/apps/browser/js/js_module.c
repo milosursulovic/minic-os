@@ -672,6 +672,16 @@ int js_module_run(js_vm* vm, jsv referrer, jsv spec, jsv* out) {
     return evaluate(vm, m, out);
 }
 
+// an inline module script: its bytes (an ArrayBuffer) at url, registered
+// under key (unique per script: inline modules are not in the module map by
+// URL); then like js_module_run
+int js_module_run_source(js_vm* vm, jsv url, jsv key, jsv bytes, jsv* out) {
+    js_module* m;
+    if (vm->nframes == 0) vm->stack_top = (uintptr_t) __builtin_frame_address(0);
+    if (js_to_key(vm, key, &key) < 0 || create(vm, url, key, JSV_UNDEF, bytes, &m) < 0 || link(vm, m) < 0) return -1;
+    return evaluate(vm, m, out);
+}
+
 static js_module* module_at(js_env* env, uint32_t hops) {
     while (hops--) env = env->parent;
     return M(env->obj);
@@ -751,6 +761,9 @@ int js_import_meta(js_vm* vm, js_env* env, uint32_t hops, jsv* out) {
         js_object* o = js_obj_new(vm, 0, JS_CLASS_OBJECT, sizeof(js_object));
         if (!o) return lib_oom(vm);
         m->meta = mk_obj(o);
+        // HostGetImportMetaProperties: the HTML Standard's url
+        if (vm->import_meta_url && !js_define_value(vm, o, lib_atom(vm, "url"), m->url, JS_P_DEFAULT))
+            return lib_oom(vm);
     }
     *out = m->meta;
     return 0;

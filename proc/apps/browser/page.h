@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "css/cascade.h"
 #include "html/dom.h"
+#include "dom/dom_js.h"
 #include "js/scripts.h"
 #include "layout/layout.h"
 #include "../../lib/http/url.h"
@@ -30,6 +31,7 @@ typedef enum {
 #define PAGE_IMAGES_MAX 256        // distinct image URLs per page
 #define PAGE_IMAGE_PIXELS (4u << 20)   // a bigger image is not shown (16MB decoded)
 #define PAGE_PIXELS (8u << 20)         // all of a page's images together
+#define PAGE_SCRIPT_MAX (8u << 20)     // a bigger script (or module) is not run
 
 typedef struct {
     page_status status;
@@ -71,9 +73,24 @@ typedef struct {
     uint32_t js_dump_len;
     uint8_t js_digest[32];  // SHA-256 of js_scripts_dump()
     uint64_t js_ticks;
+    // The scripts run (page_parse with scripts): what dom_js counted, and
+    // the document after them as Chrome's --dump-dom prints it.
+    bool have_jsrun;
+    bool jsrun_ok;       // false: ran out of memory
+    dom_js_stats jsrun;
+    uint32_t jsrun_len;
+    uint8_t jsrun_digest[32];
+    uint64_t jsrun_ticks;
 } page_dom;
 
-void page_parse(const uint8_t* body, size_t len, page_dom* out);
+// Decodes and parses body. With scripts (an HTML response), the page's
+// scripts run as the parser reaches them (dom/: classic and module
+// scripts, external ones and modules fetched through the loader relative
+// to url, the page's final URL, 2xx and at most PAGE_SCRIPT_MAX), then the
+// deferred and async ones, DOMContentLoaded and load; the VM is freed
+// afterwards. cancel stops the fetches.
+void page_parse(const uint8_t* body, size_t len, page_dom* out, const char* url, bool scripts,
+                volatile bool* cancel);
 // Computes p's styles: the UA sheets, <style> and <link rel=stylesheet>
 // (with @import), sheets loaded through the loader relative to url (the
 // page's final URL) - 2xx, and text/css unless a same-origin sheet of a
@@ -121,6 +138,11 @@ void page_describe_layout(const page_dom* p, char* out, size_t cap);
 // the port's `js` answer, or "none" / "error memory"; tools/js_test/
 // js_host_test scripts prints the same dump and counts for the same page.
 void page_describe_js(const page_dom* p, char* out, size_t cap);
+// "<run> <external> <failed> <errors> <modules> <stopped> <dump bytes>
+// <SHA-256 of the document as --dump-dom prints it>", the port's `jsrun`
+// answer, or "off" (parsed without scripts) / "none" / "error memory";
+// tools/dom_test/dom_host_test jsrun prints the same.
+void page_describe_jsrun(const page_dom* p, char* out, size_t cap);
 // "<width> <height> <SHA-256>" of the whole document painted (RGB bytes,
 // row by row), the port's `render` answer; layout_host_test render prints
 // the same.

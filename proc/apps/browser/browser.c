@@ -43,6 +43,11 @@
 //                first response byte
 //   stop         like the Stop button
 //   testroots    also trust the test PKI (tools/tls_test) from now on
+//   scripts on|off  run pages' scripts (on at start) from the next load
+//   jsrun        "<run> <external> <failed> <errors> <modules> <stopped>
+//                <dump bytes> <SHA-256>" of the scripts run and the document
+//                after them as --dump-dom prints it (dom_host_test jsrun),
+//                or "off" when the page was loaded without scripts
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -91,6 +96,7 @@ static char g_job_url[LOAD_URL_MAX];
 static uint32_t g_job_vw, g_job_vh;  // the page area when the load started
 static load_result g_job;
 static page_dom g_job_page;   // g_job's body as a DOM
+static bool g_scripts = true;  // run pages' scripts (the port's `scripts on|off`)
 static char g_pending_url[LOAD_URL_MAX];
 static bool g_pending;
 
@@ -413,7 +419,8 @@ static void set_title_for(const char* url) {
 static void worker_entry(void) {
     loader_run(g_job_url, &g_job, &g_cancel);
     if (g_job.error == LOAD_OK && !g_cancel) {
-        page_parse(g_job.body.p, g_job.body.len, &g_job_page);
+        page_parse(g_job.body.p, g_job.body.len, &g_job_page, g_job.url,
+                   g_scripts && page_is_html(g_job.head.p, g_job.head.len), &g_cancel);
         page_scripts(&g_job_page);
         page_style(&g_job_page, g_job.url, g_job_vw, g_job_vh, &g_cancel);
         if (!g_cancel && page_is_html(g_job.head.p, g_job.head.len)) {
@@ -1034,6 +1041,17 @@ static void on_message(gt_app* app, const uint8_t* msg, uint32_t len, int sender
         } else {
             page_describe_style(&g_shown_page, out, sizeof(out));
         }
+    } else if (starts_with(text, "jsrun")) {
+        if (loading()) {
+            text_copy(out, sizeof(out), "busy");
+        } else if (!g_have_page || g_last_stopped) {
+            text_copy(out, sizeof(out), "none");
+        } else {
+            page_describe_jsrun(&g_shown_page, out, sizeof(out));
+        }
+    } else if (starts_with(text, "scripts ")) {
+        g_scripts = starts_with(text + 8, "on");
+        text_copy(out, sizeof(out), g_scripts ? "on" : "off");
     } else if (starts_with(text, "js")) {
         if (loading()) {
             text_copy(out, sizeof(out), "busy");

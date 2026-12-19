@@ -1,0 +1,7 @@
+<html><head></head><body><div class=Foo id=q>q</div><pre id=log></pre>
+<script>
+function log(s) { document.getElementById('log').appendChild(document.createTextNode(s + '\n')); }
+log(document.compatMode + ' ' + document.querySelectorAll('.foo').length + ' ' + document.getElementsByClassName('foo').length + ' ' + document.doctype + ' ' + document.title);
+document.title = 'no title element';
+log('title ' + document.title + ' ' + document.head.childNodes.length);
+</script></body></html>

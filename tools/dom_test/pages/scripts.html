@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html><head><title>scripts</title>
+<script>
+var lines = [];
+function log(s) { lines.push(s); var l = document.getElementById('log'); if (l) l.textContent = lines.join('\n') + '\n'; }
+log('head readyState=' + document.readyState + ' body=' + document.body + ' currentScript=' + document.currentScript.nodeName);
+</script>
+<script src="ext/defer1.js" defer></script>
+<script src="ext/defer2.js" defer></script>
+<script src="ext/a.js"></script>
+<script src="ext/async.js" async></script>
+</head>
+<body><pre id=log></pre>
+<script>log('inline 1 sees log: ' + (document.getElementById('log') !== null));</script>
+<script src="ext/throws.js"></script>
+<script>log('after throw'); undefinedFunction();</script>
+<script>log('next script still runs');</script>
+<script type="text/plain">log('text/plain must not run');</script>
+<script type="module">log('module');</script>
+<script nomodule>log('nomodule classic runs: no');</script>
+<script language="javascript">log('language javascript');</script>
+<script type=" TEXT/JavaScript ">log('type with spaces and case');</script>
+<script type="text/javascript1.5">log('javascript1.5');</script>
+<script type="application/json">{"x": 1}</script>
+<script src="ext/missing.js"></script>
+<script src="ext/bom.js"></script>
+<script src="ext/a.js">log('inline content of a src script must not run');</script>
+<script>
+document.addEventListener('DOMContentLoaded', function (e) { log('DOMContentLoaded ' + e.type + ' readyState=' + document.readyState + ' target=' + e.target.nodeName + ' bubbles=' + e.bubbles + ' trusted=' + e.isTrusted); });
+window.addEventListener('DOMContentLoaded', function () { log('DOMContentLoaded on window'); });
+window.addEventListener('load', function (e) { log('load readyState=' + document.readyState + ' async=' + document.body.getAttribute('data-async')); });
+Promise.resolve().then(function () { log('microtask after inline script'); });
+log('before microtask');
+var s = document.createElement('script');
+s.textContent = 'log("dynamic inline runs at insertion, currentScript=" + (document.currentScript === s))';
+log('dynamic before insert');
+document.body.appendChild(s);
+log('dynamic after insert');
+var again = s.cloneNode(true);
+document.body.appendChild(again);
+log('clone of a started script ran: no');
+var empty = document.createElement('script');
+document.body.appendChild(empty);
+log('empty script inserted');
+empty.appendChild(document.createTextNode('log("text appended to an empty script runs it")'));
+empty.appendChild(document.createTextNode('log("but only once")'));
+var detached = document.createElement('script');
+detached.textContent = 'log("detached")';
+var holder = document.createElement('div');
+holder.appendChild(detached);
+log('in a detached div: not yet');
+document.body.appendChild(holder);
+var nested = document.createElement('div');
+nested.innerHTML = '<script>log("from innerHTML: no")<\/script>';
+document.body.appendChild(nested);
+var frag = document.createDocumentFragment();
+var f1 = document.createElement('script'); f1.text = 'x'; f1.textContent = 'log("fragment script 1")';
+var f2 = document.createElement('script'); f2.textContent = 'log("fragment script 2")';
+frag.appendChild(f1); frag.appendChild(f2);
+document.body.appendChild(frag);
+var dyn = document.createElement('script');
+dyn.setAttribute('src', 'ext/dyn.js');
+document.head.appendChild(dyn);
+log('end of inline, dyn=' + document.body.getAttribute('data-dyn'));
+</script>
+<p id=end>end</p>
+</body></html>

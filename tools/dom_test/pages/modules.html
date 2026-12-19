@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><title>modules</title>
+<script>
+var lines = [];
+function log(s) { lines.push(s); var l = document.getElementById('log'); if (l) l.textContent = lines.join('\n') + '\n'; }
+</script>
+<script type=module src="ext/m1.mjs"></script>
+<script type=module>
+import { add, count } from './ext/m2.mjs';
+log('inline module 1 count=' + count + ' this=' + this + ' readyState=' + document.readyState + ' log exists=' + (document.getElementById('log') !== null));
+await 0;
+log('after top-level await');
+</script>
+<script defer src="ext/defer2.js"></script>
+</head>
+<body><pre id=log></pre>
+<script>log('classic in body runs first');</script>
+<script type=module src="ext/throwing.mjs"></script>
+<script type=module src="ext/bare.mjs"></script>
+<script type=module src="ext/syntax.mjs"></script>
+<script type=module src="ext/missing.mjs"></script>
+<script type=module src="ext/json.mjs"></script>
+<script type=module>log('inline module 2: module scope var x'); var x = 1;</script>
+<script type=module>log('inline module 3 sees x: ' + typeof x);</script>
+<script type=module src="ext/m1.mjs"></script>
+<script>document.addEventListener('DOMContentLoaded', function () { log('DOMContentLoaded'); });</script>
+<script type=module nomodule>log('module with nomodule still runs');</script>
+<script type="module" src=""></script>
+</body></html>

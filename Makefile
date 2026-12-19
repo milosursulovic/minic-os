@@ -283,8 +283,9 @@ BROWSER_HTML_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/b
 BROWSER_CSS_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/css/*.c))
 BROWSER_LAYOUT_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/layout/*.c))
 BROWSER_JS_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/js/*.c))
+BROWSER_DOM_OBJS := $(patsubst %.c,$(BUILD_DIR)/user/%.o,$(wildcard proc/apps/browser/dom/*.c))
 browser_EXTRA_OBJS := $(HTTP_LIB_OBJS) $(TLS_LIB_OBJS) $(CRYPTO_LIB_OBJS) $(BROWSER_HTML_OBJS) \
-    $(BROWSER_CSS_OBJS) $(BROWSER_LAYOUT_OBJS) $(BROWSER_JS_OBJS) $(TTF_LIB_OBJS) $(IMAGE_LIB_OBJS)
+    $(BROWSER_CSS_OBJS) $(BROWSER_LAYOUT_OBJS) $(BROWSER_JS_OBJS) $(BROWSER_DOM_OBJS) $(TTF_LIB_OBJS) $(IMAGE_LIB_OBJS)
 APP_NAMES := desktop_shell terminal file_manager settings device_manager service_manager wifi editor calculator taskmgr sysmon image_viewer network archive software media_player browser
 
 define APP_RULES
@@ -789,6 +790,28 @@ jstest-host: build/tools/js_host_test build/tools/js_host_test_o2 build/js_test/
 	python3 tools/js_test/run_test262_rt.py build/tools/js_host_test $(TEST262) --min 97 --fails build/js_test/rt_fails.txt
 	JS_STACK_KB=8192 python3 tools/js_test/stress.py build/tools/js_host_test build/js_test/stress
 	JS_STACK_KB=1024 python3 tools/js_test/stress.py build/tools/js_host_test_o2 build/js_test/stress
+
+# The DOM bindings and script runner: dom_host_test runs a page's scripts
+# as the browser does and prints the document as Chrome's --dump-dom does;
+# compare.py checks every page in tools/dom_test/pages/ against Chrome's
+# dump (tools/dom_test/ref/, `compare.py --chrome <chrome.exe>` remakes
+# them), stress.py runs hostile pages under limits.
+DOM_HOST_SRCS := tools/dom_test/dom_host_test.c $(wildcard proc/apps/browser/dom/*.c) \
+    $(wildcard proc/apps/browser/js/*.c) $(wildcard proc/apps/browser/html/*.c) $(wildcard proc/apps/browser/css/*.c)
+DOM_HOST_HDRS := $(wildcard proc/apps/browser/dom/*.h) $(wildcard proc/apps/browser/js/*.h) \
+    $(wildcard proc/apps/browser/html/*.h) $(wildcard proc/apps/browser/css/*.h)
+build/tools/dom_host_test: $(DOM_HOST_SRCS) $(DOM_HOST_HDRS)
+	@mkdir -p build/tools
+	gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I. -o $@ $(DOM_HOST_SRCS)
+
+build/tools/dom_host_test_o2: $(DOM_HOST_SRCS) $(DOM_HOST_HDRS)
+	@mkdir -p build/tools
+	gcc -O2 -fno-tree-slp-vectorize -Wall -Wextra -I. -o $@ $(DOM_HOST_SRCS)
+
+.PHONY: domtest-host
+domtest-host: build/tools/dom_host_test build/tools/dom_host_test_o2
+	python3 tools/dom_test/compare.py build/tools/dom_host_test
+	python3 tools/dom_test/stress.py build/tools/dom_host_test_o2 build/dom_test/stress
 
 # Regenerates proc/apps/browser/js/js_unicode.h from the Unicode Character
 # Database (the version is pinned in mkunicode.py).

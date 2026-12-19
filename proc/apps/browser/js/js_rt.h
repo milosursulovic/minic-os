@@ -139,6 +139,7 @@ enum {
     JS_CLASS_DISPOSABLE,    // js_for_in layout: keys = the resource list, pos = disposed, pad = async
     JS_CLASS_RAW_JSON,      // JSON.rawJSON's result ([[IsRawJSON]]): an ordinary frozen object
     JS_CLASS_REALM,         // js_realm (never seen by scripts)
+    JS_CLASS_HOST,          // js_host: an embedder's object (a DOM node's wrapper)
 };
 
 // Property attributes.
@@ -213,6 +214,15 @@ typedef struct {
     js_object o;
     jsv value;  // Boolean/Number/String/Symbol wrappers, Date time value
 } js_wrapper;
+
+// An embedder's object: ptr and kind are the embedder's, extra is traced
+typedef struct {
+    js_object o;
+    void* ptr;
+    uint32_t kind;
+    uint32_t pad;
+    jsv extra;
+} js_host;
 
 typedef struct {
     js_object o;
@@ -391,6 +401,7 @@ typedef struct {
 js_env* js_env_new(js_vm* vm, uint32_t kind, uint32_t size, js_scope_names* names, js_env* parent);
 int js_run_module_code(js_vm* vm, js_code* code, js_env* env, jsv* out);
 int js_module_run(js_vm* vm, jsv referrer, jsv spec, jsv* out);   // load, link, evaluate: *out its promise
+int js_module_run_source(js_vm* vm, jsv url, jsv key, jsv bytes, jsv* out);  // an inline module (key: its registry key)
 int js_import_call(js_vm* vm, js_env* env, uint32_t hops, jsv spec, jsv opts, jsv* out);
 int js_import_meta(js_vm* vm, js_env* env, uint32_t hops, jsv* out);
 int js_get_import(js_vm* vm, js_env* env, uint32_t hops, uint32_t idx, jsv name, jsv* out);
@@ -579,11 +590,17 @@ struct js_vm {
     void* module_ctx;
     jsv modules;            // the registry: URL (JavaScript) or "<type> URL" -> module record
     jsv script_url;         // the referrer of import() in scripts
+    bool import_meta_url;   // import.meta gets url (the module's URL), as in a browser
     double async_order;     // the last [[AsyncEvaluationOrder]]
     jsv jobs;               // the job queue: (kind, a, b, c, d) records from job_head on
     uint32_t job_head;
     uint64_t steps;         // instructions executed
     uint64_t step_limit;    // 0 = none; reaching it throws (an uncatchable stop)
+    // the embedder: natives with ids from NF_HOST go to host_call; host_roots
+    // is kept alive by the collector
+    int (*host_call)(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const jsv* argv, jsv new_target, jsv* out);
+    void* host_ctx;
+    jsv host_roots;
     bool interrupted;
 };
 

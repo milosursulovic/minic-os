@@ -17,14 +17,18 @@
 // dump, linked and @imported sheets included), the `layout` line
 // (viewport, size and SHA-256 of the geometry dump; "none" for anything
 // not HTML) and the `render` line (the whole document painted: size and
-// SHA-256 of its pixels). The suite then clicks links on
+// SHA-256 of its pixels) and the `jsrun` line (the scripts run - counts,
+// size and SHA-256 of the document after them as Chrome's --dump-dom prints
+// it; "off" when loaded without scripts: the suite runs scripts only on
+// the tools/dom_test pages, /dompages/). The suite then clicks links on
 // /html/links.html and prints where each click went, and resizes the
 // window on /html/responsive.html, printing the style, layout and render
 // lines at each size ("resized<N>").
 // tools/browser_test/check.py fetches the same URLs with curl on the host
 // (parses the bodies with tools/html_test/html_host_test, styles them with
 // tools/css_test/css_host_test, lays out and paints them with
-// tools/layout_test/layout_host_test) and compares the lines.
+// tools/layout_test/layout_host_test, runs the /dompages/ scripts with
+// tools/dom_test/dom_host_test) and compares the lines.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -133,6 +137,9 @@ static void run(const char* url, bool stop_early) {
         send("js", reply, sizeof(reply));
         join(g_line, sizeof(g_line), "browser: ", url, " js=", reply);
         print_line();
+        send("jsrun", reply, sizeof(reply));
+        join(g_line, sizeof(g_line), "browser: ", url, " jsrun=", reply);
+        print_line();
         send("style", reply, sizeof(reply));
         join(g_line, sizeof(g_line), "browser: ", url, " style=", reply);
         print_line();
@@ -240,6 +247,11 @@ static const char suite_http[] =
     "/paintpages/grid.html /layoutpages/gridabs.html /csspages/align.html /layoutpages/subgrid.html "
     "/paintpages/subgrid.html /layoutpages/gridstretch.html /csspages/lanes.html /layoutpages/lanes.html "
     "/paintpages/lanes.html /html/links.html /html/scripts.html ";
+// Loaded with scripts on (the rest with scripts off: the host tools the
+// other lines are compared with parse without them).
+static const char suite_scripts[] =
+    "/dompages/tree.html /dompages/attrs.html /dompages/markup.html /dompages/scripts.html /dompages/events.html "
+    "/dompages/select.html /dompages/text.html /dompages/quirks.html /dompages/modules.html ";
 static const char suite_https[] = "/plain /gzip-chunked /big /redirect/3 /to-http /html/doc.html /csspages/linked.html ";
 
 static void run_list(const char* base, const char* list) {
@@ -277,8 +289,12 @@ __attribute__((section(".text.start"))) void _start(void) {
     }
     if (starts_with(args, "suite")) {
         send("testroots", reply, sizeof(reply));
+        send("scripts off", reply, sizeof(reply));
         run_list("http://10.0.2.2:8100", suite_http);
         run_list("https://10.0.2.2:8443", suite_https);
+        send("scripts on", reply, sizeof(reply));
+        run_list("http://10.0.2.2:8100", suite_scripts);
+        send("scripts off", reply, sizeof(reply));
         run("http://10.0.2.2:8100/stall", true);     // Stop in the middle of a response
         run("http://10.0.2.2:8199/", false);         // nothing listens: refused
         run("http://no-such-host.invalid/", false);  // NXDOMAIN

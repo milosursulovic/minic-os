@@ -1,0 +1,10 @@
+<html><head><title>no title element</title></head><body><div class="Foo" id="q">q</div><pre id="log">BackCompat 1 1 null 
+title no title element 1
+</pre>
+<script>
+function log(s) { document.getElementById('log').appendChild(document.createTextNode(s + '\n')); }
+log(document.compatMode + ' ' + document.querySelectorAll('.foo').length + ' ' + document.getElementsByClassName('foo').length + ' ' + document.doctype + ' ' + document.title);
+document.title = 'no title element';
+log('title ' + document.title + ' ' + document.head.childNodes.length);
+</script>
+</body></html>

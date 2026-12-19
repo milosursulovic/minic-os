@@ -203,7 +203,7 @@ static bool load_roots(void) {
 }
 
 // The RTC keeps UTC.
-static bool unix_now(int64_t* now) {
+bool loader_unix_now(int64_t* now) {
     uint8_t day, month, hour, minute, second;
     uint16_t year;
     if (!gt_get_date(&day, &month, &year) || !gt_get_time(&hour, &minute, &second)) {
@@ -377,7 +377,7 @@ static load_error open_connection(const url_t* u, load_result* r, conn* c) {
     cfg.roots = g_roots;
     cfg.host = u->host;
     cfg.max_version = TLS_VERSION_13;
-    if (!unix_now(&cfg.now)) {
+    if (!loader_unix_now(&cfg.now)) {
         return fail(r, LOAD_ERR_TLS, "No wall clock to check certificates against.", NULL, NULL);
     }
     if (!tls_connect(g_tls, &cfg)) {

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head><title>  text
+  page  </title></head>
+<body><pre id=log></pre>
+<div id=d>a<b>b<i>c</i></b><!--no-->d</div>
+<script>
+function log(s) { document.getElementById('log').appendChild(document.createTextNode(s + '\n')); }
+var d = document.getElementById('d');
+log('textContent ' + d.textContent + ' ' + document.textContent + ' ' + document.doctype.textContent + ' ' + d.childNodes[2].textContent);
+log('nodeValue ' + d.nodeValue + ' ' + d.firstChild.nodeValue + ' ' + d.childNodes[2].nodeValue);
+log('title ' + JSON.stringify(document.title));
+document.title = 'new title';
+log('title set ' + document.title + ' ' + document.querySelector('title').childNodes.length);
+var t = d.firstChild;
+t.data = 'A';
+t.appendData('+');
+t.nodeValue += '!';
+log('data ' + t.data + ' ' + t.length);
+var emoji = document.createTextNode('\ud83d\ude00x');
+log('surrogates ' + emoji.length + ' ' + emoji.data.charCodeAt(0));
+var lone = document.createTextNode('a\ud800b');
+log('lone surrogate ' + lone.length + ' ' + lone.data.charCodeAt(1).toString(16));
+d.appendChild(emoji);
+d.childNodes[1].textContent = 'B';
+log('set textContent ' + d.innerHTML);
+d.childNodes[1].textContent = '';
+log('empty ' + d.childNodes[1].childNodes.length);
+d.childNodes[1].textContent = null;
+d.firstChild.textContent = null;
+log('null ' + JSON.stringify(d.firstChild.data));
+var c = document.createComment('x');
+c.textContent = 'y';
+c.data += 'z';
+log('comment ' + c.data + ' ' + c.nodeName + ' ' + c.length);
+document.doctype.textContent = 'ignored';
+log('doctype ' + document.doctype.name + ' ' + JSON.stringify(document.doctype.publicId) + ' ' + JSON.stringify(document.doctype.systemId) + ' ' + document.doctype.nodeName);
+log('head ' + document.head.nodeName + ' body ' + document.body.nodeName + ' html ' + document.documentElement.nodeName);
+log('names ' + document.nodeName + ' ' + document.createDocumentFragment().nodeName + ' ' + d.firstChild.nodeName);
+log('ready ' + document.readyState + ' ' + document.compatMode);
+document.body.appendChild(document.createElement('p')).textContent = 'x\u00a0y<z>';
+</script>
+</body></html>

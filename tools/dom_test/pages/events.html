@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html><head><title>events</title></head>
+<body><pre id=log></pre>
+<div id=outer><p id=inner><b id=leaf>x</b></p></div>
+<script>
+var lines = [];
+function log(s) { lines.push(s); document.getElementById('log').textContent = lines.join('\n') + '\n'; }
+var outer = document.getElementById('outer'), inner = document.getElementById('inner'), leaf = document.getElementById('leaf');
+var order = [];
+function rec(tag) { return function (e) { order.push(tag + ':' + e.eventPhase + ':' + e.currentTarget.id); }; }
+[window, document, document.body, outer, inner, leaf].forEach(function (t, i) {
+  var n = t === window ? 'win' : t === document ? 'doc' : t.id || t.nodeName;
+  t.addEventListener('ping', function (e) { order.push('C' + n + ':' + e.eventPhase); }, true);
+  t.addEventListener('ping', function (e) { order.push('B' + n + ':' + e.eventPhase); });
+});
+var ev = new Event('ping', {bubbles: true, cancelable: true});
+log('new event ' + ev.type + ' ' + ev.bubbles + ' ' + ev.cancelable + ' ' + ev.defaultPrevented + ' ' + ev.eventPhase + ' ' + ev.target + ' ' + ev.isTrusted);
+log('dispatch ' + leaf.dispatchEvent(ev) + ' target=' + ev.target.id + ' current=' + ev.currentTarget + ' phase=' + ev.eventPhase);
+log('order ' + order.join(' '));
+order = [];
+leaf.dispatchEvent(new Event('ping'));
+log('no bubbles ' + order.join(' '));
+order = [];
+var h = function (e) { order.push('stop'); e.stopPropagation(); };
+inner.addEventListener('ping', h);
+leaf.dispatchEvent(new Event('ping', {bubbles: true}));
+log('stopPropagation ' + order.join(' '));
+inner.removeEventListener('ping', h);
+order = [];
+inner.addEventListener('ping', function (e) { order.push('first'); e.stopImmediatePropagation(); }, true);
+inner.addEventListener('ping', function (e) { order.push('second'); }, true);
+inner.dispatchEvent(new Event('ping'));
+log('stopImmediatePropagation ' + order.join(' '));
+var c = 0;
+function cnt() { c++; }
+outer.addEventListener('tick', cnt);
+outer.addEventListener('tick', cnt);
+outer.addEventListener('tick', cnt, true);
+outer.dispatchEvent(new Event('tick'));
+log('dedupe ' + c);
+outer.removeEventListener('tick', cnt);
+outer.dispatchEvent(new Event('tick'));
+log('after remove ' + c);
+outer.removeEventListener('tick', cnt, {capture: true});
+outer.dispatchEvent(new Event('tick'));
+log('after remove capture ' + c);
+var o = 0;
+outer.addEventListener('once', function () { o++; }, {once: true});
+outer.dispatchEvent(new Event('once'));
+outer.dispatchEvent(new Event('once'));
+log('once ' + o);
+var obj = {handleEvent: function (e) { log('handleEvent this ok ' + (this === obj) + ' ' + e.type); }};
+outer.addEventListener('obj', obj);
+outer.dispatchEvent(new Event('obj'));
+outer.addEventListener('cancel', function (e) { e.preventDefault(); });
+log('prevent ' + outer.dispatchEvent(new Event('cancel', {cancelable: true})) + ' ' + outer.dispatchEvent(new Event('cancel')));
+outer.addEventListener('err', function () { throw new Error('in listener'); });
+outer.addEventListener('err', function () { log('second listener after a throw'); });
+outer.dispatchEvent(new Event('err'));
+var removedLater = function () { log('removed during dispatch: must not run'); };
+outer.addEventListener('rm', function () { outer.removeEventListener('rm', removedLater); });
+outer.addEventListener('rm', removedLater);
+outer.dispatchEvent(new Event('rm'));
+outer.addEventListener('add', function () { outer.addEventListener('add', function () { log('added during dispatch: next time'); }); });
+outer.dispatchEvent(new Event('add'));
+log('between');
+var detached = document.createElement('div');
+var dc = document.createElement('span');
+detached.appendChild(dc);
+detached.addEventListener('d', function (e) { log('detached bubble ' + e.target.nodeName + ' ' + e.currentTarget.nodeName); });
+window.addEventListener('d', function () { log('window must not see a detached event'); });
+dc.dispatchEvent(new Event('d', {bubbles: true}));
+try { outer.dispatchEvent('x'); } catch (e) { log('dispatch non-event ' + e.name); }
+try { Event('x'); } catch (e) { log('Event without new ' + e.name); }
+var dispatching = new Event('re');
+outer.addEventListener('re', function () { try { outer.dispatchEvent(dispatching); } catch (e) { log('redispatch ' + e.name); } });
+outer.dispatchEvent(dispatching);
+log('phases ' + Event.NONE + ' ' + Event.CAPTURING_PHASE + ' ' + Event.AT_TARGET + ' ' + Event.BUBBLING_PHASE);
+document.addEventListener('DOMContentLoaded', function () { log('DCL'); }, {once: true});
+window.addEventListener('load', function () { log('load'); });
+</script>
+</body></html>

@@ -1198,6 +1198,8 @@ int js_native_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const j
     if (f->id < NF_PROXY) return js_lib_iter_call(vm, f, this_val, argc, argv, new_target, out);
     if (f->id < NF_MODULE) return js_lib_proxy_call(vm, f, this_val, argc, argv, new_target, out);
     if (f->id < NF_DISPOSE) return js_lib_module_call(vm, f, this_val, argc, argv, new_target, out);
+    if (f->id >= NF_HOST)
+        return vm->host_call ? vm->host_call(vm, f, this_val, argc, argv, new_target, out) : lib_type_error(vm, "unknown host function");
     return js_lib_dispose_call(vm, f, this_val, argc, argv, new_target, out);
 }
 
