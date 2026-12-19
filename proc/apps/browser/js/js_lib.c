@@ -194,7 +194,7 @@ enum {
     F_SYMBOL, F_SYM_FOR, F_SYM_KEY_FOR, F_SYM_TO_STRING, F_SYM_VALUE_OF, F_SYM_DESC, F_SYM_TO_PRIM,
     F_REF_APPLY, F_REF_CONSTRUCT, F_REF_DEFINE, F_REF_DELETE, F_REF_GET, F_REF_GOPD, F_REF_GET_PROTO, F_REF_HAS,
     F_REF_IS_EXT, F_REF_OWN_KEYS, F_REF_PREVENT_EXT, F_REF_SET, F_REF_SET_PROTO,
-    F_EVAL, F_IS_NAN, F_IS_FINITE, F_PRINT, F_THROW_TYPE_ERROR, F_GC, F_EVAL_SCRIPT,
+    F_EVAL, F_IS_NAN, F_IS_FINITE, F_PRINT, F_THROW_TYPE_ERROR, F_GC, F_EVAL_SCRIPT, F_CREATE_REALM,
     F_ITER_PROTO_ITER, F_GEN_NEXT, F_GEN_THROW, F_GEN_RETURN,
 };
 
@@ -1149,6 +1149,19 @@ static int core_call(js_vm* vm, js_native* f, jsv this_val, uint32_t argc, const
     case F_PRINT: return print_values(vm, argc, argv);
     case F_THROW_TYPE_ERROR: return lib_type_error(vm, "'caller', 'callee', and 'arguments' properties may not be accessed");
     case F_GC: js_gc(vm); return 0;
+    case F_CREATE_REALM: {
+        // a new realm with its own $262 (made in it, so its evalScript runs there)
+        js_object* r = js_realm_new(vm);
+        if (!r) return lib_oom(vm);
+        js_object* caller = vm->realm;
+        js_realm_enter(vm, r);
+        js_object* host = js_obj_new(vm, vm->proto[JS_PROTO_OBJECT], JS_CLASS_OBJECT, sizeof(js_object));
+        bool ok = host && js_lib_host_init(vm, host) && js_define_value(vm, vm->global, lib_atom(vm, "$262"), mk_obj(host), JS_P_WRITABLE | JS_P_CONFIGURABLE);
+        js_realm_enter(vm, caller);
+        if (!ok) return lib_oom(vm);
+        *out = mk_obj(host);
+        return 0;
+    }
     case F_EVAL_SCRIPT: {
         jsv s;
         if (js_to_string(vm, a0, &s) < 0) return -1;
@@ -1215,7 +1228,7 @@ bool js_lib_init(js_vm* vm) {
         !js_define_value(vm, &fp->o, JS_A(vm, JS_ATOM_NAME), JS_A(vm, JS_ATOM_EMPTY), JS_P_CONFIGURABLE))
         return false;
     vm->global = js_obj_new(vm, op, JS_CLASS_OBJECT, sizeof(js_object));
-    vm->symbol_registry = js_obj_new(vm, 0, JS_CLASS_OBJECT, sizeof(js_object));
+    if (!vm->symbol_registry) vm->symbol_registry = js_obj_new(vm, 0, JS_CLASS_OBJECT, sizeof(js_object));  // all realms share it
     if (!vm->global || !vm->symbol_registry) return false;
     js_object* g = vm->global;
     const uint32_t WC = JS_P_WRITABLE | JS_P_CONFIGURABLE;
@@ -1414,8 +1427,10 @@ bool js_lib_init(js_vm* vm) {
            js_lib_dispose_init(vm) && dyn_ctors(vm);
 }
 
-// Host hooks for the test harness ($262): gc and evalScript.
+// Host hooks for the test harness ($262): gc, evalScript, createRealm,
+// detachArrayBuffer and global.
 bool js_lib_host_init(js_vm* vm, js_object* target) {
     return lib_fn(vm, target, "gc", F_GC, 0) != JSV_UNDEF && lib_fn(vm, target, "evalScript", F_EVAL_SCRIPT, 1) != JSV_UNDEF &&
-           js_lib_typed_host_init(vm, target);
+           lib_fn(vm, target, "createRealm", F_CREATE_REALM, 0) != JSV_UNDEF && js_lib_typed_host_init(vm, target) &&
+           js_define_value(vm, target, lib_atom(vm, "global"), mk_obj(vm->global), JS_P_DEFAULT);
 }

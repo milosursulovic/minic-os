@@ -2859,12 +2859,20 @@ static void cg_super_call(comp* c, js_node* n) {
     op(c, OP_RUN_FIELDS);
 }
 
+// A derived constructor's this as its result: read without the TDZ check,
+// since GetThisBinding runs after [[Construct]] restored the caller's
+// context - OP_THIS_RET throws the ReferenceError there. -> this
+static void emit_this_ret(comp* c) {
+    emit_get_raw(c, c->atom_this);
+    op_u32(c, OP_THIS_RET, name_const(c, c->atom_this));
+}
+
 // A derived constructor returns its this for undefined (ReferenceError
 // when super() never ran); v -> v'
 static void cg_derived_return(comp* c) {
     uint32_t j = jump(c, OP_JNUNDEF_KEEP);
     adj(c, -1);
-    emit_get(c, c->atom_this);
+    emit_this_ret(c);
     land(c, j);
 }
 
@@ -3129,7 +3137,7 @@ static js_code* cg_function_code(comp* c, cfunc* f) {
             f->body_ctl = c->fn->ctl;
             cg_stmts_using(c, body);
         }
-        emit_get(c, c->atom_this);
+        emit_this_ret(c);
         op(c, OP_RET);
         if (f->dret.len) {
             // the returns: v -> v, or this for undefined
@@ -3154,6 +3162,7 @@ static js_code* finish_code(comp* c, cfunc* f, js_node* fn) {
     }
     js_vm* vm = c->vm;
     js_code* k = (js_code*) js_cell_alloc(vm, JS_CELL_CODE, sizeof(js_code));
+    if (k) k->realm = vm->realm;
     if (!k) {
         fail(c, fn, "out of memory");
         return 0;

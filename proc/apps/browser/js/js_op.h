@@ -178,5 +178,6 @@ enum js_op {
     OP_SET_SUPER_REF,// this k base v -> v
     OP_ROT5,         // a b c d e -> e a b c d
     OP_GLOBAL_CHECK, // u32 name, u8 kind: a script's GlobalDeclarationInstantiation checks, before any binding
+    OP_THIS_RET,     // u32 name: this -> this (a derived constructor's return: ReferenceError, in the caller's realm, before super())
     OP_COUNT
 };

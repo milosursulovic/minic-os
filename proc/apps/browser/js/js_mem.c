@@ -342,6 +342,7 @@ static void trace(js_vm* vm, js_cell* c) {
         push_mark(vm, (js_cell*) k->fenv_names);
         mark_v(vm, k->name);
         mark_v(vm, k->source);
+        push_mark(vm, (js_cell*) k->realm);
         break;
     }
     case JS_CELL_OBJECT: {
@@ -364,7 +365,22 @@ static void trace(js_vm* vm, js_cell* c) {
             mark_v(vm, f->fields);
             break;
         }
-        case JS_CLASS_NATIVE: mark_vs(vm, ((js_native*) o)->slots, 4); break;
+        case JS_CLASS_NATIVE:
+            mark_vs(vm, ((js_native*) o)->slots, 4);
+            push_mark(vm, (js_cell*) ((js_native*) o)->realm);
+            break;
+        case JS_CLASS_REALM: {
+            js_realm* r = (js_realm*) o;
+            push_mark(vm, (js_cell*) r->global);
+            push_mark(vm, (js_cell*) r->global_env);
+            for (int i = 0; i < 64; i++) {
+                push_mark(vm, (js_cell*) r->proto[i]);
+                push_mark(vm, (js_cell*) r->ctor[i]);
+            }
+            mark_v(vm, r->eval_fn);
+            mark_v(vm, r->throw_type_error);
+            break;
+        }
         case JS_CLASS_BOUND: {
             js_bound* b = (js_bound*) o;
             mark_v(vm, b->target);
@@ -549,9 +565,11 @@ void js_gc(js_vm* vm) {
         push_mark(vm, (js_cell*) f->env);
         mark_v(vm, f->this_val);
         mark_v(vm, f->new_target);
+        push_mark(vm, (js_cell*) f->caller_realm);
     }
     for (uint32_t i = 0; i < vm->ntries; i++) push_mark(vm, (js_cell*) vm->tries[i].env);
     mark_v(vm, vm->exc);
+    push_mark(vm, (js_cell*) vm->realm);
     push_mark(vm, (js_cell*) vm->global);
     push_mark(vm, (js_cell*) vm->global_env);
     push_mark(vm, (js_cell*) vm->symbol_registry);

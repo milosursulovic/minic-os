@@ -138,6 +138,7 @@ enum {
     JS_CLASS_NAMESPACE,     // js_namespace: a module namespace exotic object
     JS_CLASS_DISPOSABLE,    // js_for_in layout: keys = the resource list, pos = disposed, pad = async
     JS_CLASS_RAW_JSON,      // JSON.rawJSON's result ([[IsRawJSON]]): an ordinary frozen object
+    JS_CLASS_REALM,         // js_realm (never seen by scripts)
 };
 
 // Property attributes.
@@ -198,6 +199,7 @@ typedef struct {
     uint16_t magic;
     uint32_t nslots;
     jsv slots[4];
+    js_object* realm;  // [[Realm]]: the js_realm current when it was made
 } js_native;
 
 typedef struct {
@@ -289,6 +291,7 @@ struct js_code {
     uint32_t src_start, src_end;
     uint32_t arguments_slot;  // local or env slot of `arguments` (+1, 0 none)
     uint32_t pad;
+    js_object* realm;     // the js_realm it was compiled in: its closures' [[Realm]]
 };
 
 // A heap environment: captured bindings, block scopes, with objects.
@@ -322,6 +325,7 @@ typedef struct {
     bool construct;
     bool native_boundary;  // return to native code after this frame
     js_object* gen;      // a generator's frame: its generator object
+    js_object* caller_realm;  // the realm to go back to when the frame is popped
 } js_frame;
 
 typedef struct {
@@ -549,7 +553,10 @@ struct js_vm {
     uint32_t native_depth;
     jsv exc;                // the pending exception
     bool has_exc;
-    // realm
+    // the current realm: realm is its js_realm; the fields below are copies of
+    // its record (js_realm_enter), read directly everywhere. A realm's fields
+    // never change once it is set up.
+    js_object* realm;
     js_object* global;
     js_env* global_env;     // let/const/class of scripts
     js_object* proto[64];   // JS_PROTO_*
@@ -695,6 +702,20 @@ jsv js_get_simple(js_vm* vm, jsv obj, jsv key);       // no exceptions expected:
 
 // ---- js_vm.c / conversions ----
 bool js_vm_init(js_vm* vm);
+// Realms: js_realm_new sets up a new realm's intrinsics and global object
+// (the current realm stays); js_realm_enter makes one current. Calling a
+// function switches to its [[Realm]] and back.
+typedef struct {
+    js_object o;
+    js_object* global;
+    js_env* global_env;
+    js_object* proto[64];
+    js_object* ctor[64];
+    jsv eval_fn, throw_type_error;
+} js_realm;
+js_object* js_realm_new(js_vm* vm);
+void js_realm_enter(js_vm* vm, js_object* realm);
+int js_function_realm(js_vm* vm, jsv f, js_object** out);  // GetFunctionRealm
 void js_vm_free(js_vm* vm);
 int js_throw(js_vm* vm, jsv v);                          // returns -1
 int js_throw_error(js_vm* vm, int kind, const char* msg);  // returns -1

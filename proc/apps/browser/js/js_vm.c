@@ -479,6 +479,73 @@ jsv js_function_new(js_vm* vm, js_code* code, js_env* env) {
     return mk_obj(f);
 }
 
+// ---- realms ----
+
+void js_realm_enter(js_vm* vm, js_object* realm) {
+    if (!realm || realm == vm->realm) return;
+    js_realm* r = (js_realm*) realm;
+    vm->realm = realm;
+    vm->global = r->global;
+    vm->global_env = r->global_env;
+    for (int i = 0; i < 64; i++) {
+        vm->proto[i] = r->proto[i];
+        vm->ctor[i] = r->ctor[i];
+    }
+    vm->eval_fn = r->eval_fn;
+    vm->throw_type_error = r->throw_type_error;
+}
+
+// the current fields into the realm record
+static void realm_capture(js_vm* vm, js_realm* r) {
+    r->global = vm->global;
+    r->global_env = vm->global_env;
+    for (int i = 0; i < 64; i++) {
+        r->proto[i] = vm->proto[i];
+        r->ctor[i] = vm->ctor[i];
+    }
+    r->eval_fn = vm->eval_fn;
+    r->throw_type_error = vm->throw_type_error;
+}
+
+// CreateRealm + SetRealmGlobalObject + SetDefaultGlobalBindings: fresh
+// intrinsics, global object and global environment; the current realm stays
+// current. NULL: out of memory.
+static js_object* realm_setup(js_vm* vm) {
+    js_realm* r = (js_realm*) js_obj_new(vm, 0, JS_CLASS_REALM, sizeof(js_realm));
+    if (!r) return 0;
+    r->o.h.aux &= ~(uint32_t) JS_O_EXTENSIBLE;
+    r->eval_fn = r->throw_type_error = JSV_UNDEF;
+    js_object* saved = vm->realm;
+    vm->realm = &r->o;  // natives and code made now belong to it
+    vm->global = 0;
+    for (int i = 0; i < 64; i++) vm->proto[i] = vm->ctor[i] = 0;
+    vm->eval_fn = vm->throw_type_error = JSV_UNDEF;
+    js_env* ge = js_env_new(vm, JS_ENV_GLOBAL, 0, 0, 0);
+    js_object* lex = js_obj_new(vm, 0, JS_CLASS_OBJECT, sizeof(js_object));
+    bool ok = ge && lex;
+    if (ok) {
+        ge->obj = mk_obj(lex);
+        vm->global_env = ge;
+        ok = js_lib_init(vm);
+    }
+    realm_capture(vm, r);
+    vm->realm = 0;
+    js_realm_enter(vm, saved);  // NULL (the first realm): stays
+    return ok ? &r->o : 0;
+}
+
+js_object* js_realm_new(js_vm* vm) {
+    vm->no_gc++;  // the half-made realm's intrinsics are only in vm's fields
+    js_object* r = realm_setup(vm);
+    vm->no_gc--;
+    return r;
+}
+
+static void pop_frame(js_vm* vm) {
+    js_frame* f = &vm->frames[--vm->nframes];
+    js_realm_enter(vm, f->caller_realm);
+}
+
 jsv js_native_new(js_vm* vm, uint32_t id, uint32_t magic, const char* name, uint32_t length) {
     js_native* f = (js_native*) js_obj_new(vm, vm->proto[JS_PROTO_FUNCTION], JS_CLASS_NATIVE, sizeof(js_native));
     if (!f) return JSV_UNDEF;
@@ -518,6 +585,30 @@ static int set_fn_name(js_vm* vm, jsv f, jsv key, const char* prefix) {
     return 0;
 }
 
+// GetFunctionRealm: the js_realm of a function object (a bound function's
+// or a proxy's from its target; a revoked proxy throws); the current one
+// for anything else. 0 / -1.
+int js_function_realm(js_vm* vm, jsv f, js_object** out) {
+    *out = vm->realm;
+    for (jsv c = f; jsv_is_obj(c);) {
+        js_object* o = OBJ(c);
+        switch (o->h.cls) {
+        case JS_CLASS_FUNCTION: *out = ((js_function*) o)->code->realm; return 0;
+        case JS_CLASS_NATIVE:
+            if (((js_native*) o)->realm) *out = ((js_native*) o)->realm;
+            return 0;
+        case JS_CLASS_BOUND: c = ((js_bound*) o)->target; break;
+        case JS_CLASS_PROXY:
+            if (((js_proxy*) o)->handler == JSV_NULL) return js_throw_error(vm, JS_ERR_TYPE, "constructor is a revoked proxy");
+            c = ((js_proxy*) o)->target;
+            break;
+        default: return 0;
+        }
+    }
+    return 0;
+}
+
+// GetPrototypeFromConstructor: ctor.prototype, or the intrinsic def of ctor's realm
 int js_get_prototype_from_ctor(js_vm* vm, jsv ctor, int def, js_object** out) {
     *out = vm->proto[def];
     if (!jsv_is_obj(ctor)) return 0;
@@ -527,17 +618,9 @@ int js_get_prototype_from_ctor(js_vm* vm, jsv ctor, int def, js_object** out) {
         *out = OBJ(p);
         return 0;
     }
-    // GetFunctionRealm: one realm here, but a revoked proxy on the way throws
-    for (jsv c = ctor; jsv_is_obj(c);) {
-        if (OBJ(c)->h.cls == JS_CLASS_BOUND) {
-            c = ((js_bound*) OBJ(c))->target;
-        } else if (OBJ(c)->h.cls == JS_CLASS_PROXY) {
-            if (((js_proxy*) OBJ(c))->handler == JSV_NULL) return js_throw_error(vm, JS_ERR_TYPE, "constructor is a revoked proxy");
-            c = ((js_proxy*) OBJ(c))->target;
-        } else {
-            break;
-        }
-    }
+    js_object* realm;
+    if (js_function_realm(vm, ctor, &realm) < 0) return -1;
+    if (realm) *out = ((js_realm*) realm)->proto[def];
     return 0;
 }
 
@@ -913,15 +996,21 @@ static int push_frame(js_vm* vm, js_function* fn, jsv this_val, uint32_t argc, u
     if ((uint64_t) base + k->nlocals + k->maxstack + 16 > JS_STACK_SLOTS) return stack_overflow(vm);
     jsv* S = vm->stack;
     for (uint32_t i = 0; i < k->nlocals; i++) S[base + i] = i < k->nargs && i < argc ? S[args + i] : JSV_UNDEF;
+    js_object* caller_realm = vm->realm;
+    js_realm_enter(vm, k->realm);  // OrdinaryCallBindThis uses the callee's realm
     if (k->flags & JS_CODE_ARROW) {
         this_val = fn->this_val;
         new_target = fn->new_target;
     } else if (!(k->flags & JS_CODE_STRICT)) {
         if (jsv_is_nullish(this_val)) this_val = mk_obj(vm->global);
-        else if (!jsv_is_obj(this_val) && js_to_object(vm, this_val, &this_val) < 0) return -1;
+        else if (!jsv_is_obj(this_val) && js_to_object(vm, this_val, &this_val) < 0) {
+            js_realm_enter(vm, caller_realm);
+            return -1;
+        }
     }
     js_frame* f = &vm->frames[vm->nframes++];
     *f = (js_frame) {0};
+    f->caller_realm = caller_realm;
     f->code = k;
     f->func = fn;
     f->base = base;
@@ -952,7 +1041,10 @@ static int call_value(js_vm* vm, jsv f, jsv this_val, uint32_t argc, const jsv* 
     }
     case JS_CLASS_NATIVE: {
         vm->native_depth++;
+        js_object* caller_realm = vm->realm;
+        js_realm_enter(vm, ((js_native*) o)->realm);
         int r = js_native_call(vm, (js_native*) o, this_val, argc, argv, construct ? new_target : JSV_UNDEF, out);
+        js_realm_enter(vm, caller_realm);
         vm->native_depth--;
         return r;
     }
@@ -973,8 +1065,14 @@ static int call_value(js_vm* vm, jsv f, jsv this_val, uint32_t argc, const jsv* 
     }
     case JS_CLASS_FUNCTION: {
         js_function* fn = (js_function*) o;
-        if (!construct && (o->h.aux & JS_O_CLASS_CTOR))
-            return js_throw_error(vm, JS_ERR_TYPE, "Class constructor cannot be invoked without 'new'");
+        if (!construct && (o->h.aux & JS_O_CLASS_CTOR)) {
+            // [[Call]] step 2: the TypeError comes from the callee's realm
+            js_object* caller_realm = vm->realm;
+            js_realm_enter(vm, fn->code->realm);
+            js_throw_error(vm, JS_ERR_TYPE, "Class constructor cannot be invoked without 'new'");
+            js_realm_enter(vm, caller_realm);
+            return -1;
+        }
         uint32_t at = vm->sp;
         if ((uint64_t) at + argc + 16 > JS_STACK_SLOTS) return stack_overflow(vm);
         for (uint32_t i = 0; i < argc; i++) vm->stack[at + i] = argv[i];
@@ -1027,6 +1125,8 @@ static int run_code(js_vm* vm, js_code* code, js_env* env, jsv this_val, js_func
     for (uint32_t i = 0; i < code->nlocals; i++) vm->stack[base + i] = JSV_UNDEF;
     js_frame* f = &vm->frames[vm->nframes++];
     *f = (js_frame) {0};
+    f->caller_realm = vm->realm;
+    js_realm_enter(vm, code->realm);
     f->code = code;
     f->base = base;
     f->sp_base = base + code->nlocals;
@@ -1650,6 +1750,8 @@ static int gen_enter(js_vm* vm, js_generator* g, jsv v, int mode) {
     for (uint32_t i = 0; i < g->nstack; i++) vm->stack[at + i] = g->stack[i];
     js_frame* fr = &vm->frames[vm->nframes++];
     *fr = g->frame;
+    fr->caller_realm = vm->realm;
+    js_realm_enter(vm, fr->code->realm);
     fr->base += at;
     fr->sp_base += at;
     fr->args += at;
@@ -1776,6 +1878,16 @@ static int run(js_vm* vm, jsv* out) {
         case OP_GET_LOC: PUSH(L[U32()]); break;
         case OP_PUT_LOC: L[U32()] = POP(); break;
         case OP_SET_LOC: L[U32()] = TOP; break;
+        case OP_THIS_RET: {
+            uint32_t n = U32();
+            if (TOP == JSV_UNINIT) {
+                js_realm_enter(vm, fr->caller_realm);
+                tdz_error(vm, consts[n]);
+                js_realm_enter(vm, k->realm);
+                goto except;
+            }
+            break;
+        }
         case OP_GET_LOC_CHK: {
             uint32_t s = U32(), n = U32();
             if (L[s] == JSV_UNINIT) {
@@ -2248,7 +2360,7 @@ static int run(js_vm* vm, jsv* out) {
                     !(vm->ntries && vm->tries[vm->ntries - 1].frame == vm->nframes - 1)) {
                     uint32_t dst = fr->ret_sp, n = argc + 2;
                     for (uint32_t i = 0; i < n; i++) S[dst + i] = S[args - 2 + i];
-                    vm->nframes--;
+                    pop_frame(vm);
                     vm->sp = dst + n;
                     CHECK(push_frame(vm, (js_function*) fo, th, argc, dst + 2, JSV_UNDEF, false, false, dst));
                     LOAD_FRAME();
@@ -2314,7 +2426,10 @@ static int run(js_vm* vm, jsv* out) {
             if (fr->construct && !jsv_is_obj(v)) {
                 // a derived constructor's code returns its this for undefined itself
                 if (k->flags & JS_CODE_DERIVED) {
+                    // [[Construct]] step 13c: after the caller's context is back
+                    js_realm_enter(vm, fr->caller_realm);
                     js_throw_error(vm, JS_ERR_TYPE, "Derived constructors may only return object or undefined");
+                    js_realm_enter(vm, k->realm);
                     goto except;
                 }
                 v = fr->this_val;
@@ -2332,7 +2447,7 @@ static int run(js_vm* vm, jsv* out) {
             while (vm->ntries && vm->tries[vm->ntries - 1].frame >= fi) vm->ntries--;
             bool boundary = fr->native_boundary;
             SP = fr->ret_sp;
-            vm->nframes--;
+            pop_frame(vm);
             if (boundary) {
                 *out = v;
                 return 0;
@@ -2957,7 +3072,7 @@ static int run(js_vm* vm, jsv* out) {
             jsv v = mk_obj(g);
             bool boundary = fr->native_boundary;
             SP = fr->ret_sp;
-            vm->nframes--;
+            pop_frame(vm);
             if (boundary) {
                 *out = v;
                 return 0;
@@ -2975,7 +3090,7 @@ static int run(js_vm* vm, jsv* out) {
             g->state = JS_GEN_YIELD;
             g->raw = op == OP_YIELD_RAW;
             SP = fr->ret_sp;
-            vm->nframes--;
+            pop_frame(vm);
             *out = v;
             return 0;
         }
@@ -3073,7 +3188,7 @@ static int run(js_vm* vm, jsv* out) {
             jsv p = g->promise;
             bool boundary = fr->native_boundary;
             SP = fr->ret_sp;
-            vm->nframes--;
+            pop_frame(vm);
             if (boundary) {
                 *out = p;
                 return 0;
@@ -3271,7 +3386,7 @@ static int run(js_vm* vm, jsv* out) {
                 vm->has_exc = false;
                 bool boundary = fr->native_boundary;
                 SP = fr->ret_sp;
-                vm->nframes--;
+                pop_frame(vm);
                 int st = g->async_gen ? ag_complete(vm, g, true, e, true) : js_promise_settle(vm, p, true, e);
                 if (st < 0) continue;  // out of memory: unwind on
                 if (boundary) {
@@ -3284,7 +3399,7 @@ static int run(js_vm* vm, jsv* out) {
             }
             bool boundary = fr->native_boundary;
             SP = fr->ret_sp;
-            vm->nframes--;
+            pop_frame(vm);
             if (boundary) return -1;
         }
     }
@@ -3460,12 +3575,9 @@ bool js_vm_init(js_vm* vm) {
         vm->sym[i] = JSV_MK(JSV_TAG_SYM, (uintptr_t) sy);
         p += n + 1;
     }
-    js_env* ge = new_env(vm, JS_ENV_GLOBAL, 0, 0, 0);
-    js_object* lex = js_obj_new(vm, 0, JS_CLASS_OBJECT, sizeof(js_object));
-    if (!ge || !lex) return false;
-    ge->obj = mk_obj(lex);
-    vm->global_env = ge;
-    bool ok = js_lib_init(vm);
+    js_object* r = realm_setup(vm);
+    js_realm_enter(vm, r);
+    bool ok = r != 0;
     vm->no_gc--;
     vm->stack_top = 0;  // set by each top-level entry (js_eval_script), on whatever thread runs it
     return ok;

@@ -433,9 +433,7 @@ static int run_files(char** files, int nfiles, bool strict, uint64_t steps, bool
     if (nfiles && realpath(files[nfiles - 1], abs)) vm->script_url = js_str_from_utf8(vm, abs, (uint32_t) strlen(abs));
     js_object* host = js_obj_new(vm, vm->proto[JS_PROTO_OBJECT], JS_CLASS_OBJECT, sizeof(js_object));
     jsv hv = JSV_MK(JSV_TAG_OBJ, (uintptr_t) host);
-    bool ok = host && js_lib_host_init(vm, host) &&
-              js_define_value(vm, host, lib_atom(vm, "global"), JSV_MK(JSV_TAG_OBJ, (uintptr_t) vm->global), JS_P_DEFAULT) &&
-              js_define_value(vm, vm->global, lib_atom(vm, "$262"), hv, JS_P_DEFAULT);
+    bool ok = host && js_lib_host_init(vm, host) && js_define_value(vm, vm->global, lib_atom(vm, "$262"), hv, JS_P_DEFAULT);
     if (!ok) {
         snprintf(line, cap, "init failed");
     } else {

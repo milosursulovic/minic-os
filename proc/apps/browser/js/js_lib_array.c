@@ -48,6 +48,12 @@ static int species_create(js_vm* vm, jsv orig, double len, jsv* out) {
     if (!lib_is_array(orig)) return array_create(vm, len, out);
     jsv c;
     if (js_get(vm, orig, JS_A(vm, JS_ATOM_CONSTRUCTOR), orig, &c) < 0) return -1;
+    if (js_is_constructor(c)) {
+        // another realm's %Array% makes an array of this realm
+        js_object* realm;
+        if (js_function_realm(vm, c, &realm) < 0) return -1;
+        if (realm != vm->realm && OBJ(c) == ((js_realm*) realm)->ctor[JS_PROTO_ARRAY]) c = JSV_UNDEF;
+    }
     if (jsv_is_obj(c)) {
         if (js_get(vm, c, vm->sym[JS_SYM_SPECIES], c, &c) < 0) return -1;
         if (c == JSV_NULL) c = JSV_UNDEF;

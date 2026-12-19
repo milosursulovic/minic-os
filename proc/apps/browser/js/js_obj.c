@@ -20,6 +20,7 @@ js_object* js_obj_new(js_vm* vm, js_object* proto, uint32_t cls, uint64_t size) 
     o->h.cls = (uint16_t) cls;
     o->h.aux = JS_O_EXTENSIBLE;
     o->proto = proto;
+    if (cls == JS_CLASS_NATIVE) ((js_native*) o)->realm = vm->realm;  // CreateBuiltinFunction: the current realm
     return o;
 }
 

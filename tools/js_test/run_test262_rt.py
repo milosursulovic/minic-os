@@ -21,7 +21,7 @@ import os, re, subprocess, sys, collections, threading, queue, selectors, time
 SKIP_FEATURES = {
     'decorators', 'source-phase-imports', 'source-phase-imports-module-source', 'import-defer',
     'Atomics', 'SharedArrayBuffer', 'Temporal', 'ShadowRealm', 'FinalizationRegistry', 'WeakRef',
-    'cross-realm', 'IsHTMLDDA', 'host-gc-required', 'Atomics.waitAsync', 'Intl.Locale',
+    'IsHTMLDDA', 'host-gc-required', 'Atomics.waitAsync', 'Intl.Locale',
     'caller',  # an implementation extension (Function.prototype.caller throws here, as the spec says)
     'legacy-regexp',  # RegExp.$1 and friends: a proposal, never in any engine's standard surface here
 }
